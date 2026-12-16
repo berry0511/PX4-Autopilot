@@ -1,3 +1,4 @@
+#include "TiltCorrection.hpp"
 #include "MagneticInputs.hpp"
 #include "DaoTrack.hpp"
 #include "HeadingFrames.hpp"
@@ -538,28 +539,6 @@ private:
 	AccHealth _health{};
 
 	// Direct branch: transform the weighted P increment with the pre-update attitude.
-	static matrix::Vector3d biasStep(const matrix::Quatd &alignment, const matrix::Quatd &integral,
-				       const matrix::Vector3d &step, const matrix::Vector3d &gyro, double gain, bool in_flight)
-	{
-		constexpr double threshold = M_PI / 180.;
-
-		if (!(gyro.norm_squared() < threshold * threshold)) {
-			return {};
-		}
-
-		auto attitude = alignment * integral;
-		attitude.normalize();
-		return attitude.rotateVectorInverse(step) * (-gain * (in_flight ? 0.45 : 1.));
-	}
-
-	// Direct, unprojected MAX proportional branch.
-	static matrix::Vector3d tiltStep(const matrix::Vector3d &error, double limit, double gain, double weight, double dt)
-	{
-		const double n2 = error.norm_squared();
-		const double scale = n2 > limit * limit ? sqrt(limit * limit / n2) : 1.;
-		return (error * scale) * (dt * (weight * gain));
-	}
-
 	void updateTilt(uint64_t sample, double dt)
 	{
 		const double length = _acc.value.norm();
@@ -603,9 +582,9 @@ private:
 		}
 
 		if (weight > 0.) {
-			const auto step = tiltStep(error, _limit, _p, weight, dt);
+			const auto step = kty::tiltStep(error, _limit, _p, weight, dt);
 			// Ground diagnostics only. Synchronize the value, not the higher TD4 states.
-			const auto increment = biasStep(_alignment, integral, step, _gyro.value, _i, false);
+			const auto increment = kty::biasStep(_alignment, integral, step, _gyro.value, _i, false);
 			const auto body_acc = integral.rotateVectorInverse(_acc.value);
 			_acc_change.value = integral.rotateVector(body_change - (increment % body_acc));
 			_bias += increment;

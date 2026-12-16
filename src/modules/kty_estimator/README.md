@@ -192,3 +192,17 @@ before the gyro integral. PX4 VehicleMagnetometer supplies a calibrated FRD
 vector with mounting and level adjustment already applied. Do not rotate
 it through the installation twice. Matching coordinate conventions does
 not establish equivalent physical calibration on an unmeasured airframe.
+
+### Tilt correction arithmetic
+
+The live pure-acceleration diagnostic retains its original rotation cap and
+uses that same increment for bias. TiltCorrection.hpp also contains the
+position-aided candidate, tested separately, not wired to a sensor or publisher.
+PX4 matrix supplies rotations, but the two-vector quaternion constructor does
+not implement the MAX projection, antiparallel convention or separate caps.
+The aided input contract is MAX Z-up in cm/s², not raw FRD SI samples. Project
+onto the gravity-error direction unless it vanishes. Before proportional
+scaling use 1.2 times MS_AccErrMax for attitude and MS_GyrErrMax (default
+0.1 rad) independently for the bias input. Neither limit changes the gyro
+rate gate. Input selection, frame conversion, flight state and health gating
+belong to the caller. No new runtime parameter until the aided path is wired.
