@@ -1,3 +1,5 @@
+#include "DaoTrack.hpp"
+#include "HeadingFrames.hpp"
 #include "DaoInput.hpp"
 #include <uORB/topics/kty_gnss_baseline.h>
 #include "TrackingDifferentiator.hpp"
@@ -111,6 +113,39 @@ public:
 
 private:
 	kty::DaoInput _dao[2]{};
+	kty::DaoTrack _tracks[2]{};
+	kty::HeadingFrames _frames{};
+
+	// Isolated dual-antenna diagnostic. No magnetic, SLAM or INS_FIXED input.
+	void trackDao(double dt)
+	{
+		kty::HeadingSelection::Source sources[kty::HeadingSelection::count]{};
+		const auto correction = _frames.correction * _alignment;
+		unsigned mask = 0;
+
+		for (int i = 0; i < 2; ++i) {
+			auto &track = _tracks[i];
+
+			if (track.step(_dao[i], *_history, correction, dt, 1.e6 / _last_gyro_dt_us, _mag_gain, _epoch)) {
+				const int id = kty::HeadingSelection::first_dao + i;
+				sources[id] = {track.score, track.angle};
+				mask |= 1u << id;
+			}
+		}
+
+		const bool slam[2]{};
+		double unused_mag[3]{};
+		kty::TrackingDifferentiator *td[2]{&_tracks[0].td, &_tracks[1].td};
+		const int prior = _frames.selection.selected;
+		const bool connected = _frames.dao_connected;
+		const double delta = _frames.step(sources, dt, false, slam, unused_mag, td, mask);
+
+		if (prior != _frames.selection.selected) {
+			PX4_INFO("DAO switch %d to %d first %d delta %.9g", prior, _frames.selection.selected,
+				 (int)(!connected && _frames.dao_connected), delta);
+		}
+	}
+
 	uORB::Subscription _baseline[2]{
 		{ORB_ID(kty_gnss_baseline), 0}, {ORB_ID(kty_gnss_baseline), 1}
 	};
@@ -231,6 +266,11 @@ private:
 		    || imu.timestamp_sample - _last.timestamp_sample > 2ULL * imu.delta_angle_dt) {
 			if (_history) {
 				_history->reset();
+				_frames = {};
+
+				for (auto &track : _tracks) {
+					track = {};
+				}
 
 				for (auto &slot : _dao) {
 					slot.available = false;
@@ -562,11 +602,21 @@ private:
 			}
 		}
 
+		if (_history && (_dao[0].device || _dao[1].device)) {
+			trackDao(dt);
+		}
+
 		if (++_steps == 250) {
 			_steps = 0;
 			const auto q = _alignment * integral;
 
 			if (_history) {
+				if (_frames.selection.selected >= kty::HeadingSelection::first_dao && _frames.dao_connected) {
+					const auto attitude = _frames.attitude(q);
+					PX4_INFO("DAO attitude %llu slot %d %.9g %.9g %.9g %.9g", (unsigned long long)sample,
+						 _frames.selection.selected, attitude(0), attitude(1), attitude(2), attitude(3));
+				}
+
 				for (const auto &slot : _dao) {
 					if (slot.device) {
 						const auto *fixed = _history->lookup(slot.delay, 1.e6 / _last_gyro_dt_us);

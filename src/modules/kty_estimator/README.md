@@ -138,3 +138,22 @@ history and an independent receipt-minus-delay comparison in local us.
 The latter rounds the delay to microseconds and picks the preceding or
 equal half-rate sample within coverage. Zero means unavailable. This is
 a diagnostic, not a replacement for MAX indexing or a GNSS time solution.
+
+### DAO attitude diagnostic (-d only)
+
+The configured two-receiver path now drives an isolated KTY heading
+selector (slots 3/4). It uses the existing KTY half-rate history and TD4:
+PX4 relative heading alone cannot encode the FLU lever arm, length error,
+delayed projection or MAX derivative state. FLU cm are converted to FRD
+once; no extra mounting rotation is applied on calibrated PX4 inputs.
+Each eligible tilt tick evaluates even a held observation against the
+advancing fixed-delay history. Invalid geometry, history or availability
+clears that tracker. A new IMU epoch also clears absolute alignment.
+
+First selection captures absolute heading; subsequent changes capture
+an offset without repeating alignment. Continuous increments rotate only
+the two horizontal TD4 values of active slots. DAO attitude logs are
+normalized FRD/NED wxyz, only with a selected source. This test path
+assumes non-SLAM and non-fixed INS. It has no magnetic fallback, does
+not replace the independent single-mag diagnostic, and does not publish
+attitude, heading health, readiness or bias. Not a flight estimator.

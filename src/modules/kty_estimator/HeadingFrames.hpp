@@ -1,0 +1,52 @@
+#pragma once
+#include "HeadingSelection.hpp"
+#include "TrackingDifferentiator.hpp"
+
+namespace kty
+{
+// Diagnostic heading factors. Both frame factors act on FRD/NED inputs.
+// The receiver computes ENU residuals; positive rotation is about Up.
+struct HeadingFrames {
+	HeadingSelection selection{};
+	matrix::Quatd absolute{}, correction{};
+	bool dao_connected{};
+	static matrix::Quatd up(double a) { return {cos(a * .5), 0., 0., -sin(a * .5)}; }
+	double step(const HeadingSelection::Source (&sources)[5], double dt, bool fixed, const bool (&slam)[2],
+		    double (&mag_previous)[3], TrackingDifferentiator *const (&dao)[2], unsigned stamps)
+	{
+		const int prior = selection.selected;
+		const double delta = selection.update(sources, dt);
+		const int id = selection.selected;
+		if (id < 0) {
+			return 0.;
+		}
+		if (id >= 3 && id != prior && !dao_connected && !slam[id - 3]) {
+			absolute = up(fixed ? 0. : selection.offset);
+			dao_connected = true;
+		}
+		correction = up(delta) * correction;
+		correction.normalize();
+		for (int i = 0; i < 3; i++) {
+			if (stamps & (1u << i)) {
+				mag_previous[i] -= delta;
+			}
+		}
+		const double c = cos(delta), s = sin(delta);
+		for (int i = 0; i < 2; i++) {
+			if (stamps & (8u << i)) {
+				auto &v = dao[i]->value;
+				const double x = v(0), y = v(1);
+				v(0) = c * x + s * y;
+				v(1) = c * y - s * x;
+			}
+		}
+		return delta;
+	}
+	matrix::Quatd attitude(const matrix::Quatd &integral) const
+	{
+		auto q = absolute * correction * integral;
+		q.normalize();
+		return q;
+	}
+};
+} // namespace kty
