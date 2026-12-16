@@ -43,3 +43,11 @@ After 3000 fast samples, wait for a valid local tilt seed. Clear acceleration
 derivatives and resume nominal TD4 on that sample (MAX phase 20000).
 Do not advance by elapsed frames to heading initialization or ready.
 Transfer alignment and heading selection are not implemented.
+
+Magnetic diagnostics use the native selected calibrated FRD field, not a second
+offset calibration. The integral rotation precedes TD4 at acceleration cadence;
+the tilt correction follows it. KTY_MAG_TD4P maps MS_MagTD4P (default 0.5;
+bounds are local). Reset on source/calibration change, IMU restart, invalid
+input or age >2 s. The held sample is for tracking only, not a heading validity
+claim. No multi-slot arbitration, external sensor transform, heading correction
+or feedback. Missing magnetometer data must not invalidate tilt.

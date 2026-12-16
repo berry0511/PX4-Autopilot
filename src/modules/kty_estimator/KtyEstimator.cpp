@@ -3,6 +3,7 @@
 #include <lib/geo/geo.h>
 #include <lib/parameters/param.h>
 #include <uORB/topics/vehicle_imu.h>
+#include <uORB/topics/vehicle_magnetometer.h>
 #include <uORB/topics/sensor_selection.h>
 #include <drivers/drv_hrt.h>
 #include <px4_platform_common/module.h>
@@ -28,6 +29,8 @@ public:
 
 		if (instance) {
 			if (param_get(param_find("KTY_ACC_TD4P"), &instance->_gain) != PX4_OK
+			    || param_get(param_find("KTY_MAG_TD4P"), &instance->_mag_gain) != PX4_OK
+			    || !PX4_ISFINITE(instance->_mag_gain) || instance->_mag_gain < .01f || instance->_mag_gain > 2.f
 			    || param_get(param_find("KTY_ACC_CORR_P"), &instance->_p) != PX4_OK
 			    || param_get(param_find("KTY_ACC_CORR_I"), &instance->_i) != PX4_OK
 			    || !PX4_ISFINITE(instance->_i) || instance->_i < 0.f || instance->_i > 1.f
@@ -35,7 +38,7 @@ public:
 			    || !PX4_ISFINITE(instance->_p) || instance->_p < 0.f || instance->_p > 5.f
 			    || !PX4_ISFINITE(instance->_limit) || instance->_limit < 0.f || instance->_limit > 3.14f
 			    || !PX4_ISFINITE(instance->_gain) || instance->_gain < .01f || instance->_gain > 2.f) {
-				PX4_ERR("invalid KTY acceleration parameters");
+				PX4_ERR("invalid KTY estimator parameters");
 				delete instance;
 				return PX4_ERROR;
 			}
@@ -154,6 +157,7 @@ private:
 			_acc = {};
 			_gyro = {};
 			_acc_change = {};
+			_mag_sample = {};
 			_initialization = 0;
 			_health = {};
 			_bias.zero();
@@ -174,7 +178,12 @@ private:
 		}
 
 		// At this stage the acceleration frame is gyro-relative, not earth-aligned.
-		const matrix::Vector3d rotated = matrix::Quatd{_q(0), _q(1), _q(2), _q(3)}.rotateVector(acceleration);
+		const matrix::Quatd relative{_q(0), _q(1), _q(2), _q(3)};
+		const matrix::Vector3d rotated = relative.rotateVector(acceleration);
+
+		if (!_restart) {
+			updateMag(relative, received, acc_dt);
+		}
 
 		if (_initialization == 0) {
 			_acc.value = rotated;
@@ -211,6 +220,46 @@ private:
 		_previous_acc = rotated;
 		_last = imu;
 		perf_count(_restart ? _invalid : _accepted);
+	}
+
+	// Diagnostic only. PX4 has already calibrated and rotated the selected field into FRD.
+	void updateMag(const matrix::Quatd &relative, uint64_t now, double dt)
+	{
+		vehicle_magnetometer_s next{};
+
+		if (_mag_sub.update(&next)) {
+			if (next.device_id != _mag_sample.device_id || next.calibration_count != _mag_sample.calibration_count) {
+				_mag_sample = {};
+			}
+
+			if (!next.device_id || !next.timestamp_sample || next.timestamp_sample > now
+			    || next.timestamp_sample < _mag_sample.timestamp_sample || now - next.timestamp_sample > 2000000ULL
+			    || !matrix::Vector3f{next.magnetometer_ga}.isAllFinite()) {
+				_mag_sample = {};
+				return;
+			}
+
+			if (!_mag_sample.timestamp_sample) {
+				_mag = {};
+				_mag.value = relative.rotateVector(matrix::Vector3d{next.magnetometer_ga[0], next.magnetometer_ga[1],
+							next.magnetometer_ga[2]});
+			}
+
+			_mag_sample = next;
+		}
+
+		if (!_mag_sample.timestamp_sample || now < _mag_sample.timestamp_sample
+		    || now - _mag_sample.timestamp_sample > 2000000ULL) {
+			_mag_sample = {};
+			return;
+		}
+
+		// Reproject the held body measurement at IMU cadence, not at magnetometer cadence.
+		const auto &m = _mag_sample.magnetometer_ga;
+
+		if (!_mag.update(relative.rotateVector(matrix::Vector3d{m[0], m[1], m[2]}), dt, _mag_gain)) {
+			_mag_sample = {};
+		}
 	}
 
 	// In FRD a stationary accelerometer points up. This is only a tilt
@@ -394,6 +443,12 @@ private:
 		if (++_steps == 250) {
 			_steps = 0;
 			const auto q = _alignment * integral;
+			if (_mag_sample.timestamp_sample) {
+				const auto field = _alignment.rotateVector(_mag.value);
+				PX4_INFO("mag track %llu %.8g %.8g %.8g", (unsigned long long)_mag_sample.timestamp_sample,
+					 field(0), field(1), field(2));
+			}
+
 			PX4_INFO("init %u heading pending motion %.8g %.8g", (unsigned)_initialization,
 				 _health.width_min, _health.width_max);
 			PX4_INFO("pure acc score %.6g weight %.6g latch %d", score, weight, (int)_health.latched);
@@ -408,7 +463,10 @@ private:
 	float _p{}, _i{}, _limit{};
 	matrix::Vector3d _bias{}, _previous_acc{};
 	uint64_t _epoch{};
-	float _gain{};
+	float _gain{}, _mag_gain{};
+	uORB::Subscription _mag_sub{ORB_ID(vehicle_magnetometer)};
+	vehicle_magnetometer_s _mag_sample{};
+	kty::TrackingDifferentiator _mag{};
 	static constexpr uint16_t fast_samples = 3000;
 	static constexpr uint16_t tilt_aligned = 20000; // Heading still pending, not MS_Ready.
 	uint16_t _initialization{};

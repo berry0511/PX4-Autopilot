@@ -49,6 +49,9 @@ with tempfile.TemporaryDirectory() as d, open('smoke.log', 'w') as log:
                 for score, weight, latch in gates:
                     assert math.isfinite(score)
                     assert weight == (score if score > 0 else 0 if latch else 0.5)
+                mag = re.findall(r'mag track (\d+) (\S+) (\S+) (\S+)', trace)
+                assert len(mag) >= 2 and all(int(b[0]) > int(a[0]) for a, b in zip(mag, mag[1:])), mag
+                assert all(0.1 < math.hypot(*map(float, row[1:])) < 1.5 for row in mag), mag
                 motion = re.findall(r'init (\d+) heading pending motion (\S+) (\S+)', trace)
                 assert len(motion) == len(gates)
                 for phase, low, high in motion:
