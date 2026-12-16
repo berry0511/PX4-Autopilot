@@ -116,14 +116,54 @@ private:
 	kty::DaoTrack _tracks[2]{};
 	kty::HeadingFrames _frames{};
 
-	// Isolated dual-antenna diagnostic. No magnetic, SLAM or INS_FIXED input.
-	void trackDao(double dt)
+	// One shared correction for the calibrated magnetometer and both UBX receivers.
+	void trackHeading(uint64_t sample, double dt)
 	{
 		kty::HeadingSelection::Source sources[kty::HeadingSelection::count]{};
-		const auto correction = _frames.correction * _alignment;
 		unsigned mask = 0;
 
-		for (int i = 0; i < 2; ++i) {
+		if (_mag_sample.timestamp_sample) {
+			const auto field = _alignment.rotateVector(_mag.value);
+
+			if (!field.isAllFinite() || hypot(field(0), field(1)) <= 1.e-6) {
+				_mag_initialized = false;
+
+			} else if (!_mag_initialized) {
+				const double yaw = atan2(-field(1), field(0));
+				if (!_frames.magnetic_seeded && !_frames.dao_connected) {
+					_frames.seedMagnetic(yaw, field.norm());
+
+					// A late first field changes the frame of any warming DAO.
+					for (auto &track : _tracks) {
+						track = {};
+					}
+				}
+
+				_mag_last_angle = 0.;
+				_mag_rate_min = -10.;
+				_mag_rate_max = 10.;
+				_mag_last_strength = 0.6;
+				_mag_score = -1000.;
+				_mag_initialized = true;
+				PX4_INFO("mag seed %llu %.9g health %d", (unsigned long long)sample, yaw, (int)_frames.health);
+
+			} else {
+				// Do not include absolute DAO alignment in a tracking residual.
+				const auto corrected = _frames.correction.rotateVector(field);
+				const double residual = atan2(corrected(1), corrected(0));
+				updateMagScore(residual, field.norm(), dt);
+				sources[0] = {_mag_score, residual};
+				mask |= 1u;
+			}
+		}
+
+		const auto correction = _frames.correction * _alignment;
+
+		for (int i = 0; _history && i < 2; ++i) {
+			if (!_dao[i].device) {
+				continue;
+			}
+
 			auto &track = _tracks[i];
 
 			if (track.step(_dao[i], *_history, correction, dt, 1.e6 / _last_gyro_dt_us, _mag_gain, _epoch)) {
@@ -134,14 +174,15 @@ private:
 		}
 
 		const bool slam[2]{};
-		double unused_mag[3]{};
+		double previous[3]{_mag_last_angle};
 		kty::TrackingDifferentiator *td[2]{&_tracks[0].td, &_tracks[1].td};
 		const int prior = _frames.selection.selected;
 		const bool connected = _frames.dao_connected;
-		const double delta = _frames.step(sources, dt, false, slam, unused_mag, td, mask);
+		const double delta = _frames.step(sources, dt, false, slam, previous, td, mask);
+		_mag_last_angle = previous[0];
 
 		if (prior != _frames.selection.selected) {
-			PX4_INFO("DAO switch %d to %d first %d delta %.9g", prior, _frames.selection.selected,
+			PX4_INFO("heading switch %d to %d first %d delta %.9g", prior, _frames.selection.selected,
 				 (int)(!connected && _frames.dao_connected), delta);
 		}
 	}
@@ -264,9 +305,10 @@ private:
 		    || imu.gyro_calibration_count != _last.gyro_calibration_count
 		    || imu.accel_calibration_count != _last.accel_calibration_count
 		    || imu.timestamp_sample - _last.timestamp_sample > 2ULL * imu.delta_angle_dt) {
+			_frames = {};
+
 			if (_history) {
 				_history->reset();
-				_frames = {};
 
 				for (auto &track : _tracks) {
 					track = {};
@@ -374,7 +416,7 @@ private:
 			}
 
 			if (!_mag_sample.timestamp_sample) {
-				_mag_yaw = NAN;
+				_mag_initialized = false;
 				_mag = {};
 				_mag.value = relative.rotateVector(matrix::Vector3d{next.magnetometer_ga[0], next.magnetometer_ga[1],
 							next.magnetometer_ga[2]});
@@ -575,48 +617,21 @@ private:
 			}
 		}
 
-		// The initial field score is distinct from the continuous per-source score.
-		if (_mag_sample.timestamp_sample) {
-			const auto field = _alignment.rotateVector(_mag.value);
-
-			if (!field.isAllFinite() || hypot(field(0), field(1)) <= 1.e-6) {
-				_mag_yaw = NAN;
-
-			} else if (!PX4_ISFINITE(_mag_yaw)) {
-				// FLU to FRD and ENU to NED: pi/2 - atan2(X, -Y), modulo 2*pi.
-				_mag_yaw = atan2(-field(1), field(0));
-				_mag_last_angle = 0.;
-				_mag_rate_min = -10.;
-				_mag_rate_max = 10.;
-				_mag_last_strength = 0.6;
-				_mag_score = -1000.;
-				_heading = {};
-				const double strength = field.norm();
-				const int health = strength < 0.3 || strength > 0.9 ? -100 : 50;
-				PX4_INFO("mag seed %llu %.9g health %d", (unsigned long long)sample, _mag_yaw, health);
-
-			} else {
-				const double residual = matrix::wrap_pi(atan2(field(1), field(0)) + _mag_yaw);
-				updateMagScore(residual, field.norm(), dt);
-				correctMagYaw(residual, dt);
-			}
-		}
-
-		if (_history && (_dao[0].device || _dao[1].device)) {
-			trackDao(dt);
-		}
+		trackHeading(sample, dt);
 
 		if (++_steps == 250) {
 			_steps = 0;
 			const auto q = _alignment * integral;
 
-			if (_history) {
-				if (_frames.selection.selected >= kty::HeadingSelection::first_dao && _frames.dao_connected) {
-					const auto attitude = _frames.attitude(q);
-					PX4_INFO("DAO attitude %llu slot %d %.9g %.9g %.9g %.9g", (unsigned long long)sample,
-						 _frames.selection.selected, attitude(0), attitude(1), attitude(2), attitude(3));
-				}
+			const auto attitude = _frames.attitude(q);
+			const int selected = _frames.selection.selected;
 
+			if (selected >= 0) {
+				PX4_INFO("heading attitude %llu slot %d %.9g %.9g %.9g %.9g health %.6g", (unsigned long long)sample,
+					 selected, attitude(0), attitude(1), attitude(2), attitude(3), (double)_frames.health);
+			}
+
+			if (_history) {
 				for (const auto &slot : _dao) {
 					if (slot.device) {
 						const auto *fixed = _history->lookup(slot.delay, 1.e6 / _last_gyro_dt_us);
@@ -640,12 +655,13 @@ private:
 				}
 			}
 
-			if (_mag_sample.timestamp_sample && PX4_ISFINITE(_mag_yaw)) {
+			if (_mag_sample.timestamp_sample && _mag_initialized && !_frames.dao_connected) {
+				const auto &rotation = _frames.correction;
+				const double yaw = matrix::wrap_pi(2. * atan2(rotation(3), rotation(0)));
 				PX4_INFO("mag score %.9g span %.9g", _mag_score, _mag_rate_max - _mag_rate_min);
-				PX4_INFO("mag selected %d yaw %.12g offset %.12g", (int)(_heading.selected == 0), _mag_yaw, _heading.offset);
-				const auto magnetic = matrix::Quatd{cos(_mag_yaw * 0.5), 0., 0., sin(_mag_yaw * 0.5)} * q;
+				PX4_INFO("mag selected %d yaw %.12g offset %.12g", (int)(selected == 0), yaw, _frames.selection.offset);
 				PX4_INFO("mag attitude %llu %.9g %.9g %.9g %.9g", (unsigned long long)sample,
-					 magnetic(0), magnetic(1), magnetic(2), magnetic(3));
+					 attitude(0), attitude(1), attitude(2), attitude(3));
 			}
 
 			if (_mag_sample.timestamp_sample) {
@@ -681,23 +697,7 @@ private:
 
 	double _mag_last_angle{}, _mag_last_strength{}, _mag_score{};
 	double _mag_rate_min{}, _mag_rate_max{};
-	kty::HeadingSelection _heading{};
-
-	void correctMagYaw(double angle, double dt)
-	{
-		// vehicle_magnetometer supplies one calibrated source. Never populate
-		// other slots by duplicating it or substituting a GNSS heading field.
-		kty::HeadingSelection::Source sources[kty::HeadingSelection::count]{};
-		sources[0] = {_mag_score, angle};
-		const double step = _heading.update(sources, dt);
-
-		if (_heading.selected == 0) {
-			_mag_yaw = matrix::wrap_pi(_mag_yaw - step);
-			_mag_last_angle -= step;
-		}
-	}
-
-	double _mag_yaw{NAN};
+	bool _mag_initialized{};
 	matrix::Quatd _alignment{};
 	uint16_t _steps{};
 	float _p{}, _i{}, _limit{};

@@ -66,13 +66,13 @@ a fresh offset so it cannot recover prior drift instantaneously. A new
 sensor epoch instead requires a fresh seed. Feedback changes the diagnostic
 yaw and its residual history only, not the underlying gravity or bias loop.
 The tracking selector accepts three magnetic and two dual-antenna scores.
-Only magnetic slot 0 has a live input. Missing slots are unavailable.
+Slot 0 uses the selected calibrated field. Slots 3 and 4 require configured receivers. Missing slots are unavailable.
 A positive DAO takes precedence over magnetometers; retain a nonnegative
 current DAO, otherwise pick the first positive DAO. Without one, a positive
 magnetic candidate permits retaining a nonnegative current source. Otherwise
 acquire the earliest highest magnetic score strictly above 0.4 or deselect.
 Offset capture is for tracking, not first-time absolute heading alignment.
-No DAO transport, heading bias feedback or readiness claim.
+No heading bias feedback or readiness claim.
 
 Manual start -d allocates a 1500-entry gyro integral history for a DAO
 delay probe; normal start does not allocate it. Each entry stores the actual
@@ -82,7 +82,7 @@ The diagnostic uses the MAX GPS default 0.1 s and the latest integrated
 sample interval as a rate proxy, not a hardware rate or measured latency.
 Logs include both timestamps to expose timing differences. No interpolation,
 identity substitution, or use of a saturated delay as valid coverage.
-No GNSS subscription, heading selection change, or navigation feedback.
+No navigation feedback.
 
 Host selector regression from this directory:
 `c++ -std=c++17 test/heading_selection.cpp -o /tmp/kty-heading && /tmp/kty-heading`
@@ -104,7 +104,7 @@ time-of-week nor receipt time is a latency-corrected measurement timestamp.
 PVT may be absent or stale. Stopping reception or requesting a reset invalidates
 the cache even if reset fails. Consumers must check device, receiver epoch,
 has_relative, PVT age, observation age and antenna geometry independently.
-A lost end notification must not preserve validity. No DAO fusion enabled.
+A lost end notification must not preserve validity. No driver-level fusion.
 
 ### Dual receiver input probe (supersedes the no-subscription note above)
 
@@ -122,7 +122,7 @@ held sample for 2 s; availability independently expires after 1.5 s.
 PVT silence over 2 s clears state. The snapshot only exposes PVT on
 relative updates; it is not a separate PVT heartbeat. Local receipt
 times govern expiry. End notifications retire the receiver epoch.
-No DAO attitude correction, navigation publication or flight readiness.
+See the shared diagnostic below for heading correction.
 Run: c++ -std=c++17 test/dao_input.cpp -o /tmp/kty-dao && /tmp/kty-dao
 
 ### Timing probes
@@ -139,21 +139,23 @@ The latter rounds the delay to microseconds and picks the preceding or
 equal half-rate sample within coverage. Zero means unavailable. This is
 a diagnostic, not a replacement for MAX indexing or a GNSS time solution.
 
-### DAO attitude diagnostic (-d only)
+### Shared tracking diagnostic
 
-The configured two-receiver path now drives an isolated KTY heading
-selector (slots 3/4). It uses the existing KTY half-rate history and TD4:
+The selected calibrated magnetometer (slot 0) and two optional receivers
+(slots 3 and 4, start -d) use one selector and one correction frame.
 PX4 relative heading alone cannot encode the FLU lever arm, length error,
-delayed projection or MAX derivative state. FLU cm are converted to FRD
-once; no extra mounting rotation is applied on calibrated PX4 inputs.
-Each eligible tilt tick evaluates even a held observation against the
-advancing fixed-delay history. Invalid geometry, history or availability
-clears that tracker. A new IMU epoch also clears absolute alignment.
+delayed projection or MAX derivative state. Convert FLU cm to FRD once.
+Each eligible tilt tick evaluates even a held baseline against advancing
+fixed-delay history. Invalid geometry, history or availability resets that
+tracker. A new IMU epoch clears all heading factors.
 
-First selection captures absolute heading; subsequent changes capture
-an offset without repeating alignment. Continuous increments rotate only
-the two horizontal TD4 values of active slots. DAO attitude logs are
-normalized FRD/NED wxyz, only with a selected source. This test path
-assumes non-SLAM and non-fixed INS. It has no magnetic fallback, does
-not replace the independent single-mag diagnostic, and does not publish
-attitude, heading health, readiness or bias. Not a flight estimator.
+Initial magnetic yaw seeds correction once. A late first field discards
+warming DAO tracks in the old frame. First ordinary DAO acquisition
+sets a separate absolute heading; that factor never enters residuals.
+Subsequent switches retain absolute alignment and capture a tracking
+offset. A correction shifts the magnetic angle history and rotates the
+horizontal TD4 values of valid DAO slots, not their derivatives.
+The shared heading attitude log is normalized FRD/NED wxyz. Magnetic
+comparison logs stop after the first DAO alignment. Health is only the
+seed, first DAO and no-source tracking branch, not a readiness flag.
+No early realignment, SLAM, fixed INS or navigation publication.

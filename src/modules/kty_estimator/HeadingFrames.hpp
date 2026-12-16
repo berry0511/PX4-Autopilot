@@ -10,6 +10,18 @@ struct HeadingFrames {
 	HeadingSelection selection{};
 	matrix::Quatd absolute{}, correction{};
 	bool dao_connected{};
+	bool magnetic_seeded{};
+	float health{-100.f}; // Tracking phase only; not a readiness decision.
+
+	void seedMagnetic(double yaw, double strength)
+	{
+		if (!magnetic_seeded && !dao_connected) {
+			correction = up(-yaw);
+			health = strength < .3 || strength > .9 ? -100.f : 50.f;
+			magnetic_seeded = true;
+		}
+	}
+
 	static matrix::Quatd up(double a) { return {cos(a * .5), 0., 0., -sin(a * .5)}; }
 	double step(const HeadingSelection::Source (&sources)[5], double dt, bool fixed, const bool (&slam)[2],
 		    double (&mag_previous)[3], TrackingDifferentiator *const (&dao)[2], unsigned stamps)
@@ -18,11 +30,17 @@ struct HeadingFrames {
 		const double delta = selection.update(sources, dt);
 		const int id = selection.selected;
 		if (id < 0) {
+			if (std::isfinite(dt) && dt > 0.) {
+				health = static_cast<float>(static_cast<double>(health) - .15 * dt);
+				health = health < -100.f ? -100.f : health;
+			}
+
 			return 0.;
 		}
 		if (id >= 3 && id != prior && !dao_connected && !slam[id - 3]) {
 			absolute = up(fixed ? 0. : selection.offset);
 			dao_connected = true;
+			health = 70.f;
 		}
 		correction = up(delta) * correction;
 		correction.normalize();
