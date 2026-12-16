@@ -1,4 +1,5 @@
 #include "TrackingDifferentiator.hpp"
+#include <float.h>
 #include <lib/geo/geo.h>
 #include <lib/parameters/param.h>
 #include <uORB/topics/vehicle_imu.h>
@@ -325,10 +326,21 @@ private:
 		}
 
 		const matrix::Vector3d up = _alignment.rotateVector(_acc.value);
-		const matrix::Vector3f direction{static_cast<float>(up(0)), static_cast<float>(up(1)), static_cast<float>(up(2))};
-		const matrix::Quatf residual{direction, matrix::Vector3f{0.f, 0.f, -1.f}};
-		const matrix::Quatd rotation{residual(0), residual(1), residual(2), residual(3)};
-		const matrix::AxisAngle<double> error{rotation};
+		// Preserve double precision across the angle and its time differences.
+		// PX4's two-vector Quaternion constructor uses a float dot product.
+		const matrix::Vector3d target{0., 0., -1.};
+		const auto axis = up % target;
+		const double sine = axis.norm();
+		const double cosine = up.dot(target);
+		matrix::Vector3d error{};
+
+		if (sine * 100. >= DBL_EPSILON) {
+			error = axis * (atan2(sine, cosine) / sine);
+
+		} else if (cosine < 0.) {
+			error(0) = -M_PI;
+		}
+
 		// PX4 supplies integrated samples, not the MAX configured acquisition clock.
 		const double score = _health.update(error, length * 100., dt, 1. / dt);
 
