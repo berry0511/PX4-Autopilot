@@ -59,27 +59,24 @@ parameters:
       reboot_required: true
     KTY_DAO1_X:
       description:
-        short: DAO 1 baseline forward
+        short: DAO 1 baseline forward (cm)
         long: Physical receiver binding, FLU mounting vector or latency. Read at diagnostic start only.
       type: float
       default: 0
-      unit: cm
       reboot_required: true
     KTY_DAO1_Y:
       description:
-        short: DAO 1 baseline left
+        short: DAO 1 baseline left (cm)
         long: Physical receiver binding, FLU mounting vector or latency. Read at diagnostic start only.
       type: float
       default: 0
-      unit: cm
       reboot_required: true
     KTY_DAO1_Z:
       description:
-        short: DAO 1 baseline up
+        short: DAO 1 baseline up (cm)
         long: Physical receiver binding, FLU mounting vector or latency. Read at diagnostic start only.
       type: float
       default: 0
-      unit: cm
       reboot_required: true
     KTY_DAO1_DLY:
       description:
@@ -98,27 +95,24 @@ parameters:
       reboot_required: true
     KTY_DAO2_X:
       description:
-        short: DAO 2 baseline forward
+        short: DAO 2 baseline forward (cm)
         long: Physical receiver binding, FLU mounting vector or latency. Read at diagnostic start only.
       type: float
       default: 0
-      unit: cm
       reboot_required: true
     KTY_DAO2_Y:
       description:
-        short: DAO 2 baseline left
+        short: DAO 2 baseline left (cm)
         long: Physical receiver binding, FLU mounting vector or latency. Read at diagnostic start only.
       type: float
       default: 0
-      unit: cm
       reboot_required: true
     KTY_DAO2_Z:
       description:
-        short: DAO 2 baseline up
+        short: DAO 2 baseline up (cm)
         long: Physical receiver binding, FLU mounting vector or latency. Read at diagnostic start only.
       type: float
       default: 0
-      unit: cm
       reboot_required: true
     KTY_DAO2_DLY:
       description:
