@@ -127,6 +127,7 @@ set(msg_files
 	IridiumsbdStatus.msg
 	IrlockReport.msg
 	KtyGnssBaseline.msg
+	KtyGnssPvt.msg
 	LandingGear.msg
 	LandingGearWheel.msg
 	LandingTargetInnovations.msg

@@ -3,6 +3,7 @@
 #include "devices/src/ubx.h"
 #include <uORB/PublicationMulti.hpp>
 #include <uORB/topics/kty_gnss_baseline.h>
+#include <uORB/topics/kty_gnss_pvt.h>
 
 namespace kty
 {
@@ -21,6 +22,14 @@ public:
 
 	void end(uint64_t now)
 	{
+		if (_data.latest_pvt_timestamp) {
+			kty_gnss_pvt_s ended{};
+			ended.timestamp = now;
+			ended.receiver_epoch = _data.receiver_epoch;
+			ended.device_id = _data.device_id;
+			_pvt_pub.publish(ended);
+		}
+
 		if (_data.has_relative) {
 			const auto device = _data.device_id;
 			const auto epoch = _data.receiver_epoch;
@@ -36,6 +45,29 @@ public:
 
 	void observe(const ubx_payload_rx_nav_pvt_t &p, uint64_t now)
 	{
+		if (!_data.device_id || !_data.receiver_epoch) {
+			return;
+		}
+
+		kty_gnss_pvt_s raw{};
+		raw.timestamp = now;
+		raw.receiver_epoch = _data.receiver_epoch;
+		raw.device_id = _data.device_id;
+		raw.itow_ms = p.iTOW;
+		raw.latitude_e7 = p.lat;
+		raw.longitude_e7 = p.lon;
+		raw.altitude_msl_mm = p.hMSL;
+		raw.velocity_ned_mm_s[0] = p.velN;
+		raw.velocity_ned_mm_s[1] = p.velE;
+		raw.velocity_ned_mm_s[2] = p.velD;
+		raw.h_acc_mm = p.hAcc;
+		raw.v_acc_mm = p.vAcc;
+		raw.s_acc_mm_s = p.sAcc;
+		raw.fix_type = p.fixType;
+		raw.flags = p.flags;
+		raw.num_sv = p.numSV;
+		raw.has_pvt = true;
+		_pvt_pub.publish(raw);
 		_data.latest_pvt_timestamp = now;
 
 		// Republish the frozen pair, never relabel a previous baseline with a new fix.
@@ -78,6 +110,7 @@ public:
 private:
 	uint32_t _pvt_itow_ms{};
 	uint8_t _pvt_flags{}, _pvt_fix_type{};
+	uORB::PublicationMulti<kty_gnss_pvt_s> _pvt_pub{ORB_ID(kty_gnss_pvt)};
 	kty_gnss_baseline_s _data{};
 	uORB::PublicationMulti<kty_gnss_baseline_s> _pub{ORB_ID(kty_gnss_baseline)};
 };

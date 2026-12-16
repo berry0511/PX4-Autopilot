@@ -206,3 +206,15 @@ scaling use 1.2 times MS_AccErrMax for attitude and MS_GyrErrMax (default
 0.1 rad) independently for the bias input. Neither limit changes the gyro
 rate gate. Input selection, frame conversion, flight state and health gating
 belong to the caller. No new runtime parameter until the aided path is wired.
+
+### Independent raw position input
+
+KTY builds also publish `kty_gnss_pvt` from the existing checked UBX hook.
+`sensor_gps` can replace the PVT position/accuracy with HPPOSLLH and
+converts units and fix flags; the DAO snapshot intentionally freezes
+the fix paired with RELPOSNED. Neither represents the PVT stream needed
+by MAX. Match device ID and session epoch, not topic instance. A PVT
+with no fix is still a sample; session end publishes has_pvt=false even
+without RELPOSNED. The queue is bounded; consumers must enforce freshness
+and detect session changes even if they missed the end marker. No position
+feedback or flight-state inference is enabled by this transport.
