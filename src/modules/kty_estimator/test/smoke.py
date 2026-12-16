@@ -136,7 +136,9 @@ with tempfile.TemporaryDirectory() as d, open('smoke.log', 'w') as log:
             cmd('kty_estimator stop')
             assert 'not running' in cmd('kty_estimator status').lower()
         c.sendline('shutdown')
-        c.expect(pexpect.EOF)
+        c.expect_exact('Exiting NOW.')
+        # A Gazebo child may retain the PTY after PX4 exits. Wait on PX4 itself.
+        c.wait()
         c.close()
         assert c.exitstatus == 0, c.exitstatus
         print('PASS: two isolated KTY cycles; Gazebo truth available externally')

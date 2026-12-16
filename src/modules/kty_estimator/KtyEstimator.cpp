@@ -625,10 +625,11 @@ private:
 
 			const auto attitude = _frames.attitude(q);
 			const int selected = _frames.selection.selected;
+			PX4_INFO("heading health %llu slot %d %.7g", (unsigned long long)sample, selected, (double)_frames.health);
 
 			if (selected >= 0) {
-				PX4_INFO("heading attitude %llu slot %d %.9g %.9g %.9g %.9g health %.6g", (unsigned long long)sample,
-					 selected, attitude(0), attitude(1), attitude(2), attitude(3), (double)_frames.health);
+				PX4_INFO("heading attitude %llu slot %d %.7f %.7f %.7f %.7f", (unsigned long long)sample,
+					 selected, attitude(0), attitude(1), attitude(2), attitude(3));
 			}
 
 			if (_history) {
