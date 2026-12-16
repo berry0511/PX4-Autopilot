@@ -7,5 +7,5 @@ args=shlex.split(cmd)
 args=args[:args.index('-o')]
 def run(a):subprocess.run(a,check=True,cwd=b)
 run(args+['-fsyntax-only',str(r/'src/modules/kty_estimator/KtyEstimator.cpp')])
-run(args+['-UNDEBUG','-I'+str(r/'src/modules/kty_estimator'),str(pathlib.Path(__file__).resolve().with_name('frame.cpp')),'-o',str(p/'kty_frame_test')])
-run([str(p/'kty_frame_test')])
+run(args+['-UNDEBUG','-I'+str(r/'src/modules/kty_estimator'),str(pathlib.Path(__file__).resolve().with_name('imu.cpp')),'-o',str(p/'kty_imu_test')])
+run([str(p/'kty_imu_test')])

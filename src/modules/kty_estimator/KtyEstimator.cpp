@@ -1,8 +1,7 @@
-#include "Frame.hpp"
+#include "imu.hpp"
 #include <drivers/drv_hrt.h>
 #include <px4_platform_common/module.h>
 #include <px4_platform_common/px4_work_queue/ScheduledWorkItem.hpp>
-#include <uORB/Publication.hpp>
 #include <uORB/SubscriptionCallback.hpp>
 #include <lib/perf/perf_counter.h>
 
@@ -13,7 +12,7 @@ public:
 	KtyEstimator() : ScheduledWorkItem(MODULE_NAME, px4::wq_configurations::INS1) {}
 	~KtyEstimator() override
 	{
-		perf_free(_published);
+		perf_free(_accepted);
 		perf_free(_invalid);
 	}
 
@@ -41,7 +40,7 @@ public:
 	int print_status() override
 	{
 		PX4_INFO("input shadow only; no navigation output");
-		perf_print_counter(_published);
+		perf_print_counter(_accepted);
 		perf_print_counter(_invalid);
 		return 0;
 	}
@@ -67,28 +66,71 @@ private:
 		}
 
 		ScheduleDelayed(50000);
-		sensor_combined_s sample{};
+		if (_selection.update(&_ids)) {
+			_reselect = true;
+		}
 
-		if (_imu.update(&sample)) {
-			_selection.update(&_ids);
-			kty_imu_frame_s frame{};
+		const auto now = hrt_absolute_time();
 
-			if (_builder.build(sample, _ids, _imu.get_last_generation(), hrt_absolute_time(), frame)
-			    && _output.publish(frame)) {
-				perf_count(_published);
+		if (!_ids.timestamp || _ids.timestamp > now || !_ids.gyro_device_id || !_ids.accel_device_id) {
+			_restart = true;
+			return;
+		}
 
-			} else {
-				perf_count(_invalid);
+		// Never assume instance zero or combine sensors from different IMUs.
+		if (_reselect) {
+			_restart = true;
+
+			for (uint8_t i = 0; i < ORB_MULTI_MAX_INSTANCES; ++i) {
+				uORB::Subscription sub{ORB_ID(vehicle_imu), i};
+				vehicle_imu_s candidate{};
+
+				if (sub.copy(&candidate) && kty::selected(candidate, _ids) && _imu.ChangeInstance(i)) {
+					_reselect = false;
+					break;
+				}
+			}
+
+			if (_reselect) {
+				return;
 			}
 		}
+
+		vehicle_imu_s imu{};
+		const auto generation = _imu.get_last_generation();
+
+		if (!_imu.update(&imu)) {
+			return;
+		}
+
+		_reselect = !kty::selected(imu, _ids);
+
+		if (_reselect || !kty::valid(imu, hrt_absolute_time()) || imu.timestamp_sample <= _last.timestamp_sample) {
+			_restart = true;
+			perf_count(_invalid);
+			return;
+		}
+
+		if (_restart || _imu.get_last_generation() != generation + 1u
+		    || imu.gyro_calibration_count != _last.gyro_calibration_count
+		    || imu.accel_calibration_count != _last.accel_calibration_count
+		    || imu.timestamp_sample - _last.timestamp_sample > 2ULL * imu.delta_angle_dt) {
+			_q = matrix::Quatf{};
+		}
+
+		_restart = !kty::propagate(_q, matrix::Vector3f{imu.delta_angle});
+		_last = imu;
+		perf_count(_restart ? _invalid : _accepted);
 	}
 
-	kty::FrameBuilder _builder;
+	matrix::Quatf _q{};
+	vehicle_imu_s _last{};
+	bool _restart{true};
+	bool _reselect{true};
 	sensor_selection_s _ids{};
 	uORB::Subscription _selection{ORB_ID(sensor_selection)};
-	uORB::SubscriptionCallbackWorkItem _imu{this, ORB_ID(sensor_combined)};
-	uORB::Publication<kty_imu_frame_s> _output{ORB_ID(kty_imu_frame)};
-	perf_counter_t _published{perf_alloc(PC_COUNT, "kty: published")};
+	uORB::SubscriptionCallbackWorkItem _imu{this, ORB_ID(vehicle_imu)};
+	perf_counter_t _accepted{perf_alloc(PC_COUNT, "kty: accepted")};
 	perf_counter_t _invalid{perf_alloc(PC_COUNT, "kty: dropped")};
 };
 
