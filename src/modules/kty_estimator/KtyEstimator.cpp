@@ -243,8 +243,10 @@ private:
 
 		// Static diagnostic hypothesis only: unit confidence, no bias feedback.
 		const matrix::Vector3d up = _alignment.rotateVector(_acc.value);
-		const matrix::Quatd residual{up, matrix::Vector3d{0., 0., -1.}};
-		const auto step = tiltStep(matrix::AxisAngle<double>{residual}, _limit, _p, 1., dt);
+		const matrix::Vector3f direction{static_cast<float>(up(0)), static_cast<float>(up(1)), static_cast<float>(up(2))};
+		const matrix::Quatf residual{direction, matrix::Vector3f{0.f, 0.f, -1.f}};
+		const matrix::Quatd rotation{residual(0), residual(1), residual(2), residual(3)};
+		const auto step = tiltStep(matrix::AxisAngle<double>{rotation}, _limit, _p, 1., dt);
 		_alignment = matrix::Quatd{matrix::AxisAngle<double>{step}} * _alignment;
 		_alignment.normalize();
 
