@@ -330,5 +330,13 @@ positive weight and covered delay. Acc_Mid is already FLU in cm/s², TD4
 is ENU in cm/s². Convert continuous correction including tilt as E*C*F⁻¹
 and absolute heading as E*H*E⁻¹. Convert the independently limited bias
 input back to NED before inverse rotation into FRD (ground factor only).
-KTY_GYR_ERR_MAX mirrors MS_GyrErrMax. No write to attitude or gyro bias.
+KTY_GYR_ERR_MAX mirrors MS_GyrErrMax. In -d mode no write to attitude or gyro bias.
 PVT aided fields: sample timestamp (us), active, residual norm, step norm, bias increment norm.
+
+Manual ground diagnostic: start -f instead of -d with a configured PVT
+receiver. Uses the selected latch for both branches. A covered position
+step replaces pure tilt, rotates back through continuous heading, and
+updates alignment, gyro bias and the current force derivative filter.
+PVT feedback logs sample time, cumulative aided updates since IMU reset
+and bias norm (rad/s). This is not a position/velocity estimate. No uORB
+navigation output. High-rate heading equivalence remains unresolved.

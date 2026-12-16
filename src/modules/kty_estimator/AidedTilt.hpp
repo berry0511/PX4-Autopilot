@@ -4,7 +4,7 @@
 
 namespace kty
 {
-// Single pre-update snapshot, never accumulated into the running estimator.
+// Single pre-update snapshot. Only the opt-in ground diagnostic accumulates it.
 struct AidedTilt {
 	matrix::Vector3d residual_enu{}, step_enu{}, bias_frd{};
 

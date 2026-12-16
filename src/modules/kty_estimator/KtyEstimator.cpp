@@ -41,7 +41,8 @@ public:
 
 	static int spawn(int argc, char **argv)
 	{
-		const bool history = argc == 2 && strcmp(argv[1], "-d") == 0;
+		const bool feedback = argc == 2 && strcmp(argv[1], "-f") == 0;
+		const bool history = feedback || (argc == 2 && strcmp(argv[1], "-d") == 0);
 
 		if (!history && argc != 1) {
 			return usage(nullptr);
@@ -98,6 +99,13 @@ public:
 					}
 				}
 
+				if (feedback && !instance->_mid) {
+					PX4_ERR("feedback requires a configured PVT receiver");
+					delete instance;
+					return PX4_ERROR;
+				}
+
+				instance->_feedback = feedback;
 				instance->_history = new kty::GyroHistory;
 
 				if (!instance->_history) {
@@ -139,6 +147,7 @@ public:
 		PRINT_MODULE_USAGE_NAME("kty_estimator", "estimator");
 		PRINT_MODULE_USAGE_COMMAND("start");
 		PRINT_MODULE_USAGE_PARAM_FLAG('d', "Probe PVT, DAO and gyro history", true);
+		PRINT_MODULE_USAGE_PARAM_FLAG('f', "Ground diagnostics with continuous PVT feedback, no publication", true);
 		PRINT_MODULE_USAGE_DEFAULT_COMMANDS();
 		return 0;
 	}
@@ -518,6 +527,7 @@ private:
 			_position_selection = {};
 			_selected_latched = false;
 			_bias.zero();
+			_aided_updates = 0;
 			_epoch = imu.timestamp_sample;
 			_steps = 0;
 			_alignment = matrix::Quatd{};
@@ -781,7 +791,7 @@ private:
 			}
 		}
 
-		// Position arbitration is diagnostic; keep the pure correction and its latch independent.
+		// Maintain the independent pure latch for the legacy diagnostic modes.
 		const auto body_change = integral.rotateVectorInverse(_acc_change.value);
 		_health.motion(body_change, dt);
 		const double weight = _health.weight(score, sample - _epoch);
@@ -790,10 +800,26 @@ private:
 			return;
 		}
 
-		if (weight > 0.) {
-			const auto step = kty::tiltStep(error, _limit, _p, weight, dt);
-			// Ground diagnostics only. Synchronize the value, not the higher TD4 states.
-			const auto increment = kty::biasStep(_alignment, integral, step, _gyro.value, _i, false);
+		const bool position = _feedback && _position_selection.selected.id >= 0;
+		const double applied_weight = _feedback ? selected_weight : weight;
+
+		// Never apply both corrections or substitute pure tilt for an uncovered position sample.
+		if (applied_weight > 0. && (!position || covered)) {
+			matrix::Vector3d step{}, increment{};
+
+			if (position) {
+				const auto &enu = aided.step_enu;
+				const matrix::Vector3d ned{enu(1), enu(0), -enu(2)};
+				step = _frames.correction.rotateVectorInverse(ned);
+				increment = aided.bias_frd;
+				++_aided_updates;
+
+			} else {
+				step = kty::tiltStep(error, _limit, _p, applied_weight, dt);
+				increment = kty::biasStep(_alignment, integral, step, _gyro.value, _i, false);
+			}
+
+			// Synchronize only the TD4 value with current force; the next gyro tick consumes the bias.
 			const auto body_acc = integral.rotateVectorInverse(_acc.value);
 			_acc_change.value = integral.rotateVector(body_change - (increment % body_acc));
 			_bias += increment;
@@ -813,6 +839,10 @@ private:
 			const auto attitude = _frames.attitude(q);
 			const int selected = _frames.selection.selected;
 			if (_mid) {
+				if (_feedback) {
+					PX4_INFO("PVT feedback %llu %u %.9g", (unsigned long long)sample, (unsigned)_aided_updates, _bias.norm());
+				}
+
 				const auto &candidate = _position_selection.selected;
 				PX4_INFO("PVT gate %llu weight %.9g latch %d",
 					 (unsigned long long)sample, selected_weight, (int)_selected_latched);
@@ -948,6 +978,8 @@ private:
 	uint32_t _last_gyro_dt_us{};
 	matrix::Quatf _q{};
 	vehicle_imu_s _last{};
+	bool _feedback{};
+	uint32_t _aided_updates{};
 	bool _restart{true};
 	bool _reselect{true};
 	sensor_selection_s _ids{};
