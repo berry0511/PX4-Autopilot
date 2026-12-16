@@ -7,3 +7,9 @@ restart gyro-only relative rotation on gaps, clipping, calibration or source cha
 Run test/smoke.py from scratch with the native Gazebo environment and instance
 7 free. It checks isolation, not accuracy. Only the evaluator may read Gazebo
 ground truth. No simulator truth or estimator output is an input to KTY.
+
+The inertial front end uses independent gyro and rotated specific-force TD4
+states in SI units. KTY_ACC_TD4P maps to MS_AccTD4P (0.5 by default); the
+0.01..2 limits and dt*p < 1 acceptance margin are local diagnostic constraints.
+Only acceleration uses 30x for its first 3000 consecutive samples. A new epoch
+restarts acquisition. This is not an alignment flag, bias or gravity correction.

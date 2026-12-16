@@ -32,8 +32,11 @@ with tempfile.TemporaryDirectory() as d, open('smoke.log', 'w') as log:
         assert 'not running' in cmd('kty_estimator status').lower()
         for i in range(2):
             cmd('kty_estimator start')
-            time.sleep(3)
+            time.sleep(14 if i == 0 else 2)
             status = cmd('kty_estimator status')
+            assert "TD4 base 0.500" in status, status
+            nominal = int(re.search(r"nominal TD4: (\d+)", status)[1])
+            assert (nominal > 0) == (i == 0), status
             assert int(re.search(r'accepted: (\d+)', status)[1]) > 0, status
             assert 'timestamp_sample:' in cmd('listener vehicle_attitude_groundtruth')
             for topic in topics:

@@ -1,0 +1,14 @@
+module_name: kty_estimator
+parameters:
+- group: KTY Estimator
+  definitions:
+    KTY_ACC_TD4P:
+      description:
+        short: Shared inertial tracking gain
+        long: Base pole for gyro and acceleration TD4. Acceleration alone uses 30x during acquisition. Read at module start.
+      type: float
+      default: 0.5
+      min: 0.01
+      max: 2.0
+      decimal: 2
+      reboot_required: true

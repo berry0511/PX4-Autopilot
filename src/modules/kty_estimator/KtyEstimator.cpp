@@ -1,4 +1,5 @@
-#include <matrix/math.hpp>
+#include "TrackingDifferentiator.hpp"
+#include <lib/parameters/param.h>
 #include <uORB/topics/vehicle_imu.h>
 #include <uORB/topics/sensor_selection.h>
 #include <drivers/drv_hrt.h>
@@ -14,6 +15,7 @@ public:
 	KtyEstimator() : ScheduledWorkItem(MODULE_NAME, px4::wq_configurations::INS1) {}
 	~KtyEstimator() override
 	{
+		perf_free(_tracking);
 		perf_free(_accepted);
 		perf_free(_invalid);
 	}
@@ -23,6 +25,13 @@ public:
 		auto *instance = new KtyEstimator();
 
 		if (instance) {
+			if (param_get(param_find("KTY_ACC_TD4P"), &instance->_gain) != PX4_OK
+			    || !PX4_ISFINITE(instance->_gain) || instance->_gain < .01f || instance->_gain > 2.f) {
+				PX4_ERR("invalid KTY_ACC_TD4P");
+				delete instance;
+				return PX4_ERROR;
+			}
+
 			desc.object.store(instance);
 			desc.task_id = task_id_is_work_queue;
 
@@ -42,6 +51,8 @@ public:
 	int print_status() override
 	{
 		PX4_INFO("input shadow only; no navigation output");
+		PX4_INFO("TD4 base %.3f", (double)_gain);
+		perf_print_counter(_tracking);
 		perf_print_counter(_accepted);
 		perf_print_counter(_invalid);
 		return 0;
@@ -121,11 +132,20 @@ private:
 			return;
 		}
 
+		const double acc_dt = imu.delta_velocity_dt * 1.e-6;
+		const double gyro_dt = imu.delta_angle_dt * 1.e-6;
+		const matrix::Vector3d acceleration = matrix::Vector3d{imu.delta_velocity[0], imu.delta_velocity[1],
+						     imu.delta_velocity[2]} / acc_dt;
+		const matrix::Vector3d gyro = matrix::Vector3d{delta(0), delta(1), delta(2)} / gyro_dt;
+
 		if (_restart || _imu.get_last_generation() != generation + 1u
 		    || imu.gyro_calibration_count != _last.gyro_calibration_count
 		    || imu.accel_calibration_count != _last.accel_calibration_count
 		    || imu.timestamp_sample - _last.timestamp_sample > 2ULL * imu.delta_angle_dt) {
 			_q = matrix::Quatf{};
+			_acc = {};
+			_gyro = {};
+			_samples = 0;
 		}
 
 		// Already integrated over the sample interval; do not multiply by dt again.
@@ -137,10 +157,34 @@ private:
 			_q /= norm;
 		}
 
+		// Gyro tracking does not replace the raw increment used for propagation.
+		// At this stage the acceleration frame is gyro-relative, not earth-aligned.
+		const matrix::Vector3d rotated = matrix::Quatd{_q(0), _q(1), _q(2), _q(3)}.rotateVector(acceleration);
+
+		if (_samples == 0) {
+			_acc.value = rotated;
+		}
+
+		const float acc_gain = _samples < 3000 ? 30.f * _gain : _gain;
+		_restart = _restart || !_gyro.update(gyro, gyro_dt, _gain) || !_acc.update(rotated, acc_dt, acc_gain);
+
+		if (!_restart) {
+			if (_samples < 3000) {
+				++_samples;
+
+			} else {
+				perf_count(_tracking);
+			}
+		}
+
 		_last = imu;
 		perf_count(_restart ? _invalid : _accepted);
 	}
 
+	float _gain{};
+	uint16_t _samples{};
+	kty::TrackingDifferentiator _acc{}, _gyro{};
+	perf_counter_t _tracking{perf_alloc(PC_COUNT, "kty: nominal TD4")};
 	matrix::Quatf _q{};
 	vehicle_imu_s _last{};
 	bool _restart{true};
