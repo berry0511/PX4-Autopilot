@@ -340,3 +340,13 @@ updates alignment, gyro bias and the current force derivative filter.
 PVT feedback logs sample time, cumulative aided updates since IMU reset
 and bias norm (rad/s). This is not a position/velocity estimate. No uORB
 navigation output. High-rate heading equivalence remains unresolved.
+
+INS preview (-f only) reports sample us, group, ENU position cm and velocity
+cm/s from zero, without observation correction. MS_Position 0x17fa–18ae
+uses current acceleration for displacement and trapezoidal velocity.
+No PX4 platform helper implements that mixed rule with independent XY/Z
+resets. Use calibrated vehicle_imu and matrix; assume zero extra MAX
+vertical body offset. Positive covered tilt aid plus heading seed is a
+temporary group proxy, not MAX position health. Disabled axes reset;
+loss of tilt or IMU restart clears prediction. Drift is expected. Never
+use this preview for control or as a global fix.

@@ -6,6 +6,7 @@
 #include "PvtInput.hpp"
 #include "PvtLever.hpp"
 #include "PositionTrack.hpp"
+#include "InertialPrediction.hpp"
 #include "PositionSelection.hpp"
 #include <uORB/topics/kty_gnss_pvt.h>
 #include <uORB/topics/kty_gnss_baseline.h>
@@ -528,6 +529,7 @@ private:
 			_selected_latched = false;
 			_bias.zero();
 			_aided_updates = 0;
+			_prediction = {};
 			_epoch = imu.timestamp_sample;
 			_steps = 0;
 			_alignment = matrix::Quatd{};
@@ -596,7 +598,7 @@ private:
 						trackPositions(imu.timestamp_sample, acc_dt);
 					}
 
-					updateTilt(imu.timestamp_sample, acc_dt);
+					updateTilt(imu.timestamp_sample, acc_dt, acceleration);
 				}
 			}
 		}
@@ -719,12 +721,13 @@ private:
 	AccHealth _health{};
 
 	// Direct branch: transform the weighted P increment with the pre-update attitude.
-	void updateTilt(uint64_t sample, double dt)
+	void updateTilt(uint64_t sample, double dt, const matrix::Vector3d &specific_frd)
 	{
 		const double length = _acc.value.norm();
 		const double ratio = length / static_cast<double>(CONSTANTS_ONE_G);
 
 		if (!(length > 0.)) {
+			_prediction = {};
 			return;
 		}
 
@@ -797,6 +800,7 @@ private:
 		const double weight = _health.weight(score, sample - _epoch);
 
 		if (!tilt_valid) {
+			_prediction = {};
 			return;
 		}
 
@@ -832,6 +836,14 @@ private:
 			}
 		}
 
+		// Diagnostic availability proxy, not MAX position health or a navigation validity flag.
+		const int group = position && covered && _position_selection.selected.score > 0.
+				  && (_frames.magnetic_seeded || _frames.dao_connected) ? _position_selection.selected.group : 0;
+
+		if (_feedback && !_prediction.predict(_frames.attitude(_alignment * integral), specific_frd, dt, group)) {
+			return;
+		}
+
 		if (++_steps == 250) {
 			_steps = 0;
 			const auto q = _alignment * integral;
@@ -840,6 +852,10 @@ private:
 			const int selected = _frames.selection.selected;
 			if (_mid) {
 				if (_feedback) {
+					const auto &p = _prediction.position;
+					const auto &v = _prediction.velocity;
+					PX4_INFO("INS preview %llu %d cm %.6f %.6f %.6f vel %.6f %.6f %.6f",
+						 (unsigned long long)sample, group, p(0), p(1), p(2), v(0), v(1), v(2));
 					PX4_INFO("PVT feedback %llu %u %.9g", (unsigned long long)sample, (unsigned)_aided_updates, _bias.norm());
 				}
 
@@ -979,6 +995,7 @@ private:
 	matrix::Quatf _q{};
 	vehicle_imu_s _last{};
 	bool _feedback{};
+	kty::InertialPrediction _prediction{};
 	uint32_t _aided_updates{};
 	bool _restart{true};
 	bool _reselect{true};
