@@ -5,6 +5,7 @@
 #include "DaoInput.hpp"
 #include "PvtInput.hpp"
 #include "PvtLever.hpp"
+#include "PositionTrack.hpp"
 #include <uORB/topics/kty_gnss_pvt.h>
 #include <uORB/topics/kty_gnss_baseline.h>
 #include "TrackingDifferentiator.hpp"
@@ -251,6 +252,7 @@ private:
 		return !_dao[0].device || _dao[0].device != _dao[1].device;
 	}
 
+	kty::PositionTrack _position_tracks[2]{};
 	kty::PvtLever _arms[2]{};
 	kty::PvtInput _positions[2]{};
 	uORB::Subscription _pvt[2]{
@@ -313,6 +315,11 @@ private:
 					// Ground-only diagnostic until the MAX flight state is available.
 					slot.observe(packet, now, _epoch, j == 1, false);
 
+					if (!slot.result.available || sub.get_last_generation() != generation + 1u ||
+					    (_position_tracks[j].epoch && _position_tracks[j].xyz != slot.result.xyz)) {
+						_position_tracks[j] = {};
+					}
+
 					if (!slot.state.last || _initialization != tilt_aligned ||
 					    (!_frames.magnetic_seeded && !_frames.dao_connected)) {
 						_arms[j].clear();
@@ -331,6 +338,27 @@ private:
 			if (!_positions[j].state.last) {
 				_arms[j].clear();
 			}
+		}
+	}
+
+	void trackPositions(uint64_t sample, double dt)
+	{
+		for (unsigned j = 0; j < 2; ++j) {
+			const auto &slot = _positions[j];
+			const auto &r = slot.result;
+			const auto &arm = _arms[j];
+			auto &track = _position_tracks[j];
+
+			if (!r.available || (arm.configured() && (!arm.ready || arm.stamp != slot.state.last))) {
+				if (track.epoch) {
+					track = {};
+				}
+
+				continue;
+			}
+
+			const auto velocity = arm.configured() ? arm.velocity : matrix::Vector3d{r.east, r.north, r.up};
+			track.step(sample, dt, _gain, slot.epoch, slot.state.last, r.xyz, slot.targetDelay(), velocity);
 		}
 	}
 
@@ -429,6 +457,10 @@ private:
 			if (_history) {
 				_history->reset();
 
+				for (auto &track : _position_tracks) {
+					track = {};
+				}
+
 				for (auto &arm : _arms) {
 					arm.clear();
 				}
@@ -519,6 +551,10 @@ private:
 				_restart = !_acc_change.update((rotated - _previous_acc) / acc_dt, acc_dt, _gain);
 
 				if (!_restart) {
+					if (_positions[0].device || _positions[1].device) {
+						trackPositions(imu.timestamp_sample, acc_dt);
+					}
+
 					updateTilt(imu.timestamp_sample, acc_dt);
 				}
 			}
@@ -714,6 +750,14 @@ private:
 				for (unsigned j = 0; j < 2; ++j) {
 					const auto &slot = _positions[j];
 					const auto &arm = _arms[j];
+
+					const auto &track = _position_tracks[j];
+
+					if (slot.device) {
+						PX4_INFO("PVT track %d count %u group %u delay %.7f TD %.5f %.5f %.5f",
+							 (int)slot.device, (unsigned)track.count, (unsigned)track.group,
+							 track.delay, track.td.value(0), track.td.value(1), track.td.value(2));
+					}
 
 					if (arm.ready) {
 						PX4_INFO("PVT arm %d %llu %llu offset %.3f %.3f %.3f",

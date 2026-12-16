@@ -259,3 +259,17 @@ older packets without a matching correction; reseed on detected queue
 gaps, epoch changes or lost history. A fix-invalid PVT still updates the
 previous offset. The signed offset change affects velocity only above
 100 microseconds. This does not establish equivalence of task scheduling.
+
+### PVT acceleration tracking (-d, diagnostics only)
+
+Each bound ordinary/mobile input uses fixed storage and the shared
+KTY_ACC_TD4P. This is not PX4 IMU selection or GNSS blending. Raw ENU
+velocity (cm/s), or lever-corrected velocity when configured, is sampled
+at the accepted acceleration tick. Three changed PVT stamps warm the
+tracker after registration. Subsequent duplicates supply zero acceleration
+but keep stepping the filter. A new velocity impulse uses inverse IMU
+dt, not inverse PVT dt. For three seconds after warmup the gain is 3x.
+Group 0 is warming or absent; 2 is XY; 3 is XYZ. None implies health.
+The delay state follows the target with coefficient 0.1 * IMU dt.
+Loss, type/session changes, detected queue skips and IMU restart discard
+track state. No scoring, selection or position-aided attitude feedback here.
