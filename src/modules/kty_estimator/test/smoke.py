@@ -29,6 +29,7 @@ with tempfile.TemporaryDirectory() as d, open('smoke.log', 'w') as log:
 
     try:
         c.expect_exact('pxh> ')
+        assert cmd('param show -q SENS_EN_MAGSIM') == '0'
         assert cmd('param show -q SENS_IMU_MODE') == '1'
         assert 'not running' in cmd('kty_estimator status').lower()
         for i in range(2):
@@ -71,6 +72,23 @@ with tempfile.TemporaryDirectory() as d, open('smoke.log', 'w') as log:
                     assert abs(n - 1) < 0.001
                     return (2*(x*z-w*y)/n, 2*(y*z+w*x)/n, 1-2*(x*x+y*y)/n)
 
+                seeds = re.findall(r'mag seed (\d+) (\S+) health (-?\d+)', trace)
+                assert len(seeds) == 1 and seeds[0][2] == '50' and math.isfinite(float(seeds[0][1])), seeds
+                magnetic = re.findall(r'mag attitude (\d+) ([-.0-9e+ ]+)', trace)
+                assert len(magnetic) == len(tracks) and magnetic
+
+                def yaw(q):
+                    w, x, y, z = map(float, q.replace(',', ' ').split())
+                    return math.atan2(2*(w*z+x*y), 1-2*(y*y+z*z))
+
+                offsets = []
+                for (ts, q), (tm, qm) in zip(tracks, magnetic):
+                    assert ts == tm and math.dist(down(q), down(qm)) < 1e-5
+                    assert abs(math.remainder(yaw(qm)-yaw(q)-float(seeds[0][1]), 2*math.pi)) < 1e-5
+                    t, truth = min(samples, key=lambda item: abs(item[0] - int(tm)))
+                    assert abs(t - int(tm)) <= 25000
+                    offsets.append(math.degrees(math.remainder(yaw(qm)-yaw(truth), 2*math.pi)))
+                print(f'Magnetic minus Gazebo yaw (deg, no declination): {min(offsets):.5f}..{max(offsets):.5f}')
                 errors = []
                 for timestamp, estimate in [(stamp, seed[2]), *tracks]:
                     t, truth = min(samples, key=lambda item: abs(item[0] - int(timestamp)))

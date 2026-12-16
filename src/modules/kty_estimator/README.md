@@ -51,3 +51,9 @@ bounds are local). Reset on source/calibration change, IMU restart, invalid
 input or age >2 s. The held sample is for tracking only, not a heading validity
 claim. No multi-slot arbitration, external sensor transform, heading correction
 or feedback. Missing magnetometer data must not invalidate tilt.
+
+After tilt alignment, a single magnetic yaw offset is captured per tracker
+epoch. The NED candidate is left-multiplied only for diagnostics. The initial
+field score is not a readiness flag. The horizontal floor (1e-6 G) is a local
+degeneracy guard. No declination compensation, INS_FIXED path, continuous yaw
+fusion or navigation publication. Compare magnetic and geographic yaw separately.

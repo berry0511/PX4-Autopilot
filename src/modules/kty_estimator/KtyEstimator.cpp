@@ -240,6 +240,7 @@ private:
 			}
 
 			if (!_mag_sample.timestamp_sample) {
+				_mag_yaw = NAN;
 				_mag = {};
 				_mag.value = relative.rotateVector(matrix::Vector3d{next.magnetometer_ga[0], next.magnetometer_ga[1],
 							next.magnetometer_ga[2]});
@@ -440,9 +441,29 @@ private:
 			}
 		}
 
+		// Single-source magnetic north candidate only. Never rotate the tilt/bias loop.
+		if (_mag_sample.timestamp_sample && !PX4_ISFINITE(_mag_yaw)) {
+			const auto field = _alignment.rotateVector(_mag.value);
+
+			// FLU to FRD and ENU to NED: pi/2 - atan2(X, -Y), modulo 2*pi.
+			if (field.isAllFinite() && hypot(field(0), field(1)) > 1.e-6) {
+				_mag_yaw = atan2(-field(1), field(0));
+				const double strength = field.norm();
+				const int health = strength < 0.3 || strength > 0.9 ? -100 : 50;
+				PX4_INFO("mag seed %llu %.9g health %d", (unsigned long long)sample, _mag_yaw, health);
+			}
+		}
+
 		if (++_steps == 250) {
 			_steps = 0;
 			const auto q = _alignment * integral;
+
+			if (_mag_sample.timestamp_sample && PX4_ISFINITE(_mag_yaw)) {
+				const auto magnetic = matrix::Quatd{cos(_mag_yaw * 0.5), 0., 0., sin(_mag_yaw * 0.5)} * q;
+				PX4_INFO("mag attitude %llu %.9g %.9g %.9g %.9g", (unsigned long long)sample,
+					 magnetic(0), magnetic(1), magnetic(2), magnetic(3));
+			}
+
 			if (_mag_sample.timestamp_sample) {
 				const auto field = _alignment.rotateVector(_mag.value);
 				PX4_INFO("mag track %llu %.8g %.8g %.8g", (unsigned long long)_mag_sample.timestamp_sample,
@@ -458,6 +479,7 @@ private:
 		}
 	}
 
+	double _mag_yaw{NAN};
 	matrix::Quatd _alignment{};
 	uint16_t _steps{};
 	float _p{}, _i{}, _limit{};
