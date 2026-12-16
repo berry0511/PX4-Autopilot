@@ -162,3 +162,45 @@ parameters:
       default: 0
       min: 0
       reboot_required: true
+    KTY_PVT_STD_X:
+      description:
+        short: STD antenna forward from IMU (cm)
+        long: Physical FLU offset, not inferable from PVT or DAO baseline. Diagnostic only.
+      type: float
+      default: 0
+      reboot_required: true
+    KTY_PVT_STD_Y:
+      description:
+        short: STD antenna left from IMU (cm)
+        long: Physical FLU offset, not inferable from PVT or DAO baseline. Diagnostic only.
+      type: float
+      default: 0
+      reboot_required: true
+    KTY_PVT_STD_Z:
+      description:
+        short: STD antenna up from IMU (cm)
+        long: Physical FLU offset, not inferable from PVT or DAO baseline. Diagnostic only.
+      type: float
+      default: 0
+      reboot_required: true
+    KTY_PVT_MOB_X:
+      description:
+        short: MOB antenna forward from IMU (cm)
+        long: Physical FLU offset, not inferable from PVT or DAO baseline. Diagnostic only.
+      type: float
+      default: 0
+      reboot_required: true
+    KTY_PVT_MOB_Y:
+      description:
+        short: MOB antenna left from IMU (cm)
+        long: Physical FLU offset, not inferable from PVT or DAO baseline. Diagnostic only.
+      type: float
+      default: 0
+      reboot_required: true
+    KTY_PVT_MOB_Z:
+      description:
+        short: MOB antenna up from IMU (cm)
+        long: Physical FLU offset, not inferable from PVT or DAO baseline. Diagnostic only.
+      type: float
+      default: 0
+      reboot_required: true

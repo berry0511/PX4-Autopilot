@@ -241,3 +241,21 @@ place of a longitude check; KTY rejects malformed coordinates instead.
 The target delay is the shared receiver DAO delay if bound, otherwise
 the MAX GPS default (0.1 s), plus half the PVT receipt interval. This
 does not apply a time shift, smooth the delay or compensate a lever arm.
+
+### Nonzero PVT lever probe (-d only)
+
+KTY_PVT_STD_X/Y/Z and KTY_PVT_MOB_X/Y/Z are physical IMU-to-antenna
+offsets in FLU centimetres. Device ID and DAO baseline cannot supply
+this information. Zero disables the extra probe. PX4 already rotates
+the IMU to FRD; no second mounting rotation is applied. The raw map and
+receiver altitude integration remain independent of this diagnostic.
+Only use corrected Z for valid XYZ. No feedback or navigation publication.
+
+Registration in MAX reads the current integral. KTY may start later,
+so the first observed pose seeds the offset instead of fabricating
+a registration pose. Use the last half-rate gyro write at or before
+PVT receipt and the preceding completed tilt/heading correction. Skip
+older packets without a matching correction; reseed on detected queue
+gaps, epoch changes or lost history. A fix-invalid PVT still updates the
+previous offset. The signed offset change affects velocity only above
+100 microseconds. This does not establish equivalence of task scheduling.

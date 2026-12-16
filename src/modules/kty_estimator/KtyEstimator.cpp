@@ -4,6 +4,7 @@
 #include "HeadingFrames.hpp"
 #include "DaoInput.hpp"
 #include "PvtInput.hpp"
+#include "PvtLever.hpp"
 #include <uORB/topics/kty_gnss_pvt.h>
 #include <uORB/topics/kty_gnss_baseline.h>
 #include "TrackingDifferentiator.hpp"
@@ -250,6 +251,7 @@ private:
 		return !_dao[0].device || _dao[0].device != _dao[1].device;
 	}
 
+	kty::PvtLever _arms[2]{};
 	kty::PvtInput _positions[2]{};
 	uORB::Subscription _pvt[2]{
 		{ORB_ID(kty_gnss_pvt), 0}, {ORB_ID(kty_gnss_pvt), 1}
@@ -261,6 +263,12 @@ private:
 		auto &mobile = _positions[1].device;
 		const bool ok = param_get(param_find("KTY_PVT_STD_ID"), &normal) == PX4_OK
 		       && param_get(param_find("KTY_PVT_MOB_ID"), &mobile) == PX4_OK
+		       && param_get(param_find("KTY_PVT_STD_X"), &_arms[0].forward) == PX4_OK
+		       && param_get(param_find("KTY_PVT_STD_Y"), &_arms[0].left) == PX4_OK
+		       && param_get(param_find("KTY_PVT_STD_Z"), &_arms[0].up) == PX4_OK
+		       && param_get(param_find("KTY_PVT_MOB_X"), &_arms[1].forward) == PX4_OK
+		       && param_get(param_find("KTY_PVT_MOB_Y"), &_arms[1].left) == PX4_OK
+		       && param_get(param_find("KTY_PVT_MOB_Z"), &_arms[1].up) == PX4_OK
 		       && normal >= 0 && mobile >= 0 && (!normal || normal != mobile);
 
 		for (auto &position : _positions) {
@@ -268,6 +276,12 @@ private:
 				if (dao.device && dao.device == position.device) {
 					position.delay = dao.delay;
 				}
+			}
+		}
+
+		for (const auto &arm : _arms) {
+			if (!PX4_ISFINITE(arm.forward) || !PX4_ISFINITE(arm.left) || !PX4_ISFINITE(arm.up)) {
+				return false;
 			}
 		}
 
@@ -279,16 +293,44 @@ private:
 		for (auto &sub : _pvt) {
 			kty_gnss_pvt_s packet{};
 
-			for (unsigned i = 0; i < kty_gnss_pvt_s::ORB_QUEUE_LENGTH && sub.update(&packet); ++i) {
+			for (unsigned i = 0; i < kty_gnss_pvt_s::ORB_QUEUE_LENGTH; ++i) {
+				const auto generation = sub.get_last_generation();
+
+				if (!sub.update(&packet)) {
+					break;
+				}
+
 				const auto now = hrt_absolute_time();
-				// Ground-only diagnostic until the MAX flight state is available.
-				_positions[0].observe(packet, now, _epoch, false, false);
-				_positions[1].observe(packet, now, _epoch, true, false);
+
+				for (unsigned j = 0; j < 2; ++j) {
+					auto &slot = _positions[j];
+
+					if (!slot.device || packet.device_id != static_cast<uint32_t>(slot.device)) {
+						continue;
+					}
+
+					const auto prior = slot.state.last;
+					// Ground-only diagnostic until the MAX flight state is available.
+					slot.observe(packet, now, _epoch, j == 1, false);
+
+					if (!slot.state.last || _initialization != tilt_aligned ||
+					    (!_frames.magnetic_seeded && !_frames.dao_connected)) {
+						_arms[j].clear();
+
+					} else if (_arms[j].configured() && prior != slot.state.last) {
+						_arms[j].update(slot, *_history, _frames.attitude(_alignment),
+								_last.timestamp_sample, sub.get_last_generation() != generation + 1u);
+					}
+				}
 			}
 		}
 
-		for (auto &slot : _positions) {
-			slot.expire(hrt_absolute_time());
+		for (unsigned j = 0; j < 2; ++j) {
+			_positions[j].expire(hrt_absolute_time());
+
+			if (!_positions[j].state.last) {
+				_arms[j].clear();
+			}
 		}
 	}
 
@@ -386,6 +428,10 @@ private:
 
 			if (_history) {
 				_history->reset();
+
+				for (auto &arm : _arms) {
+					arm.clear();
+				}
 
 				for (auto &slot : _positions) {
 					slot.resetTracking();
@@ -665,7 +711,19 @@ private:
 			}
 
 			if (_history) {
-				for (const auto &slot : _positions) {
+				for (unsigned j = 0; j < 2; ++j) {
+					const auto &slot = _positions[j];
+					const auto &arm = _arms[j];
+
+					if (arm.ready) {
+						PX4_INFO("PVT arm %d %llu %llu offset %.3f %.3f %.3f",
+							 (int)slot.device, (unsigned long long)arm.stamp, (unsigned long long)arm.gyro_stamp,
+							 arm.offset(0), arm.offset(1), arm.offset(2));
+						PX4_INFO("PVT corrected %d cm %.3f %.3f %.3f vel %.3f %.3f %.3f",
+							 (int)slot.device, arm.position(0), arm.position(1), arm.position(2),
+							 arm.velocity(0), arm.velocity(1), arm.velocity(2));
+					}
+
 					if (slot.device) {
 						const auto &r = slot.result;
 						PX4_INFO("PVT %d valid %d xyz %d hp %d trust %.1f %.1f ENU %.1f %.1f %.1f",

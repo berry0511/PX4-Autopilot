@@ -40,6 +40,8 @@ public:
 		}
 	}
 
+	const Entry *latest() const { return _count ? &_entries[(_next + capacity - 1u) % capacity] : nullptr; }
+
 	// MAX indexes relative to the last write, not the current frame.
 	// Do not expose unfilled entries or pass saturation off as full coverage.
 	const Entry *lookup(double delay_s, double gyro_hz) const
@@ -58,7 +60,7 @@ public:
 		return &_entries[index];
 	}
 
-	// External timing comparison only. Find the last sample not later than
+	// Find the last sample not later than
 	// receipt minus receiver delay. Never extrapolate across ring boundaries.
 	const Entry *atReceipt(uint64_t receipt, double delay_s) const
 	{
