@@ -17,3 +17,9 @@ restarts acquisition. This is not an alignment flag, bias or gravity correction.
 On nominal gain, compute a one-shot gravity tilt candidate. The 0.9..1.1 g
 sanity window is local, not a MAX motion detector. Only diagnostic output;
 yaw is unresolved. The smoke test compares body down vectors, not headings.
+
+After acquisition the diagnostic alignment is tracked separately from the
+gyro frame. KTY_ACC_CORR_P and KTY_ACC_ERR_MAX use MAX defaults; the ranges
+are local guards. Only the direct proportional increment is reference-based.
+Unit confidence, gravity residual construction and composition are static
+test assumptions, not verified MAX gating. No bias, yaw or navigation output.

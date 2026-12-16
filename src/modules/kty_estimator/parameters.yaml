@@ -12,3 +12,22 @@ parameters:
       max: 2.0
       decimal: 2
       reboot_required: true
+    KTY_ACC_CORR_P:
+      description:
+        short: Gravity correction proportional gain
+        long: MAX reference default for diagnostic comparison. No airframe tuning required.
+      type: float
+      default: 2.0
+      min: 0.0
+      max: 5.0
+      reboot_required: true
+    KTY_ACC_ERR_MAX:
+      description:
+        short: Gravity correction rotation limit
+        long: MAX reference norm limit before proportional scaling. Read at module start.
+      type: float
+      unit: rad
+      default: 0.45
+      min: 0.0
+      max: 3.14
+      reboot_required: true

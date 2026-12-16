@@ -27,6 +27,10 @@ public:
 
 		if (instance) {
 			if (param_get(param_find("KTY_ACC_TD4P"), &instance->_gain) != PX4_OK
+			    || param_get(param_find("KTY_ACC_CORR_P"), &instance->_p) != PX4_OK
+			    || param_get(param_find("KTY_ACC_ERR_MAX"), &instance->_limit) != PX4_OK
+			    || !PX4_ISFINITE(instance->_p) || instance->_p < 0.f || instance->_p > 5.f
+			    || !PX4_ISFINITE(instance->_limit) || instance->_limit < 0.f || instance->_limit > 3.14f
 			    || !PX4_ISFINITE(instance->_gain) || instance->_gain < .01f || instance->_gain > 2.f) {
 				PX4_ERR("invalid KTY_ACC_TD4P");
 				delete instance;
@@ -148,6 +152,8 @@ private:
 			_gyro = {};
 			_samples = 0;
 			_seeded = false;
+			_steps = 0;
+			_alignment = matrix::Quatd{};
 		}
 
 		// Already integrated over the sample interval; do not multiply by dt again.
@@ -179,6 +185,9 @@ private:
 
 				if (!_seeded) {
 					seedTilt(imu.timestamp_sample);
+
+				} else {
+					updateTilt(imu.timestamp_sample, acc_dt);
 				}
 			}
 		}
@@ -206,6 +215,7 @@ private:
 			return;
 		}
 
+		_alignment = matrix::Quatd{correction(0), correction(1), correction(2), correction(3)};
 		_seeded = true;
 		_acc.rate.zero();
 		_acc.second.zero();
@@ -214,6 +224,46 @@ private:
 			 (double)candidate(0), (double)candidate(1), (double)candidate(2), (double)candidate(3));
 	}
 
+	// Direct, unprojected MAX proportional branch. Weight is an input,
+	// not a substitute for the still unverified motion confidence logic.
+	static matrix::Vector3d tiltStep(const matrix::Vector3d &error, double limit, double gain, double weight, double dt)
+	{
+		const double n2 = error.norm_squared();
+		const double scale = n2 > limit * limit ? sqrt(limit * limit / n2) : 1.;
+		return (error * scale) * (dt * (weight * gain));
+	}
+
+	void updateTilt(uint64_t sample, double dt)
+	{
+		const double ratio = _acc.value.norm() / static_cast<double>(CONSTANTS_ONE_G);
+
+		if (!(ratio > 0.9 && ratio < 1.1)) {
+			return;
+		}
+
+		// Static diagnostic hypothesis only: unit confidence, no bias feedback.
+		const matrix::Vector3d up = _alignment.rotateVector(_acc.value);
+		const matrix::Quatd residual{up, matrix::Vector3d{0., 0., -1.}};
+		const auto step = tiltStep(matrix::AxisAngle<double>{residual}, _limit, _p, 1., dt);
+		_alignment = matrix::Quatd{matrix::AxisAngle<double>{step}} * _alignment;
+		_alignment.normalize();
+
+		if (!_alignment.isAllFinite()) {
+			_restart = true;
+			return;
+		}
+
+		if (++_steps == 250) {
+			_steps = 0;
+			const auto q = _alignment * matrix::Quatd{_q(0), _q(1), _q(2), _q(3)};
+			PX4_INFO("tilt track %llu %.7f %.7f %.7f %.7f", (unsigned long long)sample,
+				 q(0), q(1), q(2), q(3));
+		}
+	}
+
+	matrix::Quatd _alignment{};
+	uint16_t _steps{};
+	float _p{}, _limit{};
 	bool _seeded{false};
 	float _gain{};
 	uint16_t _samples{};
