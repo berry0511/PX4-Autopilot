@@ -122,3 +122,27 @@ parameters:
       default: 0.1
       unit: s
       reboot_required: true
+    KTY_MAG0_ID:
+      description:
+        short: KTY INS magnetometer device ID
+        long: Physical role binding for calibrated magnetic input. Zero leaves this slot unbound. All zero uses primary-only mode.
+      type: int32
+      default: 0
+      min: 0
+      reboot_required: true
+    KTY_MAG1_ID:
+      description:
+        short: KTY external magnetometer device ID
+        long: Physical role binding for calibrated magnetic input. Zero leaves this slot unbound. All zero uses primary-only mode.
+      type: int32
+      default: 0
+      min: 0
+      reboot_required: true
+    KTY_MAG2_ID:
+      description:
+        short: KTY internal magnetometer device ID
+        long: Physical role binding for calibrated magnetic input. Zero leaves this slot unbound. All zero uses primary-only mode.
+      type: int32
+      default: 0
+      min: 0
+      reboot_required: true

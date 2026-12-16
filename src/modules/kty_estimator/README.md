@@ -159,3 +159,23 @@ The shared heading attitude log is normalized FRD/NED wxyz. Magnetic
 comparison logs stop after the first DAO alignment. Health is only the
 seed, first DAO and no-source tracking branch, not a readiness flag.
 No early realignment, SLAM, fixed INS or navigation publication.
+
+### Magnetic role bindings (supersedes single-field input notes)
+
+Use native calibrated vehicle_magnetometer publications, never sensor_mag
+raw values or estimator-derived heading. SENS_MAG_MODE=0 exposes up to
+four instances. KTY_MAG0_ID / KTY_MAG1_ID / KTY_MAG2_ID map physical
+devices to MAX INS, external and internal roles. These installation roles
+cannot be inferred from publication order or the PX4 primary vote.
+Bind ordinary magnetic devices only. The MAX SLAM flag is set by a distinct
+registration API, not implied by slot 0. No SLAM provider is connected.
+
+Default primary-only mode (1) with all IDs zero keeps the single-field
+diagnostic on slot 0, not a claim that its sensor is an INS. Primary-only
+mode accepts at most one explicit ID. All-instance mode requires at least
+one binding. Duplicate configured IDs fail startup. No fallback for a
+missing binding. Ambiguous simultaneous reports for a bound ID invalidate
+that slot until unique. A calibration change resets only the affected TD4
+and score. First usable field seeds once in slot order; initial ID changes
+on first ordinary DAO alignment. Re-acquisition never assumes on-ground
+state for boot-window realignment. No navigation outputs.

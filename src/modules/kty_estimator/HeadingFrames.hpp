@@ -11,6 +11,7 @@ struct HeadingFrames {
 	matrix::Quatd absolute{}, correction{};
 	bool dao_connected{};
 	bool magnetic_seeded{};
+	int initial{-1};
 	float health{-100.f}; // Tracking phase only; not a readiness decision.
 
 	void seedMagnetic(double yaw, double strength)
@@ -40,6 +41,7 @@ struct HeadingFrames {
 		if (id >= 3 && id != prior && !dao_connected && !slam[id - 3]) {
 			absolute = up(fixed ? 0. : selection.offset);
 			dao_connected = true;
+			initial = id;
 			health = 70.f;
 		}
 		correction = up(delta) * correction;
