@@ -200,6 +200,7 @@ set(msg_files
 	SensorAccel.msg
 	SensorAccelFifo.msg
 	SensorBaro.msg
+	KtyImuFrame.msg
 	SensorCombined.msg
 	SensorCorrection.msg
 	SensorGnssRelative.msg
