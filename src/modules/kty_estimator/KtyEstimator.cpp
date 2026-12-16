@@ -3,6 +3,8 @@
 #include "DaoTrack.hpp"
 #include "HeadingFrames.hpp"
 #include "DaoInput.hpp"
+#include "PvtInput.hpp"
+#include <uORB/topics/kty_gnss_pvt.h>
 #include <uORB/topics/kty_gnss_baseline.h>
 #include "TrackingDifferentiator.hpp"
 #include "GyroHistory.hpp"
@@ -74,8 +76,8 @@ public:
 			instance->_mag_count = mode == 1 ? 1 : 4;
 
 			if (history) {
-				if (!instance->configureDao()) {
-					PX4_ERR("invalid DAO binding or geometry");
+				if (!instance->configureDao() || !instance->configurePvt()) {
+					PX4_ERR("invalid PVT/DAO binding or geometry");
 					delete instance;
 					return PX4_ERROR;
 				}
@@ -120,7 +122,7 @@ public:
 	{
 		PRINT_MODULE_USAGE_NAME("kty_estimator", "estimator");
 		PRINT_MODULE_USAGE_COMMAND("start");
-		PRINT_MODULE_USAGE_PARAM_FLAG('d', "Probe DAO input and gyro history", true);
+		PRINT_MODULE_USAGE_PARAM_FLAG('d', "Probe PVT, DAO and gyro history", true);
 		PRINT_MODULE_USAGE_DEFAULT_COMMANDS();
 		return 0;
 	}
@@ -248,6 +250,38 @@ private:
 		return !_dao[0].device || _dao[0].device != _dao[1].device;
 	}
 
+	kty::PvtInput _positions[2]{};
+	uORB::Subscription _pvt[2]{
+		{ORB_ID(kty_gnss_pvt), 0}, {ORB_ID(kty_gnss_pvt), 1}
+	};
+
+	bool configurePvt()
+	{
+		auto &normal = _positions[0].device;
+		auto &mobile = _positions[1].device;
+		return param_get(param_find("KTY_PVT_STD_ID"), &normal) == PX4_OK
+		       && param_get(param_find("KTY_PVT_MOB_ID"), &mobile) == PX4_OK
+		       && normal >= 0 && mobile >= 0 && (!normal || normal != mobile);
+	}
+
+	void updatePvt()
+	{
+		for (auto &sub : _pvt) {
+			kty_gnss_pvt_s packet{};
+
+			for (unsigned i = 0; i < kty_gnss_pvt_s::ORB_QUEUE_LENGTH && sub.update(&packet); ++i) {
+				const auto now = hrt_absolute_time();
+				// Ground-only diagnostic until the MAX flight state is available.
+				_positions[0].observe(packet, now, _epoch, false, false);
+				_positions[1].observe(packet, now, _epoch, true, false);
+			}
+		}
+
+		for (auto &slot : _positions) {
+			slot.expire(hrt_absolute_time());
+		}
+	}
+
 	void updateDao()
 	{
 		for (auto &sub : _baseline) {
@@ -343,6 +377,10 @@ private:
 			if (_history) {
 				_history->reset();
 
+				for (auto &slot : _positions) {
+					slot.resetTracking();
+				}
+
 				for (auto &track : _tracks) {
 					track = {};
 				}
@@ -379,6 +417,10 @@ private:
 			if (_history) {
 				_history->push(imu.timestamp_sample, _q);
 				_last_gyro_dt_us = imu.delta_angle_dt;
+
+				if (_positions[0].device || _positions[1].device) {
+					updatePvt();
+				}
 
 				if (_dao[0].device || _dao[1].device) {
 					updateDao();
@@ -613,6 +655,15 @@ private:
 			}
 
 			if (_history) {
+				for (const auto &slot : _positions) {
+					if (slot.device) {
+						const auto &r = slot.result;
+						PX4_INFO("PVT %d valid %d xyz %d hp %d trust %.1f %.1f ENU %.1f %.1f %.1f",
+							 (int)slot.device, (int)r.available, (int)r.xyz, (int)r.precise,
+							 r.xy, r.z, r.east, r.north, r.up);
+					}
+				}
+
 				for (const auto &slot : _dao) {
 					if (slot.device) {
 						const auto *fixed = _history->lookup(slot.delay, 1.e6 / _last_gyro_dt_us);

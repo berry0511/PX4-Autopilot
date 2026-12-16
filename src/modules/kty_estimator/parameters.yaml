@@ -146,3 +146,19 @@ parameters:
       default: 0
       min: 0
       reboot_required: true
+    KTY_PVT_STD_ID:
+      description:
+        short: KTY standard UBX device ID
+        long: Physical receiver role is not encoded by NAV-PVT. Zero disables this diagnostic input.
+      type: int32
+      default: 0
+      min: 0
+      reboot_required: true
+    KTY_PVT_MOB_ID:
+      description:
+        short: KTY mobile UBX device ID
+        long: Physical receiver role is not encoded by NAV-PVT. Zero disables this diagnostic input.
+      type: int32
+      default: 0
+      min: 0
+      reboot_required: true

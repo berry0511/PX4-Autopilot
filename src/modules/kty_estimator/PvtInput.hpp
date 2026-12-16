@@ -1,0 +1,119 @@
+#pragma once
+#include <stdint.h>
+namespace kty
+{
+struct PvtInput {
+	struct Result {
+		bool available, xyz, precise;
+		uint8_t fix;
+		double lat, lon, alt, east, north, up, xy, z;
+	};
+	// One state per uninterrupted receiver session. Local receipt time only.
+	struct Receiver {
+		uint64_t last{}, start{};
+		bool seeded{}, stable{}, valid{}, vertical{}, precise{};
+		double alt{}, prev{};
+		template <class Packet> Result sample(const Packet &p, uint64_t now, bool mobile, bool flight)
+		{
+			uint8_t fix = p.fix_type ? p.fix_type : 1;
+			if (p.fix_type && (p.flags & 3) == 3) {
+				if ((p.flags >> 6) == 1) {
+					fix = 5;
+				}
+				if ((p.flags >> 6) == 2) {
+					fix = 6;
+				}
+			}
+			const bool good = p.fix_type == 3 && (p.flags & 1) && p.num_sv >= 5;
+			if (!good || (valid && p.h_acc_mm > (!mobile && flight ? 15000U : 3500U))) {
+				valid = vertical = stable = false;
+			} else if (!valid) {
+				if (p.h_acc_mm >= 2500) {
+					stable = false;
+				} else if (!stable) {
+					start = now;
+					stable = true;
+				} else if (now - start > 3000000) {
+					valid = true;
+					stable = false;
+				}
+			}
+			const double msl = p.altitude_msl_mm * .1;
+			if (!vertical && p.v_acc_mm < 2500) {
+				vertical = seeded = true;
+				alt = msl;
+			}
+			if (p.v_acc_mm > 15000) {
+				vertical = false;
+			}
+			// MAX TIME() starts at zero; integration is capped even on the first sample.
+			const double dt = now - last > 1000000 ? 1. : (now - last) * 1e-6;
+			last = now;
+			const double up = -double(p.velocity_ned_mm_s[2]) * .1;
+			if (seeded) {
+				alt += .5 * (up + prev) * dt;
+			}
+			prev = up;
+			const bool entering = !mobile && !precise && fix == 6 && p.v_acc_mm < 250;
+			precise = entering || (!mobile && precise && fix == 6 && p.v_acc_mm <= 350);
+			if (entering) {
+				alt = msl;
+			}
+			if (precise) {
+				alt += .5 * dt * (msl - alt);
+			}
+			const double h = p.h_acc_mm * .1, v = p.v_acc_mm * .1;
+			const double min_h = mobile ? 150. : (fix == 6 ? 0. : 100.);
+			const double min_v = mobile ? 300. : (precise ? 0. : 200.);
+			return {valid, vertical && !entering,	    precise,
+				fix,   p.latitude_e7 * 1e-7,	    p.longitude_e7 * 1e-7,
+				alt,   p.velocity_ned_mm_s[1] * .1, p.velocity_ned_mm_s[0] * .1,
+				up,    h < min_h ? min_h : h,	    v < min_v ? min_v : v};
+		}
+	};
+	int32_t device{};
+	uint64_t epoch{}, receipt{};
+	bool closed{};
+	Result result{};
+	Receiver state{};
+	void resetTracking()
+	{
+		state = {};
+		result = {};
+	}
+	void expire(uint64_t now)
+	{
+		if (state.last && (now < state.last || now - state.last > 2000000ULL)) {
+			resetTracking();
+		}
+	}
+	template <class Packet>
+	void observe(const Packet &p, uint64_t now, uint64_t imu_epoch, bool mobile, bool flight)
+	{
+		if (device <= 0 || p.device_id != static_cast<uint32_t>(device) || !p.receiver_epoch ||
+		    p.receiver_epoch < epoch || p.timestamp < p.receiver_epoch || p.timestamp > now) {
+			return;
+		}
+		if (p.receiver_epoch > epoch) {
+			resetTracking();
+			epoch = p.receiver_epoch;
+			receipt = 0;
+			closed = false;
+		}
+		if (closed || p.timestamp < receipt) {
+			return;
+		}
+		if (!p.has_pvt) {
+			closed = true;
+			resetTracking();
+			return;
+		}
+		if (p.timestamp == receipt || p.timestamp < imu_epoch || now - p.timestamp > 2000000ULL) {
+			return;
+		}
+		receipt = p.timestamp;
+		expire(receipt);
+		result = state.sample(p, receipt, mobile, flight);
+	}
+};
+} // namespace kty

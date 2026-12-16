@@ -218,3 +218,15 @@ with no fix is still a sample; session end publishes has_pvt=false even
 without RELPOSNED. The queue is bounded; consumers must enforce freshness
 and detect session changes even if they missed the end marker. No position
 feedback or flight-state inference is enabled by this transport.
+
+In diagnostic mode (-d), KTY_PVT_STD_ID binds the MAX ordinary Ublox
+profile and KTY_PVT_MOB_ID the UbloxMobile profile. Both default off.
+These are physical roles, not automatic assignments by instance, RTK
+status or DAO binding. Duplicate nonzero IDs are rejected. The ordinary
+profile uses ground accuracy limits only until MAX flight state exists.
+Read valid separately from xyz: the latter is the requested dimension,
+not fix availability. Trust distances are cm, velocities ENU cm/s.
+No height is integrated before the first vertical seed; the original
+drivers leave that initial value undefined. IMU restart, session change
+and PVT gaps over two seconds restart acquisition. The bounded input
+queue cannot reconstruct lost samples. No position output or correction.
