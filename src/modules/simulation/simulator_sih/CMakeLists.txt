@@ -43,6 +43,7 @@ px4_add_module(
 	MODULE_CONFIG
 		sih_params.yaml
 	DEPENDS
+		lat_lon_alt
 		mathlib
 		drivers_accelerometer
 		drivers_gyroscope
