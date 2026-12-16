@@ -42,15 +42,14 @@ at 0.5 * dt. Diagnostics are in cm/s^3, not an extra correction multiplier.
 After 3000 fast samples, wait for a valid local tilt seed. Clear acceleration
 derivatives and resume nominal TD4 on that sample (MAX phase 20000).
 Do not advance by elapsed frames to heading initialization or ready.
-Transfer alignment and heading selection are not implemented.
+Transfer alignment and heading readiness are not implemented.
 
 Magnetic diagnostics use the native selected calibrated FRD field, not a second
 offset calibration. The integral rotation precedes TD4 at acceleration cadence;
 the tilt correction follows it. KTY_MAG_TD4P maps MS_MagTD4P (default 0.5;
 bounds are local). Reset on source/calibration change, IMU restart, invalid
 input or age >2 s. The held sample is for tracking only, not a heading validity
-claim. No multi-slot arbitration, external sensor transform, heading correction
-or feedback. Missing magnetometer data must not invalidate tilt.
+claim. No external sensor transform or feedback into navigation. Missing magnetometer data must not invalidate tilt.
 
 After tilt alignment, a magnetic yaw seed is captured per tracker epoch. The NED candidate is left-multiplied only for diagnostics. The initial
 field score is not a readiness flag. The horizontal floor (1e-6 G) is a local
@@ -66,7 +65,14 @@ nonpositive score freezes the diagnostic correction. Reacquisition captures
 a fresh offset so it cannot recover prior drift instantaneously. A new
 sensor epoch instead requires a fresh seed. Feedback changes the diagnostic
 yaw and its residual history only, not the underlying gravity or bias loop.
-No MAX multi-slot arbitration, heading bias feedback or readiness claim.
+The tracking selector accepts three magnetic and two dual-antenna scores.
+Only magnetic slot 0 has a live input. Missing slots are unavailable.
+A positive DAO takes precedence over magnetometers; retain a nonnegative
+current DAO, otherwise pick the first positive DAO. Without one, a positive
+magnetic candidate permits retaining a nonnegative current source. Otherwise
+acquire the earliest highest magnetic score strictly above 0.4 or deselect.
+Offset capture is for tracking, not first-time absolute heading alignment.
+No DAO transport, heading bias feedback or readiness claim.
 
 Manual start -d allocates a 1500-entry gyro integral history for a DAO
 delay probe; normal start does not allocate it. Each entry stores the actual
@@ -77,3 +83,6 @@ sample interval as a rate proxy, not a hardware rate or measured latency.
 Logs include both timestamps to expose timing differences. No interpolation,
 identity substitution, or use of a saturated delay as valid coverage.
 No GNSS subscription, heading selection change, or navigation feedback.
+
+Host selector regression from this directory:
+`c++ -std=c++17 test/heading_selection.cpp -o /tmp/kty-heading && /tmp/kty-heading`

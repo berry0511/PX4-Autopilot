@@ -1,5 +1,6 @@
 #include "TrackingDifferentiator.hpp"
 #include "GyroHistory.hpp"
+#include "HeadingSelection.hpp"
 #include <cstring>
 #include <float.h>
 #include <lib/geo/geo.h>
@@ -486,8 +487,7 @@ private:
 				_mag_rate_max = 10.;
 				_mag_last_strength = 0.6;
 				_mag_score = -1000.;
-				_mag_selected = false;
-				_mag_offset = 0.;
+				_heading = {};
 				const double strength = field.norm();
 				const int health = strength < 0.3 || strength > 0.9 ? -100 : 50;
 				PX4_INFO("mag seed %llu %.9g health %d", (unsigned long long)sample, _mag_yaw, health);
@@ -515,7 +515,7 @@ private:
 
 			if (_mag_sample.timestamp_sample && PX4_ISFINITE(_mag_yaw)) {
 				PX4_INFO("mag score %.9g span %.9g", _mag_score, _mag_rate_max - _mag_rate_min);
-				PX4_INFO("mag selected %d yaw %.12g offset %.12g", (int)_mag_selected, _mag_yaw, _mag_offset);
+				PX4_INFO("mag selected %d yaw %.12g offset %.12g", (int)(_heading.selected == 0), _mag_yaw, _heading.offset);
 				const auto magnetic = matrix::Quatd{cos(_mag_yaw * 0.5), 0., 0., sin(_mag_yaw * 0.5)} * q;
 				PX4_INFO("mag attitude %llu %.9g %.9g %.9g %.9g", (unsigned long long)sample,
 					 magnetic(0), magnetic(1), magnetic(2), magnetic(3));
@@ -554,34 +554,22 @@ private:
 
 	double _mag_last_angle{}, _mag_last_strength{}, _mag_score{};
 	double _mag_rate_min{}, _mag_rate_max{};
-	// Single magnetic slot, no DAO. Retain a positive source; on acquisition
-	// capture its residual before applying the first increment (no yaw jump).
+	kty::HeadingSelection _heading{};
+
 	void correctMagYaw(double angle, double dt)
 	{
-		if (!(_mag_score > 0.)) {
-			_mag_selected = false;
-			return;
+		// vehicle_magnetometer supplies one calibrated source. Never populate
+		// other slots by duplicating it or substituting a GNSS heading field.
+		kty::HeadingSelection::Source sources[kty::HeadingSelection::count]{};
+		sources[0] = {_mag_score, angle};
+		const double step = _heading.update(sources, dt);
+
+		if (_heading.selected == 0) {
+			_mag_yaw = matrix::wrap_pi(_mag_yaw - step);
+			_mag_last_angle -= step;
 		}
-
-		if (!_mag_selected) {
-			if (_mag_score <= 0.4) {
-				return;
-			}
-
-			_mag_offset = angle;
-			_mag_selected = true;
-		}
-
-		const double diff = angle - _mag_offset;
-		const double error = diff > M_PI || diff < -M_PI ? matrix::wrap_pi(diff) : diff;
-		const double step = error * (1.5 * dt * _mag_score);
-		// MAX left-multiplies about Up. Our isolated NED yaw has the opposite sign.
-		_mag_yaw = matrix::wrap_pi(_mag_yaw - step);
-		_mag_last_angle -= step;
 	}
 
-	bool _mag_selected{};
-	double _mag_offset{};
 	double _mag_yaw{NAN};
 	matrix::Quatd _alignment{};
 	uint16_t _steps{};
