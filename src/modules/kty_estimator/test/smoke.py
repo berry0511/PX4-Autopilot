@@ -89,6 +89,7 @@ with tempfile.TemporaryDirectory() as d, open('smoke.log', 'w') as log:
 
                 seeds = re.findall(r'mag seed (\d+) (\S+) health (-?\d+)', trace)
                 assert len(seeds) == 1 and seeds[0][2] == '50' and math.isfinite(float(seeds[0][1])), seeds
+                assert re.findall(r'heading scan (\d+) initial (-?\d+)', trace) == [(seeds[0][0], '0')]
                 magnetic = re.findall(r'mag attitude (\d+) ([-.0-9e+ ]+)', trace)
                 assert len(magnetic) == len(tracks) and magnetic
 

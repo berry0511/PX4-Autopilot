@@ -11,12 +11,13 @@ struct HeadingFrames {
 	matrix::Quatd absolute{}, correction{};
 	bool dao_connected{};
 	bool magnetic_seeded{};
+	bool initial_scan_done{}; // MAX leaves the seed phase even when no field is available.
 	int initial{-1};
 	float health{-100.f}; // Tracking phase only; not a readiness decision.
 
 	void seedMagnetic(double yaw, double strength)
 	{
-		if (!magnetic_seeded && !dao_connected) {
+		if (!initial_scan_done && !magnetic_seeded && !dao_connected) {
 			correction = up(-yaw);
 			health = strength < .3 || strength > .9 ? -100.f : 50.f;
 			magnetic_seeded = true;

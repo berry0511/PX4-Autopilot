@@ -149,8 +149,8 @@ Each eligible tilt tick evaluates even a held baseline against advancing
 fixed-delay history. Invalid geometry, history or availability resets that
 tracker. A new IMU epoch clears all heading factors.
 
-Initial magnetic yaw seeds correction once. A late first field discards
-warming DAO tracks in the old frame. First ordinary DAO acquisition
+Initial magnetic yaw seeds correction once. The initial field scan is one-shot,
+even if no calibrated field is available. First ordinary DAO acquisition
 sets a separate absolute heading; that factor never enters residuals.
 Subsequent switches retain absolute alignment and capture a tracking
 offset. A correction shifts the magnetic angle history and rotates the
@@ -176,6 +176,19 @@ mode accepts at most one explicit ID. All-instance mode requires at least
 one binding. Duplicate configured IDs fail startup. No fallback for a
 missing binding. Ambiguous simultaneous reports for a bound ID invalidate
 that slot until unique. A calibration change resets only the affected TD4
-and score. First usable field seeds once in slot order; initial ID changes
+and score. The first scan uses slot order; initial ID changes
 on first ordinary DAO alignment. Re-acquisition never assumes on-ground
 state for boot-window realignment. No navigation outputs.
+
+The heading scan ends on the first eligible tilt update. A missing field
+leaves initial ID -1 and does not block relative tracking. A later magnetic
+source may score and be selected, but cannot directly seed absolute yaw.
+Withhold heading attitude logs until magnetic seed or ordinary DAO alignment.
+This is distinct from MAX early ground realignment, which still needs its
+own controller flight state. An IMU epoch reset reopens the scan.
+
+MAX external projection applies the sensor mounting and level rotation
+before the gyro integral. PX4 VehicleMagnetometer supplies a calibrated FRD
+vector with mounting and level adjustment already applied. Do not rotate
+it through the installation twice. Matching coordinate conventions does
+not establish equivalent physical calibration on an unmeasured airframe.

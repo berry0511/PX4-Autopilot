@@ -154,15 +154,11 @@ private:
 			}
 
 			if (!slot.initialized) {
-				if (!_frames.magnetic_seeded && !_frames.dao_connected) {
+				if (!_frames.initial_scan_done && !_frames.magnetic_seeded) {
 					const double yaw = atan2(-field(1), field(0));
 					_frames.seedMagnetic(yaw, field.norm());
 					_frames.initial = i;
 					PX4_INFO("mag seed %llu %.9g health %d", (unsigned long long)sample, yaw, (int)_frames.health);
-
-					for (auto &track : _tracks) {
-						track = {};
-					}
 				}
 
 				slot.last_angle = 0.;
@@ -180,6 +176,13 @@ private:
 			sources[i] = {slot.score, residual};
 			previous[i] = slot.last_angle;
 			mask |= 1u << i;
+		}
+
+		if (!_frames.initial_scan_done) {
+			// MS_AttitudeHeading 0x3194: no retry, including the no-magnetometer path.
+			_frames.initial_scan_done = true;
+			PX4_INFO("heading scan %llu initial %d", (unsigned long long)sample, _frames.initial);
+			return;
 		}
 
 		const auto correction = _frames.correction * _alignment;
@@ -625,7 +628,7 @@ private:
 			const int selected = _frames.selection.selected;
 			PX4_INFO("heading health %llu slot %d %.7g", (unsigned long long)sample, selected, (double)_frames.health);
 
-			if (selected >= 0) {
+			if (selected >= 0 && _frames.initial >= 0) {
 				PX4_INFO("heading attitude %llu slot %d %.7f %.7f %.7f %.7f", (unsigned long long)sample,
 					 selected, attitude(0), attitude(1), attitude(2), attitude(3));
 			}
@@ -665,7 +668,7 @@ private:
 
 			const auto &primary = _fields.slots[0];
 
-			if (primary.sample.timestamp_sample && primary.initialized && !_frames.dao_connected) {
+			if (primary.sample.timestamp_sample && primary.initialized && _frames.magnetic_seeded && !_frames.dao_connected) {
 				const auto &rotation = _frames.correction;
 				const double yaw = matrix::wrap_pi(2. * atan2(rotation(3), rotation(0)));
 				PX4_INFO("mag score %.9g span %.9g", primary.score, primary.high - primary.low);
