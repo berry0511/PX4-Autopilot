@@ -812,7 +812,7 @@ private:
 					 (unsigned long long)sample, selected_weight, (int)_selected_latched);
 				PX4_INFO("PVT choice %llu slot %d group %d score %.9g pure %.9g",
 					 (unsigned long long)sample, candidate.id, candidate.group, candidate.score, score);
-				PX4_INFO("PVT aided %llu active %d error %.9g step %.9g bias %.9g",
+				PX4_INFO("PVT aided %llu %d %.9g %.9g %.9g",
 					 (unsigned long long)sample, (int)covered, aided.residual_enu.norm(),
 					 aided.step_enu.norm(), aided.bias_frd.norm());
 			}

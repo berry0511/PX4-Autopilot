@@ -322,3 +322,4 @@ is ENU in cm/s². Convert continuous correction including tilt as E*C*F⁻¹
 and absolute heading as E*H*E⁻¹. Convert the independently limited bias
 input back to NED before inverse rotation into FRD (ground factor only).
 KTY_GYR_ERR_MAX mirrors MS_GyrErrMax. No write to attitude or gyro bias.
+PVT aided fields: sample timestamp (us), active, residual norm, step norm, bias increment norm.
