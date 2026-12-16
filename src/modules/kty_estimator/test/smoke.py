@@ -1,4 +1,5 @@
 """Native Gazebo only. No arming, truth feedback or reference estimator."""
+import math
 import os
 import pathlib
 import re
@@ -32,7 +33,29 @@ with tempfile.TemporaryDirectory() as d, open('smoke.log', 'w') as log:
         assert 'not running' in cmd('kty_estimator status').lower()
         for i in range(2):
             cmd('kty_estimator start')
-            time.sleep(14 if i == 0 else 2)
+            if i == 0:
+                time.sleep(9)
+                trace = cmd('listener vehicle_attitude_groundtruth -r 50 -n 320')
+                seed = re.search(r'tilt seed (\d+) ([-.0-9 ]+)', trace)
+                assert seed, 'no tilt seed within truth window'
+                stamp = int(seed[1])
+                samples = [(int(t), q) for t, q in re.findall(
+                    r'timestamp_sample: (\d+)[^\n]*\s+q: \[([^\]]+)\]', trace)]
+                t, truth = min(samples, key=lambda item: abs(item[0] - stamp))
+                assert abs(t - stamp) <= 25000, (stamp, t)
+
+                def down(q):
+                    w, x, y, z = map(float, q.replace(',', ' ').split())
+                    n = w*w + x*x + y*y + z*z
+                    assert abs(n - 1) < 0.001
+                    return (2*(x*z-w*y)/n, 2*(y*z+w*x)/n, 1-2*(x*x+y*y)/n)
+
+                dot = sum(a*b for a, b in zip(down(seed[2]), down(truth)))
+                error = math.degrees(math.acos(max(-1., min(1., dot))))
+                print(f'Static tilt error {error:.5f} deg; sample skew {abs(t-stamp)} us')
+                assert error < 2., error  # static smoke check, not a flight accuracy bound
+            else:
+                time.sleep(2)
             status = cmd('kty_estimator status')
             assert "TD4 base 0.500" in status, status
             nominal = int(re.search(r"nominal TD4: (\d+)", status)[1])

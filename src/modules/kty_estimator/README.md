@@ -13,3 +13,7 @@ states in SI units. KTY_ACC_TD4P maps to MS_AccTD4P (0.5 by default); the
 0.01..2 limits and dt*p < 1 acceptance margin are local diagnostic constraints.
 Only acceleration uses 30x for its first 3000 consecutive samples. A new epoch
 restarts acquisition. This is not an alignment flag, bias or gravity correction.
+
+On nominal gain, compute a one-shot gravity tilt candidate. The 0.9..1.1 g
+sanity window is local, not a MAX motion detector. Only diagnostic output;
+yaw is unresolved. The smoke test compares body down vectors, not headings.

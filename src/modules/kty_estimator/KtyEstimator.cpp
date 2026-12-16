@@ -1,4 +1,5 @@
 #include "TrackingDifferentiator.hpp"
+#include <lib/geo/geo.h>
 #include <lib/parameters/param.h>
 #include <uORB/topics/vehicle_imu.h>
 #include <uORB/topics/sensor_selection.h>
@@ -146,6 +147,7 @@ private:
 			_acc = {};
 			_gyro = {};
 			_samples = 0;
+			_seeded = false;
 		}
 
 		// Already integrated over the sample interval; do not multiply by dt again.
@@ -174,6 +176,10 @@ private:
 
 			} else {
 				perf_count(_tracking);
+
+				if (!_seeded) {
+					seedTilt(imu.timestamp_sample);
+				}
 			}
 		}
 
@@ -181,6 +187,34 @@ private:
 		perf_count(_restart ? _invalid : _accepted);
 	}
 
+	// In FRD a stationary accelerometer points up. This is only a tilt
+	// candidate: magnitude alone cannot rule out translation or resolve yaw.
+	void seedTilt(uint64_t sample)
+	{
+		const double ratio = _acc.value.norm() / static_cast<double>(CONSTANTS_ONE_G);
+
+		if (!(ratio > 0.9 && ratio < 1.1)) {
+			return;
+		}
+
+		const matrix::Vector3f up{static_cast<float>(_acc.value(0)), static_cast<float>(_acc.value(1)),
+					  static_cast<float>(_acc.value(2))};
+		const matrix::Quatf correction{up, matrix::Vector3f{0.f, 0.f, -1.f}};
+		const matrix::Quatf candidate = correction * _q;
+
+		if (!candidate.isAllFinite()) {
+			return;
+		}
+
+		_seeded = true;
+		_acc.rate.zero();
+		_acc.second.zero();
+		_acc.third.zero();
+		PX4_INFO("tilt seed %llu %.7f %.7f %.7f %.7f", (unsigned long long)sample,
+			 (double)candidate(0), (double)candidate(1), (double)candidate(2), (double)candidate(3));
+	}
+
+	bool _seeded{false};
 	float _gain{};
 	uint16_t _samples{};
 	kty::TrackingDifferentiator _acc{}, _gyro{};
