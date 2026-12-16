@@ -105,3 +105,22 @@ PVT may be absent or stale. Stopping reception or requesting a reset invalidates
 the cache even if reset fails. Consumers must check device, receiver epoch,
 has_relative, PVT age, observation age and antenna geometry independently.
 A lost end notification must not preserve validity. No DAO fusion enabled.
+
+### Dual receiver input probe (supersedes the no-subscription note above)
+
+Only start -d with a configured KTY_DAO1_ID or KTY_DAO2_ID consumes
+the two GPS driver instances. Match the actual device IDs, never infer
+mounting from advertisement order. Duplicate bindings fail startup.
+X/Y/Z are physical forward/left/up cm (minimum vector length 10 cm);
+DLY is receiver latency in seconds for a history coverage probe, not
+a gain. Neither the installation nor latency is encoded in RELPOSNED.
+Zero IDs leave the probe disabled. Negative delays are rejected.
+The ordinary GPS fix enum cannot reproduce MAX's raw PVT bit test.
+
+Validity is for baseline input only. Invalid fixes do not refresh a
+held sample for 2 s; availability independently expires after 1.5 s.
+PVT silence over 2 s clears state. The snapshot only exposes PVT on
+relative updates; it is not a separate PVT heartbeat. Local receipt
+times govern expiry. End notifications retire the receiver epoch.
+No DAO attitude correction, navigation publication or flight readiness.
+Run: c++ -std=c++17 test/dao_input.cpp -o /tmp/kty-dao && /tmp/kty-dao

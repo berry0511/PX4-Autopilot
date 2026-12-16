@@ -50,3 +50,81 @@ parameters:
       max: 2.0
       decimal: 2
       reboot_required: true
+    KTY_DAO1_ID:
+      description:
+        short: DAO 1 GPS device ID (zero disables)
+        long: Physical receiver binding, FLU mounting vector or latency. Read at diagnostic start only.
+      type: int32
+      default: 0
+      reboot_required: true
+    KTY_DAO1_X:
+      description:
+        short: DAO 1 baseline forward
+        long: Physical receiver binding, FLU mounting vector or latency. Read at diagnostic start only.
+      type: float
+      default: 0
+      unit: cm
+      reboot_required: true
+    KTY_DAO1_Y:
+      description:
+        short: DAO 1 baseline left
+        long: Physical receiver binding, FLU mounting vector or latency. Read at diagnostic start only.
+      type: float
+      default: 0
+      unit: cm
+      reboot_required: true
+    KTY_DAO1_Z:
+      description:
+        short: DAO 1 baseline up
+        long: Physical receiver binding, FLU mounting vector or latency. Read at diagnostic start only.
+      type: float
+      default: 0
+      unit: cm
+      reboot_required: true
+    KTY_DAO1_DLY:
+      description:
+        short: DAO 1 observation delay
+        long: Physical receiver binding, FLU mounting vector or latency. Read at diagnostic start only.
+      type: float
+      default: 0.1
+      unit: s
+      reboot_required: true
+    KTY_DAO2_ID:
+      description:
+        short: DAO 2 GPS device ID (zero disables)
+        long: Physical receiver binding, FLU mounting vector or latency. Read at diagnostic start only.
+      type: int32
+      default: 0
+      reboot_required: true
+    KTY_DAO2_X:
+      description:
+        short: DAO 2 baseline forward
+        long: Physical receiver binding, FLU mounting vector or latency. Read at diagnostic start only.
+      type: float
+      default: 0
+      unit: cm
+      reboot_required: true
+    KTY_DAO2_Y:
+      description:
+        short: DAO 2 baseline left
+        long: Physical receiver binding, FLU mounting vector or latency. Read at diagnostic start only.
+      type: float
+      default: 0
+      unit: cm
+      reboot_required: true
+    KTY_DAO2_Z:
+      description:
+        short: DAO 2 baseline up
+        long: Physical receiver binding, FLU mounting vector or latency. Read at diagnostic start only.
+      type: float
+      default: 0
+      unit: cm
+      reboot_required: true
+    KTY_DAO2_DLY:
+      description:
+        short: DAO 2 observation delay
+        long: Physical receiver binding, FLU mounting vector or latency. Read at diagnostic start only.
+      type: float
+      default: 0.1
+      unit: s
+      reboot_required: true

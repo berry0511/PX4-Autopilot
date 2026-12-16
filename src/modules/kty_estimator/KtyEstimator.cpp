@@ -1,3 +1,5 @@
+#include "DaoInput.hpp"
+#include <uORB/topics/kty_gnss_baseline.h>
 #include "TrackingDifferentiator.hpp"
 #include "GyroHistory.hpp"
 #include "HeadingSelection.hpp"
@@ -54,6 +56,12 @@ public:
 			}
 
 			if (history) {
+				if (!instance->configureDao()) {
+					PX4_ERR("invalid DAO binding or geometry");
+					delete instance;
+					return PX4_ERROR;
+				}
+
 				instance->_history = new kty::GyroHistory;
 
 				if (!instance->_history) {
@@ -94,7 +102,7 @@ public:
 	{
 		PRINT_MODULE_USAGE_NAME("kty_estimator", "estimator");
 		PRINT_MODULE_USAGE_COMMAND("start");
-		PRINT_MODULE_USAGE_PARAM_FLAG('d', "Probe DAO gyro history only", true);
+		PRINT_MODULE_USAGE_PARAM_FLAG('d', "Probe DAO input and gyro history", true);
 		PRINT_MODULE_USAGE_DEFAULT_COMMANDS();
 		return 0;
 	}
@@ -102,6 +110,52 @@ public:
 	static int unknown(int, char **) { usage(nullptr); return PX4_ERROR; }
 
 private:
+	kty::DaoInput _dao[2]{};
+	uORB::Subscription _baseline[2]{
+		{ORB_ID(kty_gnss_baseline), 0}, {ORB_ID(kty_gnss_baseline), 1}
+	};
+
+	bool configureDao()
+	{
+		if (param_get(param_find("KTY_DAO1_ID"), &_dao[0].device) != PX4_OK ||
+		    param_get(param_find("KTY_DAO1_X"), &_dao[0].forward) != PX4_OK ||
+		    param_get(param_find("KTY_DAO1_Y"), &_dao[0].left) != PX4_OK ||
+		    param_get(param_find("KTY_DAO1_Z"), &_dao[0].up) != PX4_OK ||
+		    param_get(param_find("KTY_DAO1_DLY"), &_dao[0].delay) != PX4_OK ||
+		    param_get(param_find("KTY_DAO2_ID"), &_dao[1].device) != PX4_OK ||
+		    param_get(param_find("KTY_DAO2_X"), &_dao[1].forward) != PX4_OK ||
+		    param_get(param_find("KTY_DAO2_Y"), &_dao[1].left) != PX4_OK ||
+		    param_get(param_find("KTY_DAO2_Z"), &_dao[1].up) != PX4_OK ||
+		    param_get(param_find("KTY_DAO2_DLY"), &_dao[1].delay) != PX4_OK) {
+			return false;
+		}
+
+		for (const auto &slot : _dao) {
+			if (slot.device && !slot.configured()) {
+				return false;
+			}
+		}
+
+		return !_dao[0].device || _dao[0].device != _dao[1].device;
+	}
+
+	void updateDao()
+	{
+		for (auto &sub : _baseline) {
+			kty_gnss_baseline_s packet{};
+
+			if (sub.update(&packet)) {
+				for (auto &slot : _dao) {
+					slot.observe(packet, hrt_absolute_time(), _epoch);
+				}
+			}
+		}
+
+		for (auto &slot : _dao) {
+			slot.expire(hrt_absolute_time());
+		}
+	}
+
 	void Run() override
 	{
 		if (should_exit()) {
@@ -177,6 +231,11 @@ private:
 		    || imu.timestamp_sample - _last.timestamp_sample > 2ULL * imu.delta_angle_dt) {
 			if (_history) {
 				_history->reset();
+
+				for (auto &slot : _dao) {
+					slot.available = false;
+					slot.stamp = slot.good = slot.pvt = 0;
+				}
 			}
 
 			_q = matrix::Quatf{};
@@ -205,6 +264,10 @@ private:
 			if (_history) {
 				_history->push(imu.timestamp_sample, _q);
 				_last_gyro_dt_us = imu.delta_angle_dt;
+
+				if (_dao[0].device || _dao[1].device) {
+					updateDao();
+				}
 			}
 		}
 
@@ -504,6 +567,14 @@ private:
 			const auto q = _alignment * integral;
 
 			if (_history) {
+				for (const auto &slot : _dao) {
+					if (slot.device) {
+						PX4_INFO("DAO %d valid %d ENU %.0f %.0f %.0f history %d", (int)slot.device,
+							 (int)slot.available, slot.east_cm, slot.north_cm, slot.up_cm,
+							 (int)(_history->lookup(slot.delay, 1.e6 / _last_gyro_dt_us) != nullptr));
+					}
+				}
+
 				// MAX GPS default delay probe only. Log the actual sample age independently.
 				const auto *past = _history->lookup(static_cast<double>(0.1f), 1.e6 / _last_gyro_dt_us);
 
