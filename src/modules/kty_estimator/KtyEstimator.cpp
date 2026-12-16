@@ -441,16 +441,28 @@ private:
 			}
 		}
 
-		// Single-source magnetic north candidate only. Never rotate the tilt/bias loop.
-		if (_mag_sample.timestamp_sample && !PX4_ISFINITE(_mag_yaw)) {
+		// The initial field score is distinct from the continuous per-source score.
+		if (_mag_sample.timestamp_sample) {
 			const auto field = _alignment.rotateVector(_mag.value);
 
-			// FLU to FRD and ENU to NED: pi/2 - atan2(X, -Y), modulo 2*pi.
-			if (field.isAllFinite() && hypot(field(0), field(1)) > 1.e-6) {
+			if (!field.isAllFinite() || hypot(field(0), field(1)) <= 1.e-6) {
+				_mag_yaw = NAN;
+
+			} else if (!PX4_ISFINITE(_mag_yaw)) {
+				// FLU to FRD and ENU to NED: pi/2 - atan2(X, -Y), modulo 2*pi.
 				_mag_yaw = atan2(-field(1), field(0));
+				_mag_last_angle = 0.;
+				_mag_rate_min = -10.;
+				_mag_rate_max = 10.;
+				_mag_last_strength = 0.6;
+				_mag_score = -1000.;
 				const double strength = field.norm();
 				const int health = strength < 0.3 || strength > 0.9 ? -100 : 50;
 				PX4_INFO("mag seed %llu %.9g health %d", (unsigned long long)sample, _mag_yaw, health);
+
+			} else {
+				const double residual = matrix::wrap_pi(atan2(field(1), field(0)) + _mag_yaw);
+				updateMagScore(residual, field.norm(), dt);
 			}
 		}
 
@@ -459,6 +471,7 @@ private:
 			const auto q = _alignment * integral;
 
 			if (_mag_sample.timestamp_sample && PX4_ISFINITE(_mag_yaw)) {
+				PX4_INFO("mag score %.9g span %.9g", _mag_score, _mag_rate_max - _mag_rate_min);
 				const auto magnetic = matrix::Quatd{cos(_mag_yaw * 0.5), 0., 0., sin(_mag_yaw * 0.5)} * q;
 				PX4_INFO("mag attitude %llu %.9g %.9g %.9g %.9g", (unsigned long long)sample,
 					 magnetic(0), magnetic(1), magnetic(2), magnetic(3));
@@ -479,6 +492,24 @@ private:
 		}
 	}
 
+	// MagHealthChks: signed score, not a probability. No source selection or feedback here.
+	void updateMagScore(double angle, double strength, double dt)
+	{
+		const double diff = angle - _mag_last_angle;
+		// MAX retains the sign of an exact half turn, unlike the half-open matrix wrap.
+		const double delta = diff > M_PI || diff < -M_PI ? matrix::wrap_pi(diff) : diff;
+		const double frequency = 1. / dt;
+		AccHealth::envelope(0.8 * dt, delta * frequency, _mag_rate_min, _mag_rate_max);
+		const double spread = (_mag_rate_max - _mag_rate_min) * (180. / M_PI) * 5.;
+		const double change = (strength - _mag_last_strength) * frequency * 20.;
+		const double penalty = strength < 0.2 || strength > 1.2 ? 1. : 0.;
+		_mag_score = 1. - (penalty + spread * spread + change * change);
+		_mag_last_angle = angle;
+		_mag_last_strength = strength;
+	}
+
+	double _mag_last_angle{}, _mag_last_strength{}, _mag_score{};
+	double _mag_rate_min{}, _mag_rate_max{};
 	double _mag_yaw{NAN};
 	matrix::Quatd _alignment{};
 	uint16_t _steps{};

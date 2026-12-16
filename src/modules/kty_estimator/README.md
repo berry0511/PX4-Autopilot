@@ -57,3 +57,9 @@ epoch. The NED candidate is left-multiplied only for diagnostics. The initial
 field score is not a readiness flag. The horizontal floor (1e-6 G) is a local
 degeneracy guard. No declination compensation, INS_FIXED path, continuous yaw
 fusion or navigation publication. Compare magnetic and geographic yaw separately.
+
+The per-slot magnetic score tracks the wrapped yaw-rate envelope and field
+strength rate after seeding. It is signed and can be strongly negative at
+startup. This is not the initial 50/-100 score or an estimator status.
+The single selected input uses the missing-slot baseline at each new seed.
+It does not implement MAX slot competition, DAO, or continuous yaw feedback.

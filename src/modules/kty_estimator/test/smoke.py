@@ -55,6 +55,9 @@ with tempfile.TemporaryDirectory() as d, open('smoke.log', 'w') as log:
                 mag = re.findall(r'mag track (\d+) (\S+) (\S+) (\S+)', trace)
                 assert len(mag) >= 2 and all(int(b[0]) > int(a[0]) for a, b in zip(mag, mag[1:])), mag
                 assert all(0.1 < math.hypot(*map(float, row[1:])) < 1.5 for row in mag), mag
+                scores = [(float(a), float(b)) for a, b in re.findall(r'mag score (\S+) span (\S+)', trace)]
+                assert len(scores) == len(mag) and all(math.isfinite(a) and a <= 1 and 0 <= b <= 20 for a, b in scores)
+                assert scores[-1][1] < scores[0][1] and scores[0][0] < 0, scores
                 motion = re.findall(r'init (\d+) heading pending motion (\S+) (\S+)', trace)
                 assert len(motion) == len(gates)
                 for phase, low, high in motion:
