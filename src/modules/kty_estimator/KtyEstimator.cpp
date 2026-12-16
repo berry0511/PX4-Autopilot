@@ -362,7 +362,7 @@ private:
 	void trackPositions(uint64_t sample, double dt)
 	{
 		// Gyro-relative FRD to the initial Z-up basis, before tilt or heading correction.
-		_mid->push({_acc.value(0) * 100., -_acc.value(1) * 100., -_acc.value(2) * 100.});
+		_mid->push(kty::accMid(_acc.value));
 
 		for (unsigned j = 0; j < 2; ++j) {
 			const auto &slot = _positions[j];
@@ -735,7 +735,8 @@ private:
 		}
 
 		// PX4 supplies integrated samples, not the MAX configured acquisition clock.
-		const double score = _health.update(error, length * 100., dt, 1. / dt);
+		// MAX scores Acc_Mid, not the aligned residual used for the P/I step.
+		const double score = _health.update(kty::pureHealthError(_acc.value), length * 100., dt, 1. / dt);
 
 		if (!PX4_ISFINITE(score)) {
 			_restart = true;

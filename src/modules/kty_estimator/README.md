@@ -21,7 +21,10 @@ yaw is unresolved. The smoke test compares body down vectors, not headings.
 After acquisition the diagnostic alignment is tracked separately from the
 gyro frame. KTY_ACC_CORR_P and KTY_ACC_ERR_MAX use MAX defaults; the ranges
 are local guards. The pure-acceleration diagnostic uses MAX error-rate
-and magnitude envelopes. With no aiding candidate, positive health weights
+and magnitude envelopes. Score the gyro-relative Acc_Mid before alignment
+(MS_Attitude 0x1aac); only the P/I residual uses the corrected vector
+(0x3230). Feeding that residual into the score would measure changes
+caused by the correction itself. With no aiding candidate, positive health weights
 the direct increment. Before the first positive score beyond five seconds
 the nonpositive-score weight is 0.5; after latching, it is zero. PX4 clipping
 rejects the sample and, like other discontinuities, restarts the entire epoch.

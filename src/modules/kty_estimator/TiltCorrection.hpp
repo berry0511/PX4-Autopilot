@@ -48,6 +48,17 @@ inline matrix::Vector3d directionError(const matrix::Vector3d &v, const matrix::
 	return axis * (M_PI / (length < DBL_EPSILON ? 1. : length));
 }
 
+// The history and pure health share the gyro-relative sample, before alignment.
+inline matrix::Vector3d accMid(const matrix::Vector3d &relative_frd)
+{
+	return {relative_frd(0) * 100., -relative_frd(1) * 100., -relative_frd(2) * 100.};
+}
+
+inline matrix::Vector3d pureHealthError(const matrix::Vector3d &relative_frd)
+{
+	return directionError(accMid(relative_frd), {0., 0., 1.});
+}
+
 // Selected observation only. Neither heading nor correction includes the gyro integral.
 // mid is already in the delayed gyro frame; position is the selected TD4 acceleration.
 inline matrix::Vector3d aidedError(const matrix::Quatd &correction, const matrix::Quatd &heading,

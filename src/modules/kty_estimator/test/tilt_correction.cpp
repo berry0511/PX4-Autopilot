@@ -9,6 +9,13 @@ int main()
 	const V up{0., 0., 980.665};
 	const auto near = [](const V &a, const V &b) { return (a - b).norm() < 1.e-12; };
 
+	// Score the relative force even when a correction would cancel the tilt.
+	const V relative{1., 0., -1.};
+	assert(near(kty::accMid(relative), {100., 0., 100.}));
+	assert(near(kty::pureHealthError(relative), {0., -M_PI / 4., 0.}));
+	assert(near(kty::pureHealthError({0., 1., -1.}), {-M_PI / 4., 0., 0.}));
+	assert(near(kty::pureHealthError({0., 0., 1.}), {-M_PI, 0., 0.}));
+
 	// With no tilt axis the horizontal acceleration remains observable.
 	assert(near(kty::aidedError(identity, identity, up, {980.665, 0., 0.}), {0., M_PI / 4., 0.}));
 	assert(near(kty::aidedError(identity, identity, -up, {}), {-M_PI, 0., 0.}));
