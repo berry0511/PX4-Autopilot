@@ -1,5 +1,6 @@
 #pragma once
 #include <stdint.h>
+#include <cmath>
 namespace kty
 {
 struct PvtInput {
@@ -71,13 +72,63 @@ struct PvtInput {
 				up,    h < min_h ? min_h : h,	    v < min_v ? min_v : v};
 		}
 	};
+	// Zero lever arm only. Local XY in centimetres, Z is absolute MSL-based altitude.
+	struct Local {
+		bool initialized{};
+		double lat0{}, lon0{}, east{}, north{}, up{};
+		double interval{-1.};
+		uint64_t changed{};
+
+		void update(const Result &r, uint64_t stamp, uint64_t previous, bool was_available)
+		{
+			interval = (stamp - previous) * 1.e-6;
+
+			if (was_available != r.available) {
+				changed = stamp;
+			}
+
+			if (!r.available) {
+				return;
+			}
+
+			constexpr double radius_cm = 637139300.;
+			constexpr double radians = 0.01745329251994329576923690768489;
+			const double lat = r.lat * radians;
+			const double lon = r.lon * radians;
+
+			if (!initialized) {
+				lat0 = lat;
+				lon0 = lon;
+				initialized = true;
+			}
+
+			double delta = lon - lon0;
+
+			if (delta > M_PI) {
+				delta -= 2. * M_PI;
+
+			} else if (delta < -M_PI) {
+				delta += 2. * M_PI;
+			}
+
+			east = delta * radius_cm * std::cos(lat);
+			north = (lat - lat0) * radius_cm;
+			up = r.alt;
+		}
+	};
+
 	int32_t device{};
+	double delay{0.1f};
+	Local local{};
+
+	double targetDelay() const { return delay + 0.5 * local.interval; }
 	uint64_t epoch{}, receipt{};
 	bool closed{};
 	Result result{};
 	Receiver state{};
 	void resetTracking()
 	{
+		local = {};
 		state = {};
 		result = {};
 	}
@@ -113,7 +164,22 @@ struct PvtInput {
 		}
 		receipt = p.timestamp;
 		expire(receipt);
+		const auto previous = state.last ? state.last : epoch;
+		const bool was_available = result.available;
+
+		if (!state.last) {
+			local.changed = epoch;
+		}
+
+		// Integer UBX coordinates: reject malformed values before initializing a map.
+		if (p.latitude_e7 < -900000000 || p.latitude_e7 > 900000000 ||
+		    p.longitude_e7 < -1800000000 || p.longitude_e7 > 1800000000) {
+			resetTracking();
+			return;
+		}
+
 		result = state.sample(p, receipt, mobile, flight);
+		local.update(result, receipt, previous, was_available);
 	}
 };
 } // namespace kty

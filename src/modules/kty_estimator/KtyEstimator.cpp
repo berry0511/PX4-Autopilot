@@ -259,9 +259,19 @@ private:
 	{
 		auto &normal = _positions[0].device;
 		auto &mobile = _positions[1].device;
-		return param_get(param_find("KTY_PVT_STD_ID"), &normal) == PX4_OK
+		const bool ok = param_get(param_find("KTY_PVT_STD_ID"), &normal) == PX4_OK
 		       && param_get(param_find("KTY_PVT_MOB_ID"), &mobile) == PX4_OK
 		       && normal >= 0 && mobile >= 0 && (!normal || normal != mobile);
+
+		for (auto &position : _positions) {
+			for (const auto &dao : _dao) {
+				if (dao.device && dao.device == position.device) {
+					position.delay = dao.delay;
+				}
+			}
+		}
+
+		return ok;
 	}
 
 	void updatePvt()
@@ -661,6 +671,12 @@ private:
 						PX4_INFO("PVT %d valid %d xyz %d hp %d trust %.1f %.1f ENU %.1f %.1f %.1f",
 							 (int)slot.device, (int)r.available, (int)r.xyz, (int)r.precise,
 							 r.xy, r.z, r.east, r.north, r.up);
+
+						if (r.available) {
+							PX4_INFO("PVT map %d cm %.3f %.3f %.3f dt %.6f target %.6f",
+								 (int)slot.device, slot.local.east, slot.local.north, slot.local.up,
+								 slot.local.interval, slot.targetDelay());
+						}
 					}
 				}
 

@@ -28,7 +28,10 @@ int main()
 	assert(s.state.seeded && s.result.precise && !s.result.xyz && s.result.alt == 1000.);
 	feed(3000100);
 	assert(!s.result.available && s.result.xyz);
+	p.longitude_e7 = 1799999990;
 	feed(3000101);
+	assert(s.local.initialized && s.local.east == 0. && s.local.changed == 3000101);
+	assert(s.local.interval == 1.e-6 && s.targetDelay() == double(0.1f) + 0.5e-6);
 	assert(s.result.available && s.result.east == -20. && s.result.north == 10. && s.result.up == -30.);
 	p.flags = 0;
 	feed(3000101);
@@ -59,4 +62,24 @@ int main()
 	assert(!s.closed);
 	s.resetTracking();
 	assert(!s.state.last && s.receipt == 6000002);
+	p.receiver_epoch = 7000000;
+	p.has_pvt = true;
+	feed(7100000);
+	feed(9100000);
+	feed(10100001);
+	assert(s.local.initialized && s.local.east == 0.);
+	p.flags = 0;
+	p.longitude_e7 = -1799999990;
+	feed(10200000);
+	assert(!s.result.available && s.local.initialized && s.local.east == 0.);
+	p.flags = 131;
+	feed(10300000);
+	feed(12300000);
+	feed(13300001);
+	assert(s.result.available && s.local.east > 22.2 && s.local.east < 22.3);
+	s.expire(15300002);
+	assert(!s.local.initialized && !s.result.available);
+	p.longitude_e7 = 1800000001;
+	feed(16000000);
+	assert(!s.state.last && !s.local.initialized);
 }

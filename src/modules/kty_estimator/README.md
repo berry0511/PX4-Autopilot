@@ -230,3 +230,14 @@ No height is integrated before the first vertical seed; the original
 drivers leave that initial value undefined. IMU restart, session change
 and PVT gaps over two seconds restart acquisition. The bounded input
 queue cannot reconstruct lost samples. No position output or correction.
+
+The PVT map probe is per receiver and assumes zero antenna offset. MAX
+uses a 637139300 cm radius and the cosine of the current latitude, not
+PX4 geo's azimuthal equidistant projection. XY is relative to the first
+available fix; Z is not rebased and is usable only for valid XYZ. Short
+fix losses hold the origin, but timeout, session change, IMU restart or
+out-of-range coordinates clear it. MAX repeats the latitude check in
+place of a longitude check; KTY rejects malformed coordinates instead.
+The target delay is the shared receiver DAO delay if bound, otherwise
+the MAX GPS default (0.1 s), plus half the PVT receipt interval. This
+does not apply a time shift, smooth the delay or compensate a lever arm.
