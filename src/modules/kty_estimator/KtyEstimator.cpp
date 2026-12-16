@@ -1,4 +1,6 @@
-#include "imu.hpp"
+#include <matrix/math.hpp>
+#include <uORB/topics/vehicle_imu.h>
+#include <uORB/topics/sensor_selection.h>
 #include <drivers/drv_hrt.h>
 #include <px4_platform_common/module.h>
 #include <px4_platform_common/px4_work_queue/ScheduledWorkItem.hpp>
@@ -85,7 +87,8 @@ private:
 				uORB::Subscription sub{ORB_ID(vehicle_imu), i};
 				vehicle_imu_s candidate{};
 
-				if (sub.copy(&candidate) && kty::selected(candidate, _ids) && _imu.ChangeInstance(i)) {
+				if (sub.copy(&candidate) && candidate.gyro_device_id == _ids.gyro_device_id
+				    && candidate.accel_device_id == _ids.accel_device_id && _imu.ChangeInstance(i)) {
 					_reselect = false;
 					break;
 				}
@@ -103,9 +106,16 @@ private:
 			return;
 		}
 
-		_reselect = !kty::selected(imu, _ids);
+		_reselect = imu.gyro_device_id != _ids.gyro_device_id || imu.accel_device_id != _ids.accel_device_id;
+		const matrix::Vector3f delta{imu.delta_angle};
+		const auto received = hrt_absolute_time();
+		constexpr uint32_t max_age_us = 100000; // Input diagnostics only.
 
-		if (_reselect || !kty::valid(imu, hrt_absolute_time()) || imu.timestamp_sample <= _last.timestamp_sample) {
+		if (_reselect || imu.timestamp_sample <= _last.timestamp_sample || imu.timestamp_sample > received
+		    || received - imu.timestamp_sample > max_age_us || !imu.delta_angle_dt || imu.delta_angle_dt > max_age_us
+		    || !imu.delta_velocity_dt || imu.delta_velocity_dt > max_age_us
+		    || imu.delta_angle_clipping || imu.delta_velocity_clipping
+		    || !delta.isAllFinite() || !matrix::Vector3f{imu.delta_velocity}.isAllFinite()) {
 			_restart = true;
 			perf_count(_invalid);
 			return;
@@ -118,7 +128,15 @@ private:
 			_q = matrix::Quatf{};
 		}
 
-		_restart = !kty::propagate(_q, matrix::Vector3f{imu.delta_angle});
+		// Already integrated over the sample interval; do not multiply by dt again.
+		_q += _q.derivative1(delta);
+		const float norm = _q.norm();
+		_restart = !PX4_ISFINITE(norm) || norm <= 0.f;
+
+		if (!_restart) {
+			_q /= norm;
+		}
+
 		_last = imu;
 		perf_count(_restart ? _invalid : _accepted);
 	}

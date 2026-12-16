@@ -1,11 +1,9 @@
-# kty_estimator: manual, read-only IMU shadow
+# kty_estimator: manual IMU diagnostics only
 
-Consume vehicle_imu increments only when both device IDs match sensor_selection.
-No matching pair means no propagation; never substitute instance zero. A gap,
-rejection, calibration or selection change restarts gyro-only relative rotation.
-No alignment, bias learning, aiding, navigation output or private topic.
-Keep EKF2 and land_detector running. This is not an EKF2 replacement yet.
+The KTY targets exclude EKF2, ATT and LPE. No navigation estimate or fallback.
+Do not fly. Keep the native land detector. Accept only the selected device pair;
+restart gyro-only relative rotation on gaps, clipping, calibration or source changes.
 
-After building SITL, run test/run_imu.py and test/smoke.py from a scratch directory
-with instance 7 free. The latter defaults to SIH; set PX4_SIM_MODEL=gz_x500
-and HEADLESS=1 for native Gazebo. Neither test arms.
+Run test/smoke.py from scratch with the native Gazebo environment and instance
+7 free. It checks isolation, not accuracy. Only the evaluator may read Gazebo
+ground truth. No simulator truth or estimator output is an input to KTY.
