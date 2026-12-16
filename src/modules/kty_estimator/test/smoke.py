@@ -36,7 +36,7 @@ with tempfile.TemporaryDirectory() as d, open('smoke.log', 'w') as log:
             cmd('kty_estimator start')
             if i == 0:
                 time.sleep(9)
-                trace = cmd('listener vehicle_attitude_groundtruth -r 50 -n 620')
+                trace = cmd('listener vehicle_attitude_groundtruth -r 50 -n 1200')
                 seed = re.search(r'tilt seed (\d+) ([-.0-9 ]+)', trace)
                 assert seed, 'no tilt seed within truth window'
                 stamp = int(seed[1])
@@ -44,7 +44,7 @@ with tempfile.TemporaryDirectory() as d, open('smoke.log', 'w') as log:
                 truth_trace = re.sub(r'INFO  \[kty_estimator\] [^\r\n]*\r*\n', '', trace)
                 samples = [(int(t), q) for t, q in re.findall(
                     r'timestamp_sample: (\d+)[^\n]*\s+q: \[([0-9eE+., -]+)\]', truth_trace)]
-                assert len(samples) == 620
+                assert len(samples) == 1200
                 gates = [(float(a), float(b), int(c)) for a, b, c in re.findall(
                     r'pure acc score (\S+) weight (\S+) latch ([01])', trace)]
                 assert gates and gates[0][0] <= 0 and gates[0][1:] == (0.5, 0), gates
@@ -86,10 +86,20 @@ with tempfile.TemporaryDirectory() as d, open('smoke.log', 'w') as log:
                     w, x, y, z = map(float, q.replace(',', ' ').split())
                     return math.atan2(2*(w*z+x*y), 1-2*(y*y+z*z))
 
+                states = re.findall(r'mag selected ([01]) yaw (\S+) offset (\S+)', trace)
+                assert len(states) == len(scores) == len(tracks)
+                assert states[0][0] == '0' and any(s == '1' for s, _, _ in states)
+                for (s, angle, offset), (score, _) in zip(states, scores):
+                    assert math.isfinite(float(offset)) and math.isfinite(float(angle))
+                    if s == '1':
+                        assert score > 0
+                    else:
+                        assert score <= 0.4
+                assert abs(math.remainder(float(states[0][1])-float(seeds[0][1]), 2*math.pi)) < 1e-6
                 offsets = []
-                for (ts, q), (tm, qm) in zip(tracks, magnetic):
+                for (ts, q), (tm, qm), (_, angle, _) in zip(tracks, magnetic, states):
                     assert ts == tm and math.dist(down(q), down(qm)) < 1e-5
-                    assert abs(math.remainder(yaw(qm)-yaw(q)-float(seeds[0][1]), 2*math.pi)) < 1e-5
+                    assert abs(math.remainder(yaw(qm)-yaw(q)-float(angle), 2*math.pi)) < 1e-5
                     t, truth = min(samples, key=lambda item: abs(item[0] - int(tm)))
                     assert abs(t - int(tm)) <= 25000
                     offsets.append(math.degrees(math.remainder(yaw(qm)-yaw(truth), 2*math.pi)))

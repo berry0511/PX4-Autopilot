@@ -52,14 +52,18 @@ input or age >2 s. The held sample is for tracking only, not a heading validity
 claim. No multi-slot arbitration, external sensor transform, heading correction
 or feedback. Missing magnetometer data must not invalidate tilt.
 
-After tilt alignment, a single magnetic yaw offset is captured per tracker
-epoch. The NED candidate is left-multiplied only for diagnostics. The initial
+After tilt alignment, a magnetic yaw seed is captured per tracker epoch. The NED candidate is left-multiplied only for diagnostics. The initial
 field score is not a readiness flag. The horizontal floor (1e-6 G) is a local
-degeneracy guard. No declination compensation, INS_FIXED path, continuous yaw
-fusion or navigation publication. Compare magnetic and geographic yaw separately.
+degeneracy guard. No declination compensation, INS_FIXED path or navigation publication. Compare magnetic and geographic yaw separately.
 
 The per-slot magnetic score tracks the wrapped yaw-rate envelope and field
 strength rate after seeding. It is signed and can be strongly negative at
 startup. This is not the initial 50/-100 score or an estimator status.
 The single selected input uses the missing-slot baseline at each new seed.
-It does not implement MAX slot competition, DAO, or continuous yaw feedback.
+For one selected magnetometer and no DAO, a score above 0.4 captures
+the current residual as offset. A positive score retains the source; a
+nonpositive score freezes the diagnostic correction. Reacquisition captures
+a fresh offset so it cannot recover prior drift instantaneously. A new
+sensor epoch instead requires a fresh seed. Feedback changes the diagnostic
+yaw and its residual history only, not the underlying gravity or bias loop.
+No MAX multi-slot arbitration, heading bias feedback or readiness claim.
