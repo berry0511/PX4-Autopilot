@@ -152,6 +152,7 @@ private:
 			_gyro = {};
 			_samples = 0;
 			_seeded = false;
+			_health = {};
 			_steps = 0;
 			_alignment = matrix::Quatd{};
 		}
@@ -224,6 +225,49 @@ private:
 			 (double)candidate(0), (double)candidate(1), (double)candidate(2), (double)candidate(3));
 	}
 
+	// MAX pure-acceleration candidate score. Not a probability or a bias estimate.
+	struct AccHealth {
+		matrix::Vector3d last{}, low{}, high{};
+		double span{}, length_min{-10.}, length_max{10.};
+		bool initialized{};
+
+		double update(const matrix::Vector3d &error, double length_cm_s2, double dt, double frequency)
+		{
+			if (!(length_cm_s2 > 0.7 * 980.665)) {
+				return -1000.;
+			}
+
+			const double alpha = 0.8 * dt;
+			const auto envelope = [alpha](double value, double &lo, double &hi) {
+				lo = value < lo ? value : lo + alpha * (value - lo);
+				hi = value > hi ? value : hi + alpha * (value - hi);
+			};
+
+			if (!initialized) {
+				last = error;
+				initialized = true;
+			}
+
+			const auto rate = (error - last) * frequency;
+			last = error;
+
+			for (int i = 0; i < 3; ++i) {
+				envelope(rate(i), low(i), high(i));
+			}
+
+			const double width = (high - low).norm();
+			const double change = frequency * (width - span);
+			span = width;
+			envelope(length_cm_s2 - 980.665, length_min, length_max);
+			const double a = change * (180. / M_PI) * 5.;
+			const double b = width * (180. / M_PI) * 5.;
+			const double c = length_max - length_min;
+			return 1. - (a * a + b * b + c * c);
+		}
+	};
+
+	AccHealth _health{};
+
 	// Direct, unprojected MAX proportional branch. Weight is an input,
 	// not a substitute for the still unverified motion confidence logic.
 	static matrix::Vector3d tiltStep(const matrix::Vector3d &error, double limit, double gain, double weight, double dt)
@@ -235,9 +279,10 @@ private:
 
 	void updateTilt(uint64_t sample, double dt)
 	{
-		const double ratio = _acc.value.norm() / static_cast<double>(CONSTANTS_ONE_G);
+		const double length = _acc.value.norm();
+		const double ratio = length / static_cast<double>(CONSTANTS_ONE_G);
 
-		if (!(ratio > 0.9 && ratio < 1.1)) {
+		if (!(length > 0.)) {
 			return;
 		}
 
@@ -246,7 +291,15 @@ private:
 		const matrix::Vector3f direction{static_cast<float>(up(0)), static_cast<float>(up(1)), static_cast<float>(up(2))};
 		const matrix::Quatf residual{direction, matrix::Vector3f{0.f, 0.f, -1.f}};
 		const matrix::Quatd rotation{residual(0), residual(1), residual(2), residual(3)};
-		const auto step = tiltStep(matrix::AxisAngle<double>{rotation}, _limit, _p, 1., dt);
+		const matrix::AxisAngle<double> error{rotation};
+		// PX4 supplies integrated samples, not the MAX configured acquisition clock.
+		const double score = _health.update(error, length * 100., dt, 1. / dt);
+
+		if (!(ratio > 0.9 && ratio < 1.1)) {
+			return;
+		}
+
+		const auto step = tiltStep(error, _limit, _p, 1., dt);
 		_alignment = matrix::Quatd{matrix::AxisAngle<double>{step}} * _alignment;
 		_alignment.normalize();
 
@@ -258,6 +311,7 @@ private:
 		if (++_steps == 250) {
 			_steps = 0;
 			const auto q = _alignment * matrix::Quatd{_q(0), _q(1), _q(2), _q(3)};
+			PX4_INFO("pure acc score %.6g", score);
 			PX4_INFO("tilt track %llu %.7f %.7f %.7f %.7f", (unsigned long long)sample,
 				 q(0), q(1), q(2), q(3));
 		}
