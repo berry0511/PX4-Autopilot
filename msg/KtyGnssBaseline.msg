@@ -1,7 +1,8 @@
 # Diagnostic UBX observation, NOT a heading or fix validity decision.
-# One atomic snapshot per RELPOSNED with the most recently decoded NAV-PVT.
+# Frozen RELPOSNED/PVT pair. Subsequent PVT heartbeats change only latest_pvt_timestamp.
 uint64 timestamp           # [us] local receipt of RELPOSNED or session end
 uint64 receiver_epoch      # [us] local driver session start; changes on reset or reconfiguration
+uint64 latest_pvt_timestamp # [us] newest PVT receipt in session, not the fix paired with REL
 uint64 pvt_timestamp       # [us] local PVT receipt, zero until seen in this session
 uint32 device_id           # match by device and epoch, not uORB instance
 uint32 pvt_itow_ms         # [ms] GPS time of week, not UTC

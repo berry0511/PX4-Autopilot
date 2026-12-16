@@ -3,7 +3,7 @@
 #include <cassert>
 
 struct Packet {
-	uint64_t receiver_epoch{10}, timestamp{100}, pvt_timestamp{100};
+	uint64_t receiver_epoch{10}, timestamp{100}, pvt_timestamp{100}, latest_pvt_timestamp{};
 	uint32_t device_id{42}, accuracy_ne[2]{123, 321};
 	int32_t position_cm[3]{101, -21, 7};
 	uint8_t pvt_fix_type{3}, pvt_flags{131};
@@ -14,7 +14,7 @@ int main()
 {
 	kty::DaoInput slot{42, 6, 8, 0, .1f};
 	Packet s;
-	auto send = [&]() { slot.observe(s, s.timestamp, 50); };
+	auto send = [&]() { s.latest_pvt_timestamp = s.pvt_timestamp; slot.observe(s, s.timestamp, 50); };
 	slot.left = 7.99f;
 	send();
 	assert(!slot.available);
@@ -58,4 +58,18 @@ int main()
 	s.device_id--;
 	send();
 	assert(slot.available);
+
+	const auto original = slot.stamp;
+	for (unsigned i = 1; i <= 30; ++i) {
+		s.latest_pvt_timestamp = original + i * 100000ULL;
+		slot.observe(s, s.latest_pvt_timestamp, 50);
+		assert(slot.pvt == s.latest_pvt_timestamp && slot.stamp == original);
+		assert(slot.available == (i <= 15));
+	}
+
+	s.timestamp = s.pvt_timestamp = s.latest_pvt_timestamp + 1;
+	send();
+	assert(slot.available && slot.stamp == s.timestamp);
+	slot.expire(s.pvt_timestamp + 2000001);
+	assert(!slot.available && !slot.pvt);
 }

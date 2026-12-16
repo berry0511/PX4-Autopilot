@@ -48,14 +48,27 @@ struct DaoInput {
 			stamp = pvt = good = 0;
 			return;
 		}
-		if (s.timestamp == receipt || s.timestamp < imu_epoch)
+		const uint64_t heartbeat = s.latest_pvt_timestamp;
+
+		if (heartbeat > now || heartbeat < s.pvt_timestamp || (heartbeat && heartbeat < epoch)) {
 			return;
+		}
+
+		if (s.timestamp == receipt || s.timestamp < imu_epoch) {
+			if (heartbeat > pvt) {
+				pvt = heartbeat;
+			}
+
+			expire(now);
+			return;
+		}
+
 		receipt = s.timestamp;
 		expire(receipt);
 		if (s.pvt_timestamp < epoch || s.pvt_timestamp > receipt || s.pvt_timestamp < pvt ||
 		    receipt - s.pvt_timestamp > 2000000ULL)
 			return;
-		pvt = s.pvt_timestamp;
+		pvt = heartbeat;
 		const float n = s.accuracy_ne[0] * 0.01f, e = s.accuracy_ne[1] * 0.01f;
 		const bool valid = s.pvt_fix_type >= 1 && s.pvt_fix_type <= 5 && (s.pvt_flags & 0xc3) == 0x83 &&
 				   static_cast<double>(n * n + e * e) < 7.7 * 7.7;

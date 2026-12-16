@@ -569,9 +569,15 @@ private:
 			if (_history) {
 				for (const auto &slot : _dao) {
 					if (slot.device) {
+						const auto *fixed = _history->lookup(slot.delay, 1.e6 / _last_gyro_dt_us);
+						const auto *paired = _history->atReceipt(slot.stamp, slot.delay);
 						PX4_INFO("DAO %d valid %d ENU %.0f %.0f %.0f history %d", (int)slot.device,
 							 (int)slot.available, slot.east_cm, slot.north_cm, slot.up_cm,
-							 (int)(_history->lookup(slot.delay, 1.e6 / _last_gyro_dt_us) != nullptr));
+							 (int)(fixed != nullptr));
+						PX4_INFO("DAO time %d pvt %llu rel %llu fixed %llu paired %llu", (int)slot.device,
+							 (unsigned long long)slot.pvt, (unsigned long long)slot.stamp,
+							 (unsigned long long)(fixed ? fixed->time_us : 0),
+							 (unsigned long long)(paired ? paired->time_us : 0));
 					}
 				}
 

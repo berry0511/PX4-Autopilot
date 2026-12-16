@@ -58,6 +58,39 @@ public:
 		return &_entries[index];
 	}
 
+	// External timing comparison only. Find the last sample not later than
+	// receipt minus receiver delay. Never extrapolate across ring boundaries.
+	const Entry *atReceipt(uint64_t receipt, double delay_s) const
+	{
+		const double us = delay_s * 1.e6;
+
+		if (!_count || !(us >= 0. && us < static_cast<double>(receipt))) {
+			return nullptr;
+		}
+
+		const uint64_t target = receipt - static_cast<uint64_t>(us + .5);
+		const unsigned start = (_next + capacity - _count) % capacity;
+
+		if (target > _entries[(_next + capacity - 1) % capacity].time_us) {
+			return nullptr;
+		}
+
+		unsigned low = 0;
+		unsigned high = _count;
+
+		while (low < high) {
+			const unsigned mid = (low + high) / 2;
+
+			if (_entries[(start + mid) % capacity].time_us <= target) {
+				low = mid + 1;
+			} else {
+				high = mid;
+			}
+		}
+
+		return low ? &_entries[(start + low - 1) % capacity] : nullptr;
+	}
+
 private:
 	static constexpr unsigned capacity = 1500;
 	Entry _entries[capacity];

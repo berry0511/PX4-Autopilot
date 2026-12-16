@@ -124,3 +124,17 @@ relative updates; it is not a separate PVT heartbeat. Local receipt
 times govern expiry. End notifications retire the receiver epoch.
 No DAO attitude correction, navigation publication or flight readiness.
 Run: c++ -std=c++17 test/dao_input.cpp -o /tmp/kty-dao && /tmp/kty-dao
+
+### Timing probes
+
+After the first REL, PVT-only events republish the last pair with only
+latest_pvt_timestamp advanced. timestamp remains REL receipt, pvt_timestamp
+and fix fields stay paired to that REL. Thus a coalesced notification still
+carries the original fix, not a retroactive upgrade. No pre-REL heartbeat.
+The PVT timeout now uses this separate clock; REL expiry is unchanged.
+
+DAO time logs show latest PVT, last written baseline, MAX fixed-delay
+history and an independent receipt-minus-delay comparison in local us.
+The latter rounds the delay to microseconds and picks the preceding or
+equal half-rate sample within coverage. Zero means unavailable. This is
+a diagnostic, not a replacement for MAX indexing or a GNSS time solution.
