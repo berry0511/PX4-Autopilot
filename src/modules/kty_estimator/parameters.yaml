@@ -34,7 +34,7 @@ parameters:
     KTY_ACC_CORR_I:
       description:
         short: Diagnostic gravity correction integral gain
-        long: MAX reference for ground bias diagnostics only. No feedback or calibration.
+        long: MAX reference for ground bias diagnostics only. Internal propagation only; no calibration writes.
       type: float
       default: 0.01
       min: 0.0

@@ -152,17 +152,20 @@ private:
 			_q = matrix::Quatf{};
 			_acc = {};
 			_gyro = {};
+			_acc_change = {};
 			_samples = 0;
 			_seeded = false;
 			_health = {};
-			_bias_candidate.zero();
+			_bias.zero();
 			_epoch = imu.timestamp_sample;
 			_steps = 0;
 			_alignment = matrix::Quatd{};
 		}
 
-		// Already integrated over the sample interval; do not multiply by dt again.
-		_q += _q.derivative1(delta);
+		// Only KTY propagation uses the preceding bias. Gyro TD4 still tracks raw rates.
+		const matrix::Vector3d corrected = (gyro - _bias) * gyro_dt;
+		_q += _q.derivative1(matrix::Vector3f{static_cast<float>(corrected(0)), static_cast<float>(corrected(1)),
+						    static_cast<float>(corrected(2))});
 		const float norm = _q.norm();
 		_restart = !PX4_ISFINITE(norm) || norm <= 0.f;
 
@@ -170,7 +173,6 @@ private:
 			_q /= norm;
 		}
 
-		// Gyro tracking does not replace the raw increment used for propagation.
 		// At this stage the acceleration frame is gyro-relative, not earth-aligned.
 		const matrix::Vector3d rotated = matrix::Quatd{_q(0), _q(1), _q(2), _q(3)}.rotateVector(acceleration);
 
@@ -178,6 +180,12 @@ private:
 			_acc.value = rotated;
 		}
 
+		// AccVel is the derivative of gyro-frame specific force, not vehicle velocity.
+		if (_samples == 3000) {
+			_restart = _restart || !_acc_change.update((rotated - _previous_acc) / acc_dt, acc_dt, _gain);
+		}
+
+		_previous_acc = rotated;
 		const float acc_gain = _samples < 3000 ? 30.f * _gain : _gain;
 		_restart = _restart || !_gyro.update(gyro, gyro_dt, _gain) || !_acc.update(rotated, acc_dt, acc_gain);
 
@@ -339,12 +347,16 @@ private:
 
 		if (weight > 0.) {
 			const auto step = tiltStep(error, _limit, _p, weight, dt);
-			// Ground diagnostic only. Never subtract this candidate from the IMU.
-			_bias_candidate += biasStep(_alignment, integral, step, _gyro.value, _i, false);
+			// Ground diagnostics only. Synchronize the value, not the higher TD4 states.
+			const auto increment = biasStep(_alignment, integral, step, _gyro.value, _i, false);
+			const auto body_acc = integral.rotateVectorInverse(_acc.value);
+			const auto body_change = integral.rotateVectorInverse(_acc_change.value);
+			_acc_change.value = integral.rotateVector(body_change - (increment % body_acc));
+			_bias += increment;
 			_alignment = matrix::Quatd{matrix::AxisAngle<double>{step}} * _alignment;
 			_alignment.normalize();
 
-			if (!_alignment.isAllFinite() || !_bias_candidate.isAllFinite()) {
+			if (!_alignment.isAllFinite() || !_bias.isAllFinite() || !_acc_change.value.isAllFinite()) {
 				_restart = true;
 				return;
 			}
@@ -354,7 +366,7 @@ private:
 			_steps = 0;
 			const auto q = _alignment * integral;
 			PX4_INFO("pure acc score %.6g weight %.6g latch %d", score, weight, (int)_health.latched);
-			PX4_INFO("ground bias candidate %.8g %.8g %.8g", _bias_candidate(0), _bias_candidate(1), _bias_candidate(2));
+			PX4_INFO("ground bias %.8g %.8g %.8g change %.8g", _bias(0), _bias(1), _bias(2), _acc_change.value.norm());
 			PX4_INFO("tilt track %llu %.7f %.7f %.7f %.7f", (unsigned long long)sample,
 				 q(0), q(1), q(2), q(3));
 		}
@@ -363,12 +375,12 @@ private:
 	matrix::Quatd _alignment{};
 	uint16_t _steps{};
 	float _p{}, _i{}, _limit{};
-	matrix::Vector3d _bias_candidate{};
+	matrix::Vector3d _bias{}, _previous_acc{};
 	uint64_t _epoch{};
 	bool _seeded{false};
 	float _gain{};
 	uint16_t _samples{};
-	kty::TrackingDifferentiator _acc{}, _gyro{};
+	kty::TrackingDifferentiator _acc{}, _gyro{}, _acc_change{};
 	perf_counter_t _tracking{perf_alloc(PC_COUNT, "kty: nominal TD4")};
 	matrix::Quatf _q{};
 	vehicle_imu_s _last{};

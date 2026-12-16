@@ -27,7 +27,14 @@ the nonpositive-score weight is 0.5; after latching, it is zero. PX4 clipping
 rejects the sample and, like other discontinuities, restarts the entire epoch.
 This local reset is stricter than the MAX gyro error timer alone.
 
-KTY_ACC_CORR_I (0.01) accumulates a ground-only candidate in body axes from
-the weighted increment below 1 deg/s filtered gyro magnitude. It never feeds
-IMU propagation, calibration or navigation. No flight state is inferred here.
-The FRD residual and combined IMU timing remain diagnostic assumptions.
+KTY_ACC_CORR_I (0.01) accumulates a ground-only body-axis estimate from
+the weighted increment below 1 deg/s filtered gyro magnitude. Only the next
+KTY gyro propagation subtracts it. Gyro TD4 uses the uncorrected input.
+No sensor calibration, published bias or navigation output. This does not
+implement flight-state selection or the position-aided branch.
+
+AccVel TD4 tracks changes of gyro-relative specific force (m/s^3), not velocity.
+After acquisition, the combined IMU supplies successive rotated samples and
+the acceleration interval. Bias increments correct only the value state via
+the body-frame cross product. Its motion envelopes are not yet used.
+The 3000-sample handoff is local, not the full MAX initialization machine.

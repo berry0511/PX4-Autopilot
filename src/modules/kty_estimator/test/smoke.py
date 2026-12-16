@@ -49,9 +49,11 @@ with tempfile.TemporaryDirectory() as d, open('smoke.log', 'w') as log:
                 for score, weight, latch in gates:
                     assert math.isfinite(score)
                     assert weight == (score if score > 0 else 0 if latch else 0.5)
-                bias = re.findall(r'ground bias candidate (\S+) (\S+) (\S+)', trace)
+                bias = re.findall(r'ground bias (\S+) (\S+) (\S+) change (\S+)', trace)
                 assert len(bias) == len(gates)
                 assert all(math.isfinite(float(x)) for row in bias for x in row)
+                assert any(float(row[3]) > 0 for row in bias), bias
+                assert any(float(x) != 0 for row in bias for x in row[:3]), bias
                 tracks = re.findall(r'tilt track (\d+) ([-.0-9 ]+)', trace)
                 assert len(tracks) == len(gates)
 
