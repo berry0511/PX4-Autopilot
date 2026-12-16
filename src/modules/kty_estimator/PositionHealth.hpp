@@ -89,7 +89,7 @@ struct PositionHealth {
 		}
 
 		const double width = std::fabs(maximum - minimum) * .3;
-		const double ratio = a > 10. && b > 10. ? difference / std::fmin(a, b) / .3 : 100.;
+		const double ratio = a > 10. && b > 10. ? difference / fmin(a, b) / .3 : 100.;
 		score = 1. - (width * width + ratio * ratio);
 	}
 };
