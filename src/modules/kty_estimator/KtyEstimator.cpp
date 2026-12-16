@@ -154,8 +154,7 @@ private:
 			_acc = {};
 			_gyro = {};
 			_acc_change = {};
-			_samples = 0;
-			_seeded = false;
+			_initialization = 0;
 			_health = {};
 			_bias.zero();
 			_epoch = imu.timestamp_sample;
@@ -177,35 +176,39 @@ private:
 		// At this stage the acceleration frame is gyro-relative, not earth-aligned.
 		const matrix::Vector3d rotated = matrix::Quatd{_q(0), _q(1), _q(2), _q(3)}.rotateVector(acceleration);
 
-		if (_samples == 0) {
+		if (_initialization == 0) {
 			_acc.value = rotated;
 		}
 
-		// AccVel is the derivative of gyro-frame specific force, not vehicle velocity.
-		if (_samples == 3000) {
-			_restart = _restart || !_acc_change.update((rotated - _previous_acc) / acc_dt, acc_dt, _gain);
-		}
-
-		_previous_acc = rotated;
-		const float acc_gain = _samples < 3000 ? 30.f * _gain : _gain;
+		const float acc_gain = _initialization < fast_samples ? 30.f * _gain : _gain;
 		_restart = _restart || !_gyro.update(gyro, gyro_dt, _gain) || !_acc.update(rotated, acc_dt, acc_gain);
 
-		if (!_restart) {
-			if (_samples < 3000) {
-				++_samples;
+		if (!_restart && _initialization < fast_samples) {
+			++_initialization;
 
-			} else {
-				perf_count(_tracking);
+		} else if (!_restart) {
+			perf_count(_tracking);
 
-				if (!_seeded) {
-					seedTilt(imu.timestamp_sample);
+			if (_initialization == fast_samples) {
+				seedTilt(imu.timestamp_sample);
 
-				} else {
+				if (_initialization == tilt_aligned) {
+					// MAX re-enters the nominal TD4 block on the alignment sample.
+					_restart = !_acc.update(rotated, acc_dt, _gain);
+				}
+			}
+
+			if (!_restart && _initialization == tilt_aligned) {
+				// AccVel tracks the derivative of specific force, not vehicle velocity.
+				_restart = !_acc_change.update((rotated - _previous_acc) / acc_dt, acc_dt, _gain);
+
+				if (!_restart) {
 					updateTilt(imu.timestamp_sample, acc_dt);
 				}
 			}
 		}
 
+		_previous_acc = rotated;
 		_last = imu;
 		perf_count(_restart ? _invalid : _accepted);
 	}
@@ -230,7 +233,7 @@ private:
 		}
 
 		_alignment = matrix::Quatd{correction(0), correction(1), correction(2), correction(3)};
-		_seeded = true;
+		_initialization = tilt_aligned;
 		_acc.rate.zero();
 		_acc.second.zero();
 		_acc.third.zero();
@@ -244,6 +247,25 @@ private:
 		double span{}, length_min{-10.}, length_max{10.};
 		bool initialized{};
 		bool latched{};
+		matrix::Vector3d change_min{}, change_max{};
+		double width_min{-50.}, width_max{50.};
+
+		static void envelope(double alpha, double value, double &lo, double &hi)
+		{
+			lo = value < lo ? value : lo + alpha * (value - lo);
+			hi = value > hi ? value : hi + alpha * (value - hi);
+		}
+
+		void motion(const matrix::Vector3d &body_change, double dt)
+		{
+			const double alpha = 0.5 * dt;
+
+			for (int i = 0; i < 3; ++i) {
+				envelope(alpha, body_change(i) * 100., change_min(i), change_max(i));
+			}
+
+			envelope(alpha, (change_max - change_min).norm(), width_min, width_max);
+		}
 
 		// No position candidate. A new IMU epoch also resets the gyro error timer.
 		double weight(double score, uint64_t elapsed_us)
@@ -263,11 +285,6 @@ private:
 			}
 
 			const double alpha = 0.8 * dt;
-			const auto envelope = [alpha](double value, double &lo, double &hi) {
-				lo = value < lo ? value : lo + alpha * (value - lo);
-				hi = value > hi ? value : hi + alpha * (value - hi);
-			};
-
 			if (!initialized) {
 				last = error;
 				initialized = true;
@@ -277,13 +294,13 @@ private:
 			last = error;
 
 			for (int i = 0; i < 3; ++i) {
-				envelope(rate(i), low(i), high(i));
+				envelope(alpha, rate(i), low(i), high(i));
 			}
 
 			const double width = (high - low).norm();
 			const double change = frequency * (width - span);
 			span = width;
-			envelope(length_cm_s2 - 980.665, length_min, length_max);
+			envelope(alpha, length_cm_s2 - 980.665, length_min, length_max);
 			const double a = change * (180. / M_PI) * 5.;
 			const double b = width * (180. / M_PI) * 5.;
 			const double c = length_max - length_min;
@@ -349,20 +366,20 @@ private:
 			return;
 		}
 
+		const matrix::Quatd integral{_q(0), _q(1), _q(2), _q(3)};
+		const auto body_change = integral.rotateVectorInverse(_acc_change.value);
+		_health.motion(body_change, dt);
 		const double weight = _health.weight(score, sample - _epoch);
 
 		if (!(ratio > 0.9 && ratio < 1.1)) {
 			return;
 		}
 
-		const matrix::Quatd integral{_q(0), _q(1), _q(2), _q(3)};
-
 		if (weight > 0.) {
 			const auto step = tiltStep(error, _limit, _p, weight, dt);
 			// Ground diagnostics only. Synchronize the value, not the higher TD4 states.
 			const auto increment = biasStep(_alignment, integral, step, _gyro.value, _i, false);
 			const auto body_acc = integral.rotateVectorInverse(_acc.value);
-			const auto body_change = integral.rotateVectorInverse(_acc_change.value);
 			_acc_change.value = integral.rotateVector(body_change - (increment % body_acc));
 			_bias += increment;
 			_alignment = matrix::Quatd{matrix::AxisAngle<double>{step}} * _alignment;
@@ -377,6 +394,8 @@ private:
 		if (++_steps == 250) {
 			_steps = 0;
 			const auto q = _alignment * integral;
+			PX4_INFO("init %u heading pending motion %.8g %.8g", (unsigned)_initialization,
+				 _health.width_min, _health.width_max);
 			PX4_INFO("pure acc score %.6g weight %.6g latch %d", score, weight, (int)_health.latched);
 			PX4_INFO("ground bias %.8g %.8g %.8g change %.8g", _bias(0), _bias(1), _bias(2), _acc_change.value.norm());
 			PX4_INFO("tilt track %llu %.7f %.7f %.7f %.7f", (unsigned long long)sample,
@@ -389,9 +408,10 @@ private:
 	float _p{}, _i{}, _limit{};
 	matrix::Vector3d _bias{}, _previous_acc{};
 	uint64_t _epoch{};
-	bool _seeded{false};
 	float _gain{};
-	uint16_t _samples{};
+	static constexpr uint16_t fast_samples = 3000;
+	static constexpr uint16_t tilt_aligned = 20000; // Heading still pending, not MS_Ready.
+	uint16_t _initialization{};
 	kty::TrackingDifferentiator _acc{}, _gyro{}, _acc_change{};
 	perf_counter_t _tracking{perf_alloc(PC_COUNT, "kty: nominal TD4")};
 	matrix::Quatf _q{};

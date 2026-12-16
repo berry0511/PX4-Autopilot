@@ -36,5 +36,10 @@ implement flight-state selection or the position-aided branch.
 AccVel TD4 tracks changes of gyro-relative specific force (m/s^3), not velocity.
 After acquisition, the combined IMU supplies successive rotated samples and
 the acceleration interval. Bias increments correct only the value state via
-the body-frame cross product. Its motion envelopes are not yet used.
-The 3000-sample handoff is local, not the full MAX initialization machine.
+the body-frame cross product.
+Body-frame change bounds and the bounds of their combined width contract
+at 0.5 * dt. Diagnostics are in cm/s^3, not an extra correction multiplier.
+After 3000 fast samples, wait for a valid local tilt seed. Clear acceleration
+derivatives and resume nominal TD4 on that sample (MAX phase 20000).
+Do not advance by elapsed frames to heading initialization or ready.
+Transfer alignment and heading selection are not implemented.
