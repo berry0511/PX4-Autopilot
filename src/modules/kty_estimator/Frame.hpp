@@ -1,5 +1,6 @@
 #pragma once
 
+#include "RelativeRotation.hpp"
 #include <cmath>
 #include <cstdint>
 #include <uORB/topics/kty_imu_frame.h>
@@ -53,7 +54,12 @@ public:
 		    || s.gyro_calibration_count != _gc || s.accel_calibration_count != _ac
 		    || s.timestamp - _gyro_time > 2ULL * s.gyro_integral_dt
 		    || accel - _accel_time > 2ULL * s.accelerometer_integral_dt) {
+			_rotation.reset();
 			++_epoch;
+		}
+
+		if (!_rotation.step(frame.delta_angle, frame.relative_q)) {
+			return reject();
 		}
 
 		_break = false;
@@ -80,6 +86,7 @@ private:
 	uint64_t _gyro_time{}, _accel_time{};
 	uint32_t _generation{}, _missed{}, _rejected{}, _epoch{}, _gyro{}, _accel{};
 	uint8_t _gc{}, _ac{};
+	RelativeRotation _rotation;
 	bool _seen{}, _break{true};
 };
 }

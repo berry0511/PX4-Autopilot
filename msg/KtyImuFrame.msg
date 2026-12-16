@@ -11,3 +11,4 @@ uint32 rejected
 uint32 epoch # First accepted frame after discontinuity starts a new epoch
 float32[3] delta_angle # rad
 float32[3] delta_velocity # m/s specific-force integral, not navigation velocity
+float32[4] relative_q # wxyz since epoch start, gyro only; no absolute attitude or yaw alignment
