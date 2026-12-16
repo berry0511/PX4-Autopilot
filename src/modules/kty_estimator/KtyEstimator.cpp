@@ -747,6 +747,13 @@ private:
 		double selected_weight{};
 		kty::AidedTilt aided{};
 		bool covered{};
+		const bool tilt_valid = ratio > 0.9 && ratio < 1.1;
+
+		// MAX calls MS_AttitudeHeading before selecting the position correction.
+		// Consume this tick's heading, but project heading inputs with the prior tilt.
+		if (tilt_valid) {
+			trackHeading(sample, dt);
+		}
 
 		if (_mid) {
 			kty::PositionSelection::Round round(_position_selection.selected.id, score);
@@ -779,7 +786,7 @@ private:
 		_health.motion(body_change, dt);
 		const double weight = _health.weight(score, sample - _epoch);
 
-		if (!(ratio > 0.9 && ratio < 1.1)) {
+		if (!tilt_valid) {
 			return;
 		}
 
@@ -798,8 +805,6 @@ private:
 				return;
 			}
 		}
-
-		trackHeading(sample, dt);
 
 		if (++_steps == 250) {
 			_steps = 0;

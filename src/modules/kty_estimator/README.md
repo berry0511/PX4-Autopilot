@@ -154,7 +154,13 @@ tracker. A new IMU epoch clears all heading factors.
 
 Initial magnetic yaw seeds correction once. The initial field scan is one-shot,
 even if no calibrated field is available. First ordinary DAO acquisition
-sets a separate absolute heading; that factor never enters residuals.
+sets a separate absolute heading. It is excluded from heading-source
+residuals but enters the inverse rotation of the ENU position reference.
+On eligible ticks the heading update uses pre-step tilt and precedes
+position arbitration and tilt correction (MS_Attitude 0x2cc4). Thus the
+first DAO alignment is visible to the aided diagnostic on that same tick.
+The local acceleration window still gates heading. Position corrections
+are not applied to the running attitude.
 Subsequent switches retain absolute alignment and capture a tracking
 offset. A correction shifts the magnetic angle history and rotates the
 horizontal TD4 values of valid DAO slots, not their derivatives.
