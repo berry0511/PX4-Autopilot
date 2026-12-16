@@ -20,6 +20,14 @@ yaw is unresolved. The smoke test compares body down vectors, not headings.
 
 After acquisition the diagnostic alignment is tracked separately from the
 gyro frame. KTY_ACC_CORR_P and KTY_ACC_ERR_MAX use MAX defaults; the ranges
-are local guards. Only the direct proportional increment is reference-based.
-Unit confidence, gravity residual construction and composition are static
-test assumptions, not verified MAX gating. No bias, yaw or navigation output.
+are local guards. The pure-acceleration diagnostic uses MAX error-rate
+and magnitude envelopes. With no aiding candidate, positive health weights
+the direct increment. Before the first positive score beyond five seconds
+the nonpositive-score weight is 0.5; after latching, it is zero. PX4 clipping
+rejects the sample and, like other discontinuities, restarts the entire epoch.
+This local reset is stricter than the MAX gyro error timer alone.
+
+KTY_ACC_CORR_I (0.01) accumulates a ground-only candidate in body axes from
+the weighted increment below 1 deg/s filtered gyro magnitude. It never feeds
+IMU propagation, calibration or navigation. No flight state is inferred here.
+The FRD residual and combined IMU timing remain diagnostic assumptions.

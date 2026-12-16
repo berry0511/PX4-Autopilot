@@ -18,7 +18,7 @@ with tempfile.TemporaryDirectory() as d, open('smoke.log', 'w') as log:
     env = dict(os.environ, PX4_SIM_MODEL='gz_x500', HEADLESS='1',
                PX4_GZ_WORLD='default', GZ_PARTITION=f'kty_{os.getpid()}')
     c = pexpect.spawn(str(build / 'bin/px4'), ['-i', '7', str(build / 'etc')],
-                      env=env, cwd=d, encoding='utf8', codec_errors='replace', timeout=35)
+                      env=env, cwd=d, encoding='utf8', codec_errors='replace', timeout=65)
     c.logfile_read = log
 
     def cmd(s):
@@ -35,14 +35,25 @@ with tempfile.TemporaryDirectory() as d, open('smoke.log', 'w') as log:
             cmd('kty_estimator start')
             if i == 0:
                 time.sleep(9)
-                trace = cmd('listener vehicle_attitude_groundtruth -r 50 -n 320')
+                trace = cmd('listener vehicle_attitude_groundtruth -r 50 -n 620')
                 seed = re.search(r'tilt seed (\d+) ([-.0-9 ]+)', trace)
                 assert seed, 'no tilt seed within truth window'
                 stamp = int(seed[1])
                 samples = [(int(t), q) for t, q in re.findall(
                     r'timestamp_sample: (\d+)[^\n]*\s+q: \[([^\]]+)\]', trace)]
-                t, truth = min(samples, key=lambda item: abs(item[0] - stamp))
-                assert abs(t - stamp) <= 25000, (stamp, t)
+                assert len(samples) == 620
+                gates = [(float(a), float(b), int(c)) for a, b, c in re.findall(
+                    r'pure acc score (\S+) weight (\S+) latch ([01])', trace)]
+                assert gates and gates[0][0] <= 0 and gates[0][1:] == (0.5, 0), gates
+                assert any(a > 0 and c for a, _, c in gates), gates
+                for score, weight, latch in gates:
+                    assert math.isfinite(score)
+                    assert weight == (score if score > 0 else 0 if latch else 0.5)
+                bias = re.findall(r'ground bias candidate (\S+) (\S+) (\S+)', trace)
+                assert len(bias) == len(gates)
+                assert all(math.isfinite(float(x)) for row in bias for x in row)
+                tracks = re.findall(r'tilt track (\d+) ([-.0-9 ]+)', trace)
+                assert len(tracks) == len(gates)
 
                 def down(q):
                     w, x, y, z = map(float, q.replace(',', ' ').split())
@@ -50,10 +61,14 @@ with tempfile.TemporaryDirectory() as d, open('smoke.log', 'w') as log:
                     assert abs(n - 1) < 0.001
                     return (2*(x*z-w*y)/n, 2*(y*z+w*x)/n, 1-2*(x*x+y*y)/n)
 
-                dot = sum(a*b for a, b in zip(down(seed[2]), down(truth)))
-                error = math.degrees(math.acos(max(-1., min(1., dot))))
-                print(f'Static tilt error {error:.5f} deg; sample skew {abs(t-stamp)} us')
-                assert error < 2., error  # static smoke check, not a flight accuracy bound
+                errors = []
+                for timestamp, estimate in [(stamp, seed[2]), *tracks]:
+                    t, truth = min(samples, key=lambda item: abs(item[0] - int(timestamp)))
+                    assert abs(t - int(timestamp)) <= 25000, (timestamp, t)
+                    dot = sum(a*b for a, b in zip(down(estimate), down(truth)))
+                    errors.append(math.degrees(math.acos(max(-1., min(1., dot)))))
+                print(f'Static tilt: {len(errors)} samples, max {max(errors):.5f} deg; gates {gates}')
+                assert max(errors) < 2., errors  # static smoke check, not a flight accuracy bound
             else:
                 time.sleep(2)
             status = cmd('kty_estimator status')

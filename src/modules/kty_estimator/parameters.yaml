@@ -31,3 +31,12 @@ parameters:
       min: 0.0
       max: 3.14
       reboot_required: true
+    KTY_ACC_CORR_I:
+      description:
+        short: Diagnostic gravity correction integral gain
+        long: MAX reference for ground bias diagnostics only. No feedback or calibration.
+      type: float
+      default: 0.01
+      min: 0.0
+      max: 1.0
+      reboot_required: true

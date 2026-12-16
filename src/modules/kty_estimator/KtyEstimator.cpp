@@ -28,11 +28,13 @@ public:
 		if (instance) {
 			if (param_get(param_find("KTY_ACC_TD4P"), &instance->_gain) != PX4_OK
 			    || param_get(param_find("KTY_ACC_CORR_P"), &instance->_p) != PX4_OK
+			    || param_get(param_find("KTY_ACC_CORR_I"), &instance->_i) != PX4_OK
+			    || !PX4_ISFINITE(instance->_i) || instance->_i < 0.f || instance->_i > 1.f
 			    || param_get(param_find("KTY_ACC_ERR_MAX"), &instance->_limit) != PX4_OK
 			    || !PX4_ISFINITE(instance->_p) || instance->_p < 0.f || instance->_p > 5.f
 			    || !PX4_ISFINITE(instance->_limit) || instance->_limit < 0.f || instance->_limit > 3.14f
 			    || !PX4_ISFINITE(instance->_gain) || instance->_gain < .01f || instance->_gain > 2.f) {
-				PX4_ERR("invalid KTY_ACC_TD4P");
+				PX4_ERR("invalid KTY acceleration parameters");
 				delete instance;
 				return PX4_ERROR;
 			}
@@ -153,6 +155,8 @@ private:
 			_samples = 0;
 			_seeded = false;
 			_health = {};
+			_bias_candidate.zero();
+			_epoch = imu.timestamp_sample;
 			_steps = 0;
 			_alignment = matrix::Quatd{};
 		}
@@ -230,6 +234,18 @@ private:
 		matrix::Vector3d last{}, low{}, high{};
 		double span{}, length_min{-10.}, length_max{10.};
 		bool initialized{};
+		bool latched{};
+
+		// No position candidate. A new IMU epoch also resets the gyro error timer.
+		double weight(double score, uint64_t elapsed_us)
+		{
+			if (score > 0.) {
+				latched = latched || elapsed_us > 5000000ULL;
+				return score;
+			}
+
+			return latched ? 0. : 0.5;
+		}
 
 		double update(const matrix::Vector3d &error, double length_cm_s2, double dt, double frequency)
 		{
@@ -268,8 +284,22 @@ private:
 
 	AccHealth _health{};
 
-	// Direct, unprojected MAX proportional branch. Weight is an input,
-	// not a substitute for the still unverified motion confidence logic.
+	// Direct branch: transform the weighted P increment with the pre-update attitude.
+	static matrix::Vector3d biasStep(const matrix::Quatd &alignment, const matrix::Quatd &integral,
+				       const matrix::Vector3d &step, const matrix::Vector3d &gyro, double gain, bool in_flight)
+	{
+		constexpr double threshold = M_PI / 180.;
+
+		if (!(gyro.norm_squared() < threshold * threshold)) {
+			return {};
+		}
+
+		auto attitude = alignment * integral;
+		attitude.normalize();
+		return attitude.rotateVectorInverse(step) * (-gain * (in_flight ? 0.45 : 1.));
+	}
+
+	// Direct, unprojected MAX proportional branch.
 	static matrix::Vector3d tiltStep(const matrix::Vector3d &error, double limit, double gain, double weight, double dt)
 	{
 		const double n2 = error.norm_squared();
@@ -286,7 +316,6 @@ private:
 			return;
 		}
 
-		// Static diagnostic hypothesis only: unit confidence, no bias feedback.
 		const matrix::Vector3d up = _alignment.rotateVector(_acc.value);
 		const matrix::Vector3f direction{static_cast<float>(up(0)), static_cast<float>(up(1)), static_cast<float>(up(2))};
 		const matrix::Quatf residual{direction, matrix::Vector3f{0.f, 0.f, -1.f}};
@@ -295,23 +324,37 @@ private:
 		// PX4 supplies integrated samples, not the MAX configured acquisition clock.
 		const double score = _health.update(error, length * 100., dt, 1. / dt);
 
-		if (!(ratio > 0.9 && ratio < 1.1)) {
-			return;
-		}
-
-		const auto step = tiltStep(error, _limit, _p, 1., dt);
-		_alignment = matrix::Quatd{matrix::AxisAngle<double>{step}} * _alignment;
-		_alignment.normalize();
-
-		if (!_alignment.isAllFinite()) {
+		if (!PX4_ISFINITE(score)) {
 			_restart = true;
 			return;
 		}
 
+		const double weight = _health.weight(score, sample - _epoch);
+
+		if (!(ratio > 0.9 && ratio < 1.1)) {
+			return;
+		}
+
+		const matrix::Quatd integral{_q(0), _q(1), _q(2), _q(3)};
+
+		if (weight > 0.) {
+			const auto step = tiltStep(error, _limit, _p, weight, dt);
+			// Ground diagnostic only. Never subtract this candidate from the IMU.
+			_bias_candidate += biasStep(_alignment, integral, step, _gyro.value, _i, false);
+			_alignment = matrix::Quatd{matrix::AxisAngle<double>{step}} * _alignment;
+			_alignment.normalize();
+
+			if (!_alignment.isAllFinite() || !_bias_candidate.isAllFinite()) {
+				_restart = true;
+				return;
+			}
+		}
+
 		if (++_steps == 250) {
 			_steps = 0;
-			const auto q = _alignment * matrix::Quatd{_q(0), _q(1), _q(2), _q(3)};
-			PX4_INFO("pure acc score %.6g", score);
+			const auto q = _alignment * integral;
+			PX4_INFO("pure acc score %.6g weight %.6g latch %d", score, weight, (int)_health.latched);
+			PX4_INFO("ground bias candidate %.8g %.8g %.8g", _bias_candidate(0), _bias_candidate(1), _bias_candidate(2));
 			PX4_INFO("tilt track %llu %.7f %.7f %.7f %.7f", (unsigned long long)sample,
 				 q(0), q(1), q(2), q(3));
 		}
@@ -319,7 +362,9 @@ private:
 
 	matrix::Quatd _alignment{};
 	uint16_t _steps{};
-	float _p{}, _limit{};
+	float _p{}, _i{}, _limit{};
+	matrix::Vector3d _bias_candidate{};
+	uint64_t _epoch{};
 	bool _seeded{false};
 	float _gain{};
 	uint16_t _samples{};
