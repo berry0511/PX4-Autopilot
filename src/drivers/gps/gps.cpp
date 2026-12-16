@@ -79,6 +79,9 @@
 
 #endif // CONSTRAINED_FLASH
 #include "devices/src/ubx.h"
+#ifdef KTY_UBX_BASELINE
+#include "KtyUbx.hpp"
+#endif
 
 #ifdef __PX4_LINUX
 #include <linux/spi/spidev.h>
@@ -181,6 +184,10 @@ public:
 	void reset_if_scheduled();
 
 private:
+#ifdef KTY_UBX_BASELINE
+	friend class kty::UbxBaseline;
+	kty::UbxBaseline _baseline{};
+#endif
 #ifdef __PX4_LINUX
 	int				_spi_fd {-1};					///< SPI interface to GPS
 #endif
@@ -440,6 +447,13 @@ GPS::~GPS()
 	delete _dump_from_device;
 	delete _helper;
 }
+
+#ifdef KTY_UBX_BASELINE
+kty::UbxBaseline *kty::UbxBaseline::owner(GPSCallbackPtr callback, void *user)
+{
+	return user && callback == &GPS::callback ? &static_cast<GPS *>(user)->_baseline : nullptr;
+}
+#endif
 
 int GPS::callback(GPSCallbackType type, void *data1, int data2, void *user)
 {
@@ -1155,6 +1169,12 @@ GPS::run()
 				}
 			}
 
+#ifdef KTY_UBX_BASELINE
+			if (_mode == gps_driver_mode_t::UBX) {
+				_baseline.begin(get_device_id(), hrt_absolute_time());
+			}
+
+#endif
 			int helper_ret;
 
 			/* After being configured (especially in combination with FLASH wipes) the GPS may require
@@ -1248,6 +1268,10 @@ GPS::run()
 					_cfg_wiped = true;
 				}
 			}
+
+#ifdef KTY_UBX_BASELINE
+			_baseline.end(hrt_absolute_time());
+#endif
 
 			if (_healthy) {
 				_healthy = false;
@@ -1401,7 +1425,17 @@ GPS::reset_if_scheduled()
 
 	if (restart_type != GPSRestartType::None) {
 		_scheduled_reset.store((int)GPSRestartType::None);
+#ifdef KTY_UBX_BASELINE
+		_baseline.end(hrt_absolute_time());
+#endif
 		int res = _helper->reset(restart_type);
+
+#ifdef KTY_UBX_BASELINE
+		if (_mode == gps_driver_mode_t::UBX) {
+			_baseline.begin(get_device_id(), hrt_absolute_time());
+		}
+
+#endif
 
 		if (res == -1) {
 			PX4_INFO("Reset is not supported on this device.");

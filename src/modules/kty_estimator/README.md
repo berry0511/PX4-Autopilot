@@ -86,3 +86,22 @@ No GNSS subscription, heading selection change, or navigation feedback.
 
 Host selector regression from this directory:
 `c++ -std=c++17 test/heading_selection.cpp -o /tmp/kty-heading && /tmp/kty-heading`
+
+### UBX baseline transport (diagnostic only)
+
+KTY builds apply a hash-guarded patch to a **build-directory output**, not to
+the GPSDrivers checkout. Requires the host patch utility. The same native UBX
+parser verifies checksums and lengths and emits normal GPS topics unchanged.
+The additional hooks capture NAV-PVT and RELPOSNED before conversion. Recheck
+both insertion points, raw units and message layouts on dependency updates.
+This overlay can be removed when a typed upstream callback exists.
+
+The standard relative topic combines integer cm with HP parts, and the GPS fix
+enum loses the original PVT flags. GPS dump is a chunked log, not a decoded
+stream. KtyGnssBaseline therefore publishes a single latest-value snapshot per
+relative packet with the most recently accepted PVT from that receiver. Neither
+time-of-week nor receipt time is a latency-corrected measurement timestamp.
+PVT may be absent or stale. Stopping reception or requesting a reset invalidates
+the cache even if reset fails. Consumers must check device, receiver epoch,
+has_relative, PVT age, observation age and antenna geometry independently.
+A lost end notification must not preserve validity. No DAO fusion enabled.
