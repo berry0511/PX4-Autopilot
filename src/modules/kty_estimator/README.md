@@ -291,3 +291,17 @@ strictly after 7.5 s from the final warmup change is mature set. The
 score uses the magnitude difference and its envelope width; angular
 derivative bounds are tracked separately. A positive score alone is
 not a validity decision. No candidate selection or attitude feedback.
+
+### Diagnostic position arbitration
+
+PVT choice reports MAX current_pos_sensor, not a heading source or an
+instruction to use the candidate. -1 means pure acceleration. Bound STD
+and MOB are assigned the MAX default GPS1/GPS2 indices 6 and 7, not uORB
+instance numbers. KTY only presents mature tracks with covered history
+and finite scores. IMU restart clears selection. The order is XYZ, XY,
+Z; a positive peer of the same dimension does not displace a positive
+current source. Equal group scores retain the first in sensor order
+when choosing anew. A negative prior with no positive challenger can
+still select a nonpositive position winner. Always check the score.
+PX4 sensor_selection does not implement this dimension-based decision.
+The pure attitude update and its latch remain unchanged.

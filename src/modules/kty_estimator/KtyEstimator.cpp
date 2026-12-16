@@ -6,6 +6,7 @@
 #include "PvtInput.hpp"
 #include "PvtLever.hpp"
 #include "PositionTrack.hpp"
+#include "PositionSelection.hpp"
 #include <uORB/topics/kty_gnss_pvt.h>
 #include <uORB/topics/kty_gnss_baseline.h>
 #include "TrackingDifferentiator.hpp"
@@ -264,6 +265,8 @@ private:
 	}
 
 	kty::AccMidHistory *_mid{};
+	kty::PositionSelection _position_selection{};
+	static constexpr int first_gps_slot = 6;
 	kty::PositionTrack _position_tracks[2]{};
 	kty::PvtLever _arms[2]{};
 	kty::PvtInput _positions[2]{};
@@ -509,6 +512,7 @@ private:
 			_fields.reset();
 			_initialization = 0;
 			_health = {};
+			_position_selection = {};
 			_bias.zero();
 			_epoch = imu.timestamp_sample;
 			_steps = 0;
@@ -730,6 +734,21 @@ private:
 		}
 
 		const matrix::Quatd integral{_q(0), _q(1), _q(2), _q(3)};
+		if (_mid) {
+			kty::PositionSelection::Round round(_position_selection.selected.id, score);
+
+			for (int i = 0; i < 2; ++i) {
+				const auto &track = _position_tracks[i];
+
+				if (track.epoch && track.health.mature && track.health.covered) {
+					round.offer(first_gps_slot + i, track.group, track.health.score);
+				}
+			}
+
+			_position_selection.update(round);
+		}
+
+		// Position arbitration is diagnostic; keep the pure correction and its latch independent.
 		const auto body_change = integral.rotateVectorInverse(_acc_change.value);
 		_health.motion(body_change, dt);
 		const double weight = _health.weight(score, sample - _epoch);
@@ -762,6 +781,12 @@ private:
 
 			const auto attitude = _frames.attitude(q);
 			const int selected = _frames.selection.selected;
+			if (_mid) {
+				const auto &candidate = _position_selection.selected;
+				PX4_INFO("PVT choice %llu slot %d group %d score %.9g pure %.9g",
+					 (unsigned long long)sample, candidate.id, candidate.group, candidate.score, score);
+			}
+
 			PX4_INFO("heading health %llu slot %d %.7g", (unsigned long long)sample, selected, (double)_frames.health);
 
 			if (selected >= 0 && _frames.initial >= 0) {
