@@ -31,6 +31,16 @@ parameters:
       min: 0.0
       max: 3.14
       reboot_required: true
+    KTY_GYR_ERR_MAX:
+      description:
+        short: Position-aided gyro correction rotation limit
+        long: MAX independent residual limit before bias scaling. Ground diagnostic only.
+      type: float
+      unit: rad
+      default: 0.1
+      min: 0.0
+      max: 3.14
+      reboot_required: true
     KTY_ACC_CORR_I:
       description:
         short: Diagnostic gravity correction integral gain

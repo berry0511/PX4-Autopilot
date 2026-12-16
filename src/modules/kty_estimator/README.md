@@ -314,3 +314,11 @@ and resets on a new IMU epoch. Elapsed IMU epoch time is a proxy for
 MAX IErrTime, not a replica of every gyro fault. The separate pure
 latch remains the only one driving tilt. Optional external INS transfer
 alignment is not implied by PVT fixes and is not enabled.
+
+PVT aided reports single-step norms (rad, rad, rad/s) on the pre-update
+snapshot, not accumulated corrections. Requires a selected position slot,
+positive weight and covered delay. Acc_Mid is already FLU in cm/s², TD4
+is ENU in cm/s². Convert continuous correction including tilt as E*C*F⁻¹
+and absolute heading as E*H*E⁻¹. Convert the independently limited bias
+input back to NED before inverse rotation into FRD (ground factor only).
+KTY_GYR_ERR_MAX mirrors MS_GyrErrMax. No write to attitude or gyro bias.

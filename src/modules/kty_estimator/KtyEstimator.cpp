@@ -1,4 +1,4 @@
-#include "TiltCorrection.hpp"
+#include "AidedTilt.hpp"
 #include "MagneticInputs.hpp"
 #include "DaoTrack.hpp"
 #include "HeadingFrames.hpp"
@@ -57,6 +57,8 @@ public:
 			    || param_get(param_find("KTY_ACC_CORR_I"), &instance->_i) != PX4_OK
 			    || !PX4_ISFINITE(instance->_i) || instance->_i < 0.f || instance->_i > 1.f
 			    || param_get(param_find("KTY_ACC_ERR_MAX"), &instance->_limit) != PX4_OK
+			    || param_get(param_find("KTY_GYR_ERR_MAX"), &instance->_gyro_limit) != PX4_OK
+			    || !PX4_ISFINITE(instance->_gyro_limit) || instance->_gyro_limit < 0.f || instance->_gyro_limit > 3.14f
 			    || !PX4_ISFINITE(instance->_p) || instance->_p < 0.f || instance->_p > 5.f
 			    || !PX4_ISFINITE(instance->_limit) || instance->_limit < 0.f || instance->_limit > 3.14f
 			    || !PX4_ISFINITE(instance->_gain) || instance->_gain < .01f || instance->_gain > 2.f) {
@@ -742,6 +744,8 @@ private:
 
 		const matrix::Quatd integral{_q(0), _q(1), _q(2), _q(3)};
 		double selected_weight{};
+		kty::AidedTilt aided{};
+		bool covered{};
 
 		if (_mid) {
 			kty::PositionSelection::Round round(_position_selection.selected.id, score);
@@ -756,6 +760,17 @@ private:
 
 			_position_selection.update(round);
 			selected_weight = AccHealth::gate(_position_selection.selected.score, sample - _epoch, _selected_latched);
+			const int index = _position_selection.selected.id - first_gps_slot;
+
+			if (index >= 0 && index < 2 && selected_weight > 0.) {
+				const auto &track = _position_tracks[index];
+				const auto mid = _mid->read(track.delay, 1. / dt, covered);
+
+				if (covered) {
+					aided.compute(_frames.correction * _alignment, _frames.absolute, integral,
+						      mid, track.td.value, _gyro.value, _limit, _gyro_limit, _p, _i, selected_weight, dt);
+				}
+			}
 		}
 
 		// Position arbitration is diagnostic; keep the pure correction and its latch independent.
@@ -797,6 +812,9 @@ private:
 					 (unsigned long long)sample, selected_weight, (int)_selected_latched);
 				PX4_INFO("PVT choice %llu slot %d group %d score %.9g pure %.9g",
 					 (unsigned long long)sample, candidate.id, candidate.group, candidate.score, score);
+				PX4_INFO("PVT aided %llu active %d error %.9g step %.9g bias %.9g",
+					 (unsigned long long)sample, (int)covered, aided.residual_enu.norm(),
+					 aided.step_enu.norm(), aided.bias_frd.norm());
 			}
 
 			PX4_INFO("heading health %llu slot %d %.7g", (unsigned long long)sample, selected, (double)_frames.health);
@@ -905,7 +923,7 @@ private:
 
 	matrix::Quatd _alignment{};
 	uint16_t _steps{};
-	float _p{}, _i{}, _limit{};
+	float _p{}, _i{}, _limit{}, _gyro_limit{};
 	matrix::Vector3d _bias{}, _previous_acc{};
 	uint64_t _epoch{};
 	float _gain{}, _mag_gain{};
