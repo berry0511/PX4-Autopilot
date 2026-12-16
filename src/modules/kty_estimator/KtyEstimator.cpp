@@ -266,6 +266,7 @@ private:
 
 	kty::AccMidHistory *_mid{};
 	kty::PositionSelection _position_selection{};
+	bool _selected_latched{};
 	static constexpr int first_gps_slot = 6;
 	kty::PositionTrack _position_tracks[2]{};
 	kty::PvtLever _arms[2]{};
@@ -513,6 +514,7 @@ private:
 			_initialization = 0;
 			_health = {};
 			_position_selection = {};
+			_selected_latched = false;
 			_bias.zero();
 			_epoch = imu.timestamp_sample;
 			_steps = 0;
@@ -656,15 +658,20 @@ private:
 			envelope(alpha, (change_max - change_min).norm(), width_min, width_max);
 		}
 
-		// No position candidate. A new IMU epoch also resets the gyro error timer.
-		double weight(double score, uint64_t elapsed_us)
+		// One latch per correction path; source switches do not reset the selected latch.
+		static double gate(double score, uint64_t elapsed_us, bool &locked)
 		{
 			if (score > 0.) {
-				latched = latched || elapsed_us > 5000000ULL;
+				locked = locked || elapsed_us > 5000000ULL;
 				return score;
 			}
 
-			return latched ? 0. : 0.5;
+			return locked ? 0. : 0.5;
+		}
+
+		double weight(double score, uint64_t elapsed_us)
+		{
+			return gate(score, elapsed_us, latched);
 		}
 
 		double update(const matrix::Vector3d &error, double length_cm_s2, double dt, double frequency)
@@ -734,6 +741,8 @@ private:
 		}
 
 		const matrix::Quatd integral{_q(0), _q(1), _q(2), _q(3)};
+		double selected_weight{};
+
 		if (_mid) {
 			kty::PositionSelection::Round round(_position_selection.selected.id, score);
 
@@ -746,6 +755,7 @@ private:
 			}
 
 			_position_selection.update(round);
+			selected_weight = AccHealth::gate(_position_selection.selected.score, sample - _epoch, _selected_latched);
 		}
 
 		// Position arbitration is diagnostic; keep the pure correction and its latch independent.
@@ -783,6 +793,8 @@ private:
 			const int selected = _frames.selection.selected;
 			if (_mid) {
 				const auto &candidate = _position_selection.selected;
+				PX4_INFO("PVT gate %llu weight %.9g latch %d",
+					 (unsigned long long)sample, selected_weight, (int)_selected_latched);
 				PX4_INFO("PVT choice %llu slot %d group %d score %.9g pure %.9g",
 					 (unsigned long long)sample, candidate.id, candidate.group, candidate.score, score);
 			}

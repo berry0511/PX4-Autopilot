@@ -305,3 +305,12 @@ when choosing anew. A negative prior with no positive challenger can
 still select a nonpositive position winner. Always check the score.
 PX4 sensor_selection does not implement this dimension-based decision.
 The pure attitude update and its latch remain unchanged.
+
+The -d PVT gate reports the selected candidate's diagnostic correction
+weight. A positive score passes through and sets a sticky latch strictly
+after five seconds. A nonpositive score gives 0.5 before latching and
+skips correction afterwards. The selected latch survives source switches
+and resets on a new IMU epoch. Elapsed IMU epoch time is a proxy for
+MAX IErrTime, not a replica of every gyro fault. The separate pure
+latch remains the only one driving tilt. Optional external INS transfer
+alignment is not implied by PVT fixes and is not enabled.
