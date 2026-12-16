@@ -40,8 +40,10 @@ with tempfile.TemporaryDirectory() as d, open('smoke.log', 'w') as log:
                 seed = re.search(r'tilt seed (\d+) ([-.0-9 ]+)', trace)
                 assert seed, 'no tilt seed within truth window'
                 stamp = int(seed[1])
+                # The shell may insert complete module lines inside a listener record.
+                truth_trace = re.sub(r'INFO  \[kty_estimator\] [^\r\n]*\r*\n', '', trace)
                 samples = [(int(t), q) for t, q in re.findall(
-                    r'timestamp_sample: (\d+)[^\n]*\s+q: \[([^\]]+)\]', trace)]
+                    r'timestamp_sample: (\d+)[^\n]*\s+q: \[([0-9eE+., -]+)\]', truth_trace)]
                 assert len(samples) == 620
                 gates = [(float(a), float(b), int(c)) for a, b, c in re.findall(
                     r'pure acc score (\S+) weight (\S+) latch ([01])', trace)]
