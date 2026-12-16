@@ -1,6 +1,7 @@
 #pragma once
 
 #include "TrackingDifferentiator.hpp"
+#include "PositionHealth.hpp"
 #include <cstdint>
 
 namespace kty
@@ -9,6 +10,7 @@ namespace kty
 // Fixed storage per bound PVT role. Group is a dimension, not a health flag.
 struct PositionTrack {
 	TrackingDifferentiator td{};
+	PositionHealth health{};
 	matrix::Vector3d previous{}, acceleration{};
 	double delay{};
 	uint64_t epoch{}, stamp{}, started{};

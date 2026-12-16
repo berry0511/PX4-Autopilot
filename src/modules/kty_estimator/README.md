@@ -273,3 +273,21 @@ Group 0 is warming or absent; 2 is XY; 3 is XYZ. None implies health.
 The delay state follows the target with coefficient 0.1 * IMU dt.
 Loss, type/session changes, detected queue skips and IMU restart discard
 track state. No scoring, selection or position-aided attitude feedback here.
+
+### Position candidate scores (diagnostic only)
+
+Only -d with a bound PVT input allocates the shared 1500 x 3 double
+Acc_Mid ring (36,000 bytes plus cursors). The half-rate gyro ring and
+PX4 8-bit timestamped ring cannot hold the required full-rate sequence.
+Write after the aligned acceleration TD4 update, before tilt correction.
+The initial gyro-relative FRD basis is flipped to Z-up and converted
+from m/s² to cm/s². Read by the current integrated acceleration interval,
+not PVT rate. MAX zero prefill and saturation are reproduced for scoring;
+covered is false if requested history is missing or beyond capacity.
+IMU restart invalidates history without clearing the whole buffer.
+
+Per-slot magnitude bounds seed for 3 s and relax at 0.8 * dt. Only
+strictly after 7.5 s from the final warmup change is mature set. The
+score uses the magnitude difference and its envelope width; angular
+derivative bounds are tracked separately. A positive score alone is
+not a validity decision. No candidate selection or attitude feedback.

@@ -31,6 +31,7 @@ public:
 	KtyEstimator() : ScheduledWorkItem(MODULE_NAME, px4::wq_configurations::INS1) {}
 	~KtyEstimator() override
 	{
+		delete _mid;
 		delete _history;
 		perf_free(_tracking);
 		perf_free(_accepted);
@@ -82,6 +83,16 @@ public:
 					PX4_ERR("invalid PVT/DAO binding or geometry");
 					delete instance;
 					return PX4_ERROR;
+				}
+
+				if (instance->_positions[0].device || instance->_positions[1].device) {
+					instance->_mid = new kty::AccMidHistory;
+
+					if (!instance->_mid) {
+						PX4_ERR("acceleration history allocation failed");
+						delete instance;
+						return PX4_ERROR;
+					}
 				}
 
 				instance->_history = new kty::GyroHistory;
@@ -252,6 +263,7 @@ private:
 		return !_dao[0].device || _dao[0].device != _dao[1].device;
 	}
 
+	kty::AccMidHistory *_mid{};
 	kty::PositionTrack _position_tracks[2]{};
 	kty::PvtLever _arms[2]{};
 	kty::PvtInput _positions[2]{};
@@ -343,6 +355,9 @@ private:
 
 	void trackPositions(uint64_t sample, double dt)
 	{
+		// Gyro-relative FRD to the initial Z-up basis, before tilt or heading correction.
+		_mid->push({_acc.value(0) * 100., -_acc.value(1) * 100., -_acc.value(2) * 100.});
+
 		for (unsigned j = 0; j < 2; ++j) {
 			const auto &slot = _positions[j];
 			const auto &r = slot.result;
@@ -359,6 +374,10 @@ private:
 
 			const auto velocity = arm.configured() ? arm.velocity : matrix::Vector3d{r.east, r.north, r.up};
 			track.step(sample, dt, _gain, slot.epoch, slot.state.last, r.xyz, slot.targetDelay(), velocity);
+
+			if (track.epoch) {
+				track.health.update(*_mid, track.delay, track.td.value, sample - track.started, dt);
+			}
 		}
 	}
 
@@ -457,6 +476,10 @@ private:
 			if (_history) {
 				_history->reset();
 
+				if (_mid) {
+					_mid->reset();
+				}
+
 				for (auto &track : _position_tracks) {
 					track = {};
 				}
@@ -506,7 +529,7 @@ private:
 				_history->push(imu.timestamp_sample, _q);
 				_last_gyro_dt_us = imu.delta_angle_dt;
 
-				if (_positions[0].device || _positions[1].device) {
+				if (_mid) {
 					updatePvt();
 				}
 
@@ -551,7 +574,7 @@ private:
 				_restart = !_acc_change.update((rotated - _previous_acc) / acc_dt, acc_dt, _gain);
 
 				if (!_restart) {
-					if (_positions[0].device || _positions[1].device) {
+					if (_mid) {
 						trackPositions(imu.timestamp_sample, acc_dt);
 					}
 
@@ -754,6 +777,9 @@ private:
 					const auto &track = _position_tracks[j];
 
 					if (slot.device) {
+						PX4_INFO("PVT score %d covered %d mature %d value %.8g",
+							 (int)slot.device, (int)track.health.covered, (int)track.health.mature,
+							 track.health.score);
 						PX4_INFO("PVT track %d count %u group %u delay %.7f TD %.5f %.5f %.5f",
 							 (int)slot.device, (unsigned)track.count, (unsigned)track.group,
 							 track.delay, track.td.value(0), track.td.value(1), track.td.value(2));
