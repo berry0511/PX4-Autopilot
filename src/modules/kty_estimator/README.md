@@ -67,3 +67,13 @@ a fresh offset so it cannot recover prior drift instantaneously. A new
 sensor epoch instead requires a fresh seed. Feedback changes the diagnostic
 yaw and its residual history only, not the underlying gravity or bias loop.
 No MAX multi-slot arbitration, heading bias feedback or readiness claim.
+
+Manual start -d allocates a 1500-entry gyro integral history for a DAO
+delay probe; normal start does not allocate it. Each entry stores the actual
+KTY float quaternion and IMU sample timestamp (24 bytes). Every second
+accepted IMU integral writes a slot. A new IMU epoch discards all coverage.
+The diagnostic uses the MAX GPS default 0.1 s and the latest integrated
+sample interval as a rate proxy, not a hardware rate or measured latency.
+Logs include both timestamps to expose timing differences. No interpolation,
+identity substitution, or use of a saturated delay as valid coverage.
+No GNSS subscription, heading selection change, or navigation feedback.

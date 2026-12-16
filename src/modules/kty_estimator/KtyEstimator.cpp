@@ -1,4 +1,6 @@
 #include "TrackingDifferentiator.hpp"
+#include "GyroHistory.hpp"
+#include <cstring>
 #include <float.h>
 #include <lib/geo/geo.h>
 #include <lib/parameters/param.h>
@@ -18,13 +20,20 @@ public:
 	KtyEstimator() : ScheduledWorkItem(MODULE_NAME, px4::wq_configurations::INS1) {}
 	~KtyEstimator() override
 	{
+		delete _history;
 		perf_free(_tracking);
 		perf_free(_accepted);
 		perf_free(_invalid);
 	}
 
-	static int spawn(int, char **)
+	static int spawn(int argc, char **argv)
 	{
+		const bool history = argc == 2 && strcmp(argv[1], "-d") == 0;
+
+		if (!history && argc != 1) {
+			return usage(nullptr);
+		}
+
 		auto *instance = new KtyEstimator();
 
 		if (instance) {
@@ -41,6 +50,16 @@ public:
 				PX4_ERR("invalid KTY estimator parameters");
 				delete instance;
 				return PX4_ERROR;
+			}
+
+			if (history) {
+				instance->_history = new kty::GyroHistory;
+
+				if (!instance->_history) {
+					PX4_ERR("gyro history allocation failed");
+					delete instance;
+					return PX4_ERROR;
+				}
 			}
 
 			desc.object.store(instance);
@@ -63,6 +82,7 @@ public:
 	{
 		PX4_INFO("input shadow only; no navigation output");
 		PX4_INFO("TD4 base %.3f", (double)_gain);
+		PX4_INFO("gyro history: %s", _history ? "enabled" : "off");
 		perf_print_counter(_tracking);
 		perf_print_counter(_accepted);
 		perf_print_counter(_invalid);
@@ -73,6 +93,7 @@ public:
 	{
 		PRINT_MODULE_USAGE_NAME("kty_estimator", "estimator");
 		PRINT_MODULE_USAGE_COMMAND("start");
+		PRINT_MODULE_USAGE_PARAM_FLAG('d', "Probe DAO gyro history only", true);
 		PRINT_MODULE_USAGE_DEFAULT_COMMANDS();
 		return 0;
 	}
@@ -153,6 +174,10 @@ private:
 		    || imu.gyro_calibration_count != _last.gyro_calibration_count
 		    || imu.accel_calibration_count != _last.accel_calibration_count
 		    || imu.timestamp_sample - _last.timestamp_sample > 2ULL * imu.delta_angle_dt) {
+			if (_history) {
+				_history->reset();
+			}
+
 			_q = matrix::Quatf{};
 			_acc = {};
 			_gyro = {};
@@ -175,6 +200,11 @@ private:
 
 		if (!_restart) {
 			_q /= norm;
+
+			if (_history) {
+				_history->push(imu.timestamp_sample, _q);
+				_last_gyro_dt_us = imu.delta_angle_dt;
+			}
 		}
 
 		// At this stage the acceleration frame is gyro-relative, not earth-aligned.
@@ -473,6 +503,16 @@ private:
 			_steps = 0;
 			const auto q = _alignment * integral;
 
+			if (_history) {
+				// MAX GPS default delay probe only. Log the actual sample age independently.
+				const auto *past = _history->lookup(static_cast<double>(0.1f), 1.e6 / _last_gyro_dt_us);
+
+				if (past) {
+					PX4_INFO("gyro history %llu %llu dt %u norm %.8g", (unsigned long long)sample,
+						 (unsigned long long)past->time_us, (unsigned)_last_gyro_dt_us, (double)past->rotation.norm());
+				}
+			}
+
 			if (_mag_sample.timestamp_sample && PX4_ISFINITE(_mag_yaw)) {
 				PX4_INFO("mag score %.9g span %.9g", _mag_score, _mag_rate_max - _mag_rate_min);
 				PX4_INFO("mag selected %d yaw %.12g offset %.12g", (int)_mag_selected, _mag_yaw, _mag_offset);
@@ -557,6 +597,8 @@ private:
 	uint16_t _initialization{};
 	kty::TrackingDifferentiator _acc{}, _gyro{}, _acc_change{};
 	perf_counter_t _tracking{perf_alloc(PC_COUNT, "kty: nominal TD4")};
+	kty::GyroHistory *_history{};
+	uint32_t _last_gyro_dt_us{};
 	matrix::Quatf _q{};
 	vehicle_imu_s _last{};
 	bool _restart{true};

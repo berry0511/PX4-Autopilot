@@ -33,7 +33,7 @@ with tempfile.TemporaryDirectory() as d, open('smoke.log', 'w') as log:
         assert cmd('param show -q SENS_IMU_MODE') == '1'
         assert 'not running' in cmd('kty_estimator status').lower()
         for i in range(2):
-            cmd('kty_estimator start')
+            cmd('kty_estimator start -d' if i == 0 else 'kty_estimator start')
             if i == 0:
                 time.sleep(9)
                 trace = cmd('listener vehicle_attitude_groundtruth -r 50 -n 1200')
@@ -70,6 +70,16 @@ with tempfile.TemporaryDirectory() as d, open('smoke.log', 'w') as log:
                 assert any(float(x) != 0 for row in bias for x in row[:3]), bias
                 tracks = re.findall(r'tilt track (\d+) ([-.0-9 ]+)', trace)
                 assert len(tracks) == len(gates)
+                history = re.findall(r'gyro history (\d+) (\d+) dt (\d+) norm (\S+)', trace)
+                assert len(history) == len(tracks) and history
+                ages = []
+                for (now, past, dt, norm), (ts, _) in zip(history, tracks):
+                    age = int(now) - int(past)
+                    assert now == ts and 0 < int(dt) and abs(float(norm) - 1.) < 1e-5
+                    # X500 smoke timing check only, not a general receiver delay bound.
+                    assert abs(age - 100000) <= 3 * int(dt), (age, dt)
+                    ages.append(age)
+                print(f'Gyro history: {len(ages)} probes, age {min(ages)}..{max(ages)} us')
 
                 def down(q):
                     w, x, y, z = map(float, q.replace(',', ' ').split())
@@ -115,6 +125,7 @@ with tempfile.TemporaryDirectory() as d, open('smoke.log', 'w') as log:
             else:
                 time.sleep(2)
             status = cmd('kty_estimator status')
+            assert ("gyro history: enabled" if i == 0 else "gyro history: off") in status, status
             assert "TD4 base 0.500" in status, status
             nominal = int(re.search(r"nominal TD4: (\d+)", status)[1])
             assert (nominal > 0) == (i == 0), status
