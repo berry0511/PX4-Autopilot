@@ -15,15 +15,37 @@ int main()
 	{
 		NavigationCycle cycle{};
 		InertialPrediction state{};
+		NavigationErrors nav{};
+		nav.phase = 7;
+
+		for (unsigned j = 1; j <= 137; ++j) {
+			nav.history.push({j, {1., 2., 3.}, {4., 5., 6.}});
+		}
+
+		const auto newest = nav.history.get_newest_index();
 		cycle.horizontal.acquired = cycle.vertical.acquired = true;
 		cycle.vertical.feedback.body_bias = {15., 20., 30.};
-		assert(cycle.predictPx4(state, {}, {1., -2., -9.80665}, .01));
+		assert(cycle.predictPx4(nav, state, {}, {1., -2., -9.80665}, .01));
 		assert((state.previous - matrix::Vector3d{-200., 100., -30.}).norm() < 1.e-10);
 		cycle.vertical.acquired = false;
-		assert(cycle.predictPx4(state, {}, {1., -2., -9.80665}, .01));
+		assert(cycle.predictPx4(nav, state, {}, {1., -2., -9.80665}, .01));
 		assert(state.position(2) == 0. && state.velocity(2) == 0. && state.velocity(0) < 0.);
+		for (unsigned j = 0; j < NavigationErrors::capacity; ++j) {
+			const auto &past = nav.history[j];
+			assert(past.position(0) == 1. && past.position(1) == 2. && past.position(2) == 0.);
+			assert(past.velocity(0) == 4. && past.velocity(1) == 5. && past.velocity(2) == 0.);
+		}
+
+		assert(nav.phase == 7 && nav.history.get_newest_index() == newest && nav.lookup(0., 400.)->time_us == 137);
+		cycle.horizontal.acquired = false;
+		cycle.vertical.acquired = true;
+		nav.history.push({138, {1., 2., 3.}, {4., 5., 6.}});
+		assert(cycle.predictPx4(nav, state, {}, {}, .01));
+		const auto *last = nav.lookup(0., 400.);
+		assert(last && last->time_us == 138 && last->position(2) == 3. && last->velocity(2) == 6.);
+		assert(last->position(0) == 0. && last->position(1) == 0. && last->velocity(0) == 0. && last->velocity(1) == 0.);
 		cycle.vertical.feedback.body_bias(1) = NAN;
-		assert(!cycle.predictPx4(state, {}, {}, .01) && state.velocity.norm() == 0.);
+		assert(!cycle.predictPx4(nav, state, {}, {}, .01) && state.velocity.norm() == 0.);
 	}
 	using G = GlobalSelection;
 	{

@@ -707,3 +707,9 @@ and loss. Match by epoch, IMU sequence and sample, not publication time.
 Require contiguous receipt attempts and check for missing GPS payloads.
 The first magnetic instance is recorded before validation. A read does
 not authorize use. No subscription or control feedback from this topic.
+
+Pass the same NavigationErrors bank to predictPx4, observation and step.
+At prediction time MS_Position clears all 120 position and velocity
+history components of each unacquired group. This is not a ring reset:
+retain timestamps, write phase, other axes and the new acceleration.
+Use prior readiness, not report availability (XY can coast after loss).

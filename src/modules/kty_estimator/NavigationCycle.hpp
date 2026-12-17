@@ -20,7 +20,7 @@ struct NavigationCycle {
 
 	// Offline MS_Position +0xc4..1b6, before observation. Only the Up row
 	// uses bias-corrected specific force. The stored bias is FLU cm/s^2.
-	bool predictPx4(InertialPrediction &state, const matrix::Quatd &attitude,
+	bool predictPx4(NavigationErrors &nav, InertialPrediction &state, const matrix::Quatd &attitude,
 			const matrix::Vector3d &specific_frd, double dt) const
 	{
 		const auto &bias = vertical.feedback.body_bias;
@@ -40,6 +40,23 @@ struct NavigationCycle {
 		if (!state.position.isAllFinite() || !state.velocity.isAllFinite()) {
 			state = {};
 			return false;
+		}
+
+		// +18b0 and +1934: clear before delayed observation, not on the
+		// selection tick that revoked readiness. Keep the other axis and ring timing.
+		if (!horizontal.acquired || !vertical.acquired) {
+			for (unsigned j = 0; j < NavigationErrors::capacity; ++j) {
+				auto &sample = nav.history[j];
+
+				if (!horizontal.acquired) {
+					sample.position(0) = sample.position(1) = 0.;
+					sample.velocity(0) = sample.velocity(1) = 0.;
+				}
+
+				if (!vertical.acquired) {
+					sample.position(2) = sample.velocity(2) = 0.;
+				}
+			}
 		}
 
 		return true;
