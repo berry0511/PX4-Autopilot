@@ -27,6 +27,50 @@ struct HeadingFrames {
 
 	static matrix::Quatd up(double a) { return {cos(a * .5), 0., 0., -sin(a * .5)}; }
 
+	// Offline MAX getter snapshot. Timestamps here are 10 MHz ticks, not
+	// uORB microseconds. readable includes registration, lock and sample validity.
+	struct MagneticRoles {
+		uint64_t stamp[3]{};
+		unsigned excluded{};
+
+		void read(unsigned slot, uint64_t now, uint64_t update, bool readable, bool slam)
+		{
+			if (slot >= 3) {
+				return;
+			}
+
+			if (!readable || (now > update && now - update > 10000000ULL)) {
+				stamp[slot] = 0; // +194: retain the last successful role bit.
+				return;
+			}
+
+			stamp[slot] = update;
+			const unsigned bit = 1u << slot;
+			excluded = slam ? excluded | bit : excluded & ~bit;
+		}
+	};
+
+	// Phase 20000 only. Supply aligned, pre-yaw fields in KTY NED axes.
+	int scanMagnetic(const MagneticRoles &roles, const matrix::Vector3d (&field)[3], bool fixed)
+	{
+		if (initial_scan_done) {
+			return -1;
+		}
+
+		for (int i = 0; i < 3; ++i) {
+			if (roles.stamp[i] && !(roles.excluded & (1u << i))) {
+				const auto &v = field[i];
+				seedMagnetic(fixed ? 0. : atan2(-v(1), v(0)), v.norm());
+				initial = i;
+				initial_scan_done = true;
+				return i;
+			}
+		}
+
+		initial_scan_done = true;
+		return -1;
+	}
+
 	// Offline MS_Attitude +25ae..28a4, before step(). The clock is boot
 	// time, not IMU epoch age. Never infer ground from a missing report.
 	unsigned earlyMagnetic(const HeadingSelection::Source (&sources)[HeadingSelection::count],

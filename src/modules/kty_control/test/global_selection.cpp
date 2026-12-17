@@ -14,6 +14,31 @@ int main()
 	using namespace kty;
 	{
 		HeadingFrames h{};
+		HeadingFrames::MagneticRoles roles{};
+		const matrix::Vector3d fields[3]{{.2, 0., 0.}, {0., -.5, 0.}, {0., .5, 0.}};
+		roles.read(0, 10000100, 100, true, true);
+		assert(roles.stamp[0] == 100 && roles.excluded == 1);
+		roles.read(0, 10000101, 100, true, false);
+		assert(!roles.stamp[0] && roles.excluded == 1);
+		roles.read(0, 10000102, 10000102, false, false);
+		assert(!roles.stamp[0] && roles.excluded == 1);
+		roles.read(1, 10000102, 10000102, true, false);
+		assert(h.scanMagnetic(roles, fields, false) == 1 && h.initial == 1);
+		assert(h.magnetic_seeded && h.health == 50.f && fabs(h.correction(3) - sqrt(.5)) < 1.e-12);
+		roles.read(0, 10000103, 10000103, true, false);
+		assert(!roles.excluded && h.scanMagnetic(roles, fields, false) == -1 && h.initial == 1);
+		h = {};
+		assert(h.scanMagnetic(roles, fields, false) == 0);
+		h = {};
+		roles = {};
+		assert(h.scanMagnetic(roles, fields, false) == -1 && h.initial_scan_done);
+		roles.read(2, 99, 99, true, false);
+		assert(h.scanMagnetic(roles, fields, false) == -1 && h.initial == -1);
+		roles.read(3, 99, 99, true, true);
+		assert(!roles.excluded);
+	}
+	{
+		HeadingFrames h{};
 		HeadingSelection::Source src[HeadingSelection::count]{};
 		src[0].score = .75;
 		h.selection = {1, .6};

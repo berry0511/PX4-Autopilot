@@ -738,3 +738,12 @@ report is not ground. A write changes the absolute frame and initial
 ID, not the magnetic correction or the selected slot. This is not wired
 to live KtyEstimator: the single selected PX4 field cannot stand in for
 three independent MAX roles, and their exclusion flags are not mapped.
+
+Offline magnetic role lifecycle: supply one GetMagnetometer result per
+role per tick, including failures. MagneticRoles uses the MAX 10 MHz
+timebase and checks getter age; the caller owns sample validity, lock
+and registration. The SLAM byte comes from registration, not slot ID.
+At phase 20000 call scanMagnetic with finite aligned NED fields, then on
+tracking ticks pass roles.excluded to earlyMagnetic, not to the ordinary
+score selector. A missing role contributes no score. Reset both banks
+for a new replay. Do not apply this getter timeout to native PX4 reports.
