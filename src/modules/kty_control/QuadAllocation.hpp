@@ -6,10 +6,12 @@ namespace kty
 {
 // Ordinary MAX 4X reference, default lift curve and yaw priority. Not PX4 motor ordering.
 struct QuadAllocation {
+	enum class Spin { Reference, X500 };
 	matrix::Vector3d realized{};
 	double collective{}, rotor[4]{}, rp_scale{}, yaw_scale{};
 
-	static bool solve(double throttle, double hover, const matrix::Vector3d &request, QuadAllocation &result)
+	static bool solve(double throttle, double hover, const matrix::Vector3d &request, QuadAllocation &result,
+			  Spin spin = Spin::Reference)
 	{
 		result = {};
 		if (!(throttle >= 0. && std::isfinite(throttle) && hover >= 0. && std::isfinite(hover))
@@ -53,7 +55,9 @@ struct QuadAllocation {
 		}
 
 		// The nonlinear yaw conversion affects the rotors, not the returned model torque.
-		const double yaw = request(2) * (4. / sum);
+		// The x500 has the opposite propeller spin at every corresponding arm.
+		// Change the mixer basis before saturation, not the body feedback sign.
+		const double yaw = (spin == Spin::X500 ? -request(2) : request(2)) * (4. / sum);
 		const double twist[4]{-yaw, yaw, -yaw, yaw};
 		double lower = 100., upper = 100.;
 

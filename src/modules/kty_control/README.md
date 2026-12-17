@@ -185,3 +185,23 @@ debug bypass. Reset of the numerical loop clears all latches and filters.
 The position_loop plant uses a separate physical ground-contact condition
 that is never passed into the control law. Landing criterion and crash
 timers need independent validation on realistic inputs.
+
+## Gazebo x500 non-actuating profile
+
+Set PX4_KTY_X500_SHADOW=1 with PX4_SIM_MODEL=gz_x500 (4001) to
+start the native multicopter land detector and kty_control -x instead of
+rc.mc_apps. Start kty_estimator -g separately with the 800 Hz setup.
+A mismatched model or failed start does not select a fallback controller.
+The ordinary startup path is unchanged without the opt-in. This is boot
+selection, not an exclusive runtime lock against other publishers.
+
+-x adds private actuator_motors_s construction to -s. No publication,
+no arming. Gazebo x500_base link poses use FLU; x500/model.sdf assigns
+CCW at FR/RL and CW at FL/RR. MAX 4X references the opposite drag signs
+(Ctrl_Attitude.cpp 2017–2026), so change the yaw basis before limiting,
+retain FLU realized feedback, and reorder index [3,1,0,2]. Do not use a
+second PX4 allocator. Reuse the native message and leave unused channels
+NaN. The diagnostic linear ESC span maps 10–100 percent to 0–1 assuming
+THR_MDL_FAC=0 and nonreversible motors, not a calibrated thrust model.
+PX4 ESC limits, actual rotor speed, feedback and authorization still need
+validation before any output. Zero normalized control is NOT disarm.

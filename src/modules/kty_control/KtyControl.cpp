@@ -1,4 +1,5 @@
 #include "QuadRateLoop.hpp"
+#include "X500Shadow.hpp"
 #include <cstring>
 #include <uORB/topics/vehicle_local_position.h>
 #include <drivers/drv_hrt.h>
@@ -16,6 +17,7 @@ public:
 	KtyControl() : ScheduledWorkItem(MODULE_NAME, px4::wq_configurations::INS2) {}
 	~KtyControl() override
 	{
+		perf_free(_mapped);
 		perf_free(_ticks);
 		perf_free(_allocations);
 		perf_free(_rejects);
@@ -29,7 +31,8 @@ public:
 
 	static int spawn(int argc, char **argv)
 	{
-		const bool detect = argc == 2 && strcmp(argv[1], "-s") == 0;
+		const bool x500 = argc == 2 && strcmp(argv[1], "-x") == 0;
+		const bool detect = x500 || (argc == 2 && strcmp(argv[1], "-s") == 0);
 		const bool nav = detect || (argc == 2 && strcmp(argv[1], "-n") == 0);
 
 		if (!nav && argc != 1) {
@@ -42,6 +45,7 @@ public:
 			desc.object.store(p);
 			desc.task_id = task_id_is_work_queue;
 
+			p->_x500 = x500;
 			p->_nav = nav;
 			p->_detect = detect;
 
@@ -61,6 +65,10 @@ public:
 	int print_status() override
 	{
 		PX4_INFO("ground shadow only; no actuator interface");
+		if (_x500) {
+			perf_print_counter(_mapped);
+		}
+
 		perf_print_counter(_ticks);
 		perf_print_counter(_allocations);
 		perf_print_counter(_rejects);
@@ -84,6 +92,7 @@ public:
 		PRINT_MODULE_USAGE_COMMAND("start");
 		PRINT_MODULE_USAGE_PARAM_FLAG('n', "Synchronous navigation hold replay, no outputs", true);
 		PRINT_MODULE_USAGE_PARAM_FLAG('s', "Navigation shadow with MAX flight-state detection", true);
+		PRINT_MODULE_USAGE_PARAM_FLAG('x', "x500 state shadow with private motor frames, no outputs", true);
 		PRINT_MODULE_USAGE_DEFAULT_COMMANDS();
 		return 0;
 	}
@@ -201,7 +210,9 @@ private:
 			t.pre_rp = t.pre_yaw = s.airborne;
 		}
 
-		if ((!_last.timestamp_sample && !_loop.reset(true, _nav, _nav, _detect))
+		using Spin = kty::QuadAllocation::Spin;
+
+		if ((!_last.timestamp_sample && !_loop.reset(true, _nav, _nav, _detect, _x500 ? Spin::X500 : Spin::Reference))
 		    || !_loop.stepAngles(s, t, _trace, _nav ? &z : nullptr, _nav ? &xy : nullptr)) {
 			interrupt();
 			perf_count(_rejects);
@@ -213,6 +224,18 @@ private:
 		perf_count(_ticks);
 
 		if (_trace.allocation_time == stamp) {
+			if (_x500) {
+				actuator_motors_s frame{};
+
+				if (!kty::x500Shadow(_trace.allocation, stamp, hrt_absolute_time(), frame)) {
+					interrupt();
+					perf_count(_rejects);
+					return;
+				}
+
+				perf_count(_mapped);
+			}
+
 			perf_count(_allocations);
 
 			if (_nav) {
@@ -230,12 +253,13 @@ private:
 	uORB::SubscriptionCallbackWorkItem _local{this, ORB_ID(estimator_local_position)};
 	vehicle_local_position_s _anchor{};
 	double _yaw_goal{};
-	bool _nav{}, _detect{};
+	bool _nav{}, _detect{}, _x500{};
 	uORB::Subscription _imu{ORB_ID(vehicle_imu)};
 	vehicle_imu_s _last{};
 	uint8_t _epoch{};
 	kty::QuadRateLoop _loop{};
 	kty::QuadRateLoop::Trace _trace{};
+	perf_counter_t _mapped{perf_alloc(PC_COUNT, "x500 private frames")};
 	perf_counter_t _ground{perf_alloc(PC_COUNT, "state ground")};
 	perf_counter_t _air{perf_alloc(PC_COUNT, "state airborne")};
 	perf_counter_t _seeds{perf_alloc(PC_COUNT, "nav seeds")};

@@ -288,7 +288,20 @@ fi
 #
 # Configure vehicle type specific parameters.
 # Note: rc.vehicle_setup is the entry point for all vehicle type specific setup.
-. ${R}etc/init.d/rc.vehicle_setup
+if [ "$PX4_KTY_X500_SHADOW" = "1" ]
+then
+	# No native control stack or allocator in this non-actuating SITL profile.
+	if [ "$PX4_SIM_MODEL" != "gz_x500" ] || ! param compare -s SYS_AUTOSTART 4001
+	then
+		echo "ERROR [init] KTY x500 shadow requires gz_x500 (4001)"
+		exit 1
+	fi
+
+	land_detector start multicopter || exit 1
+	kty_control start -x || exit 1
+else
+	. ${R}etc/init.d/rc.vehicle_setup
+fi
 
 navigator start
 

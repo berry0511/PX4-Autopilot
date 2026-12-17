@@ -46,8 +46,10 @@ public:
 		uint64_t allocation_time{};
 	};
 
-	bool reset(bool angle_mode = false, bool height_mode = false, bool horizontal_mode = false, bool detect = false)
+	bool reset(bool angle_mode = false, bool height_mode = false, bool horizontal_mode = false, bool detect = false,
+		   QuadAllocation::Spin spin = QuadAllocation::Spin::Reference)
 	{
+		_spin = spin;
 		_detect = detect;
 		_flight = {};
 		_horizontal = {};
@@ -179,7 +181,7 @@ private:
 
 			_request = demand(target, frame.axes, _filtered, _scale);
 
-			if (!QuadAllocation::solve(target.throttle, _hover, _request, _held)) {
+			if (!QuadAllocation::solve(target.throttle, _hover, _request, _held, _spin)) {
 				return invalidate();
 			}
 
@@ -248,6 +250,7 @@ private:
 		return false;
 	}
 
+	QuadAllocation::Spin _spin{};
 	FlightState _flight{};
 	bool _detect{};
 	HorizontalControl _horizontal{};
