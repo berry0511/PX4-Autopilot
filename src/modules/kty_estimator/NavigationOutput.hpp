@@ -55,6 +55,33 @@ struct NavigationOutput {
 		return last_heading_aid && sample - last_heading_aid <= 15000000ULL;
 	}
 
+	// gz_x500 STOP only. Receiver accuracy plus disagreement, not MAX trust
+	// or a covariance. Keep unknown if the selected zero-lever fix is stale.
+	float gps_eph{NAN}, gps_speed_accuracy{NAN};
+	const PvtInput *gps{};
+
+	void horizontalAccuracy(uint64_t now, uint64_t sample, const NavigationErrors &nav)
+	{
+		if (!vehicle_enabled || !gps || nav.xy.index != 0 || !nav.origin.initialized ||
+		    !l.xy_valid || !l.v_xy_valid || !gps->result.available || gps->epoch != epoch ||
+		    !gps->receipt || gps->receipt != gps->state.last || gps->receipt > now ||
+		    now - gps->receipt > 250000 || sample > now || now - sample > 250000 ||
+		    !(gps_eph > 0.f && gps_speed_accuracy > 0.f) ||
+		    !std::isfinite(gps_eph) || !std::isfinite(gps_speed_accuracy)) {
+			return;
+		}
+
+		auto fix = nav.origin;
+		const auto &r = gps->result;
+		fix.update(r, 0, 0, true);
+		const double dt = (double(sample) - double(gps->receipt)) * 1.e-6;
+		const double dn = (fix.north + dt * r.north) * .01 - double(l.x);
+		const double de = (fix.east + dt * r.east) * .01 - double(l.y);
+		const double dv = hypot(r.north * .01 - double(l.vx), r.east * .01 - double(l.vy));
+		l.evh = static_cast<float>(double(gps_speed_accuracy) + dv);
+		l.eph = g.eph = static_cast<float>(double(gps_eph) + fabs(dt) * double(gps_speed_accuracy) + hypot(dn, de));
+	}
+
 	void update(uint64_t now, uint64_t sample, uint64_t session, const matrix::Quatd &q,
 		    const InertialPrediction &state, const NavigationErrors &nav, bool heading,
 		    const vehicle_imu_s *historical = nullptr)
@@ -202,6 +229,7 @@ struct NavigationOutput {
 		l.dist_bottom = l.dist_bottom_var = NAN;
 		l.vxy_max = l.vz_max = l.hagl_min = l.hagl_max_z = l.hagl_max_xy = NAN;
 		l.eph = l.epv = l.evh = l.evv = g.eph = g.epv = NAN;
+		horizontalAccuracy(now, sample, nav);
 		l.ref_timestamp = reference;
 		l.ref_lat = reference ? nav.origin.lat0 * (180. / M_PI) : double(NAN);
 		l.ref_lon = reference ? nav.origin.lon0 * (180. / M_PI) : double(NAN);

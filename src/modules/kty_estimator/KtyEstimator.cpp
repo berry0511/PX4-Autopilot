@@ -474,6 +474,10 @@ private:
 		slot.expire(now);
 
 		if (updated) {
+			if (_output) {
+				_output->gps = nullptr;
+			}
+
 			if (buffered()) {
 				_receipt.gps_timestamp = g.timestamp;
 				_receipt.gps_read = now;
@@ -513,6 +517,12 @@ private:
 				_flight_reports.fetch_add(fresh);
 				_air_reports.fetch_add(flight);
 				slot.observe(p, now, _epoch, false, flight);
+
+				if (_output && !_arms[0].configured() && slot.receipt == g.timestamp) {
+					_output->gps = &slot;
+					_output->gps_eph = g.eph;
+					_output->gps_speed_accuracy = g.s_variance_m_s;
+				}
 			}
 		}
 
