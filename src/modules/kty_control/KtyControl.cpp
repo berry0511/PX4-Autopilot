@@ -306,6 +306,11 @@ private:
 
 		if (_last.timestamp_sample && !continuous(a, l, imu)) {
 			if (!_buffered || !recover(a, l, imu)) {
+				if (_launched) {
+					PX4_WARN("x500 continuity lost: last %llu current %llu",
+						 (unsigned long long)_last.timestamp_sample, (unsigned long long)a.timestamp_sample);
+				}
+
 				interrupt();
 			}
 		}
@@ -391,7 +396,7 @@ private:
 
 			if (h.imu.timestamp_sample >= a.timestamp_sample || h.timestamp != h.attitude.timestamp
 			    || h.timestamp > a.timestamp || !valid(h.attitude, h.local, h.imu)
-			    || !continuous(h.attitude, h.local, h.imu)) {
+			    || !continuous(h.attitude, h.local, h.imu) || (_launched && !permitted(h.local))) {
 				return false;
 			}
 

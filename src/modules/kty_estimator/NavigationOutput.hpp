@@ -85,7 +85,7 @@ struct NavigationOutput {
 
 	void update(uint64_t now, uint64_t sample, uint64_t session, const matrix::Quatd &q,
 		    const InertialPrediction &state, const NavigationErrors &nav, bool heading,
-		    const vehicle_imu_s *historical = nullptr)
+		    const vehicle_imu_s *paired = nullptr, bool historical = false)
 	{
 		if (!heading || !q.isAllFinite() || !state.position.isAllFinite() || !state.velocity.isAllFinite()) {
 			interrupted = true;
@@ -266,17 +266,19 @@ struct NavigationOutput {
 
 		a.timestamp_sample = l.timestamp_sample = g.timestamp_sample = o.timestamp_sample = sample;
 		a.timestamp = l.timestamp = g.timestamp = o.timestamp = now;
+		// A delayed control callback can miss even a normally published frame.
+		// Cache the exact tuple before waking it; never reconstruct IMU from a later read.
+		if (vehicle_enabled && paired && paired->timestamp_sample == sample && now >= sample && now - sample <= 2500) {
+			kty_control_history_s packet{};
+			packet.timestamp = now;
+			packet.imu = *paired;
+			packet.attitude = a;
+			packet.local = l;
+			history.publish(packet);
+		}
+
 		if (historical) {
 			// Never forward a catch-up sample to public navigation or the live control callback.
-			if (vehicle_enabled && historical->timestamp_sample == sample && now >= sample && now - sample <= 2500) {
-				kty_control_history_s packet{};
-				packet.timestamp = now;
-				packet.imu = *historical;
-				packet.attitude = a;
-				packet.local = l;
-				history.publish(packet);
-			}
-
 			return;
 		}
 

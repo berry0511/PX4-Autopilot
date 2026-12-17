@@ -1271,7 +1271,7 @@ private:
 						       && _frames.selection.selected == 0 && mag_stamp && now - mag_stamp <= 250000;
 				const bool historical = buffered() && (_backlog || _imu.updated() || now - sample > 2500);
 				_output->update(now, sample, _epoch, _frames.attitude(_alignment * integral),
-						_prediction, *_errors, heading, historical ? &imu : nullptr);
+						_prediction, *_errors, heading, buffered() ? &imu : nullptr, historical);
 			}
 
 #endif
