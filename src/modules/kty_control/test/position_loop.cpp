@@ -20,7 +20,7 @@ int main()
 		kty::HorizontalControl::Input xy{};
 		assert(loop.reset(true, true, true, true));
 		t.gain_scale = 1.;
-		z.takeoff = true;
+		z.command = kty::HeightControl::Command::Takeoff;
 		z.goal = 300.;
 		Q q{};
 		V pos{}, vel{}, power{};
@@ -29,6 +29,11 @@ int main()
 
 		for (int i = 0; i < 32000; ++i) {
 			s.time_us += 1250;
+
+			if (i == 2) {
+				z.command = kty::HeightControl::Command::Continue;
+			}
+
 			if (!lift && drive > hover) {
 				lift = i;
 			}
@@ -44,7 +49,7 @@ int main()
 			xy.velocity = {vel(0), vel(1)};
 
 			if (i == 9600) {
-				z.takeoff = false;
+				z.command = kty::HeightControl::Command::Position;
 				t.angles(2) = 1.;
 				xy.goal = {300., -200.};
 			}

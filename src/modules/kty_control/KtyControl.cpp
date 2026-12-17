@@ -361,6 +361,7 @@ private:
 			// Preserve the last ground allocation heading on liftoff, not the first navigation sample.
 			if (_detect) {
 				t.yaw_command = kty::AngleTracker::YawCommand::Lock;
+				z.command = kty::HeightControl::Command::Continue;
 			}
 
 			// Exercise the numerical airborne branch only after one ground allocation.

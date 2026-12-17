@@ -14,13 +14,18 @@ int main()
 		kty::QuadRateLoop::Trace out{};
 		kty::HeightControl::Input in{};
 		s.cosine = t.gain_scale = 1.;
-		in.takeoff = true;
+		in.command = kty::HeightControl::Command::Takeoff;
 		in.goal = 300.;
 		double drive{}, peak{}, previous{};
 		unsigned allocations{};
 
 		for (int i = 0; i < 24000; ++i) {
 			s.time_us += 1250;
+
+			if (i == 2) {
+				in.command = kty::HeightControl::Command::Continue;
+			}
+
 			s.airborne = s.airborne || drive > hover;
 			s.up_acceleration = in.acceleration = s.airborne ? 980.665 * (drive / hover - 1.) : 0.;
 			in.position += in.velocity / 800. + .5 * in.acceleration / (800. * 800.);
@@ -28,7 +33,7 @@ int main()
 			peak = fmax(peak, in.position);
 
 			if (i == 12000) {
-				in.takeoff = false;
+				in.command = kty::HeightControl::Command::Position;
 				in.goal = 150.;
 			}
 

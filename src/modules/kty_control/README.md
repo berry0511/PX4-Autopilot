@@ -116,9 +116,21 @@ smooth response and derivatives. No new user gains. See ctrl_Position.cpp
 4045–4378, 4413–4482 and TD4.hpp. Invalid input breaks the replay even
 on a held tick. A fresh ground allocation must precede airborne tracking.
 
-Inputs are post-mode-selection: provide an absolute goal, home height,
-resolved climb limit, idle and minimum percentages and external airborne
-and takeoff flags. The caller owns takeoff completion and goal latching.
+Provide home height, resolved climb limit, idle and minimum percentages.
+Supply height commands at the 400 Hz target update; observation-only
+ticks validate the inputs but do not enqueue commands. Position sets an
+absolute height (cm), Velocity requests ENU cm/s (+500/-400 default
+limits), Takeoff accepts a relative height >=10 cm only on the ground.
+Use Continue after a one-shot event. A takeoff goal follows the ground
+position until airborne. Completion switches back to position control.
+Lock resets tracker position at the command instant; from velocity it
+brakes with track3 and latches measured altitude only when measured speed
+is within 10 cm/s and x2, x3, x4 are all within 0.3 in their native units.
+That tick still uses track3 velocity feedback. Positive ground velocity
+requests use the normal launch ramp, zero/negative requests stay idle.
+See ctrl_Position.cpp:452–475,506–533,541–568,4048–4076,4125–4185,
+4220–4274,4371–4380. The detected-state shadow only continues the ground
+hold. There is no new external command subscriber or arming path.
 The reference duration persists across ground ticks; a KTY epoch reset
 clears all history. Acceleration here is the control navigation measurement,
 not the vertical ESO estimate. The test uses an ideal sensor for both
