@@ -1,6 +1,7 @@
 #pragma once
 
 #include <float.h>
+#include <stdint.h>
 #include <matrix/math.hpp>
 
 namespace kty
@@ -14,6 +15,8 @@ class AngleTracker
 	static constexpr double dt = 1. / 400.;
 
 public:
+	enum class YawCommand : uint8_t { Angle, Rate, Lock };
+
 	struct Jet {
 		double value{}, first{}, second{}, third{};
 	};
@@ -73,14 +76,27 @@ private:
 		_acc += _jerk * dt;
 	}
 
-	double advanceYaw(double goal, double measured, bool airborne)
+	double advanceYaw(double goal, double measured, bool airborne, double measured_rate, YawCommand command)
 	{
+		if (command == YawCommand::Angle) {
+			_mode = command;
+			_hold = goal;
+
+		} else if (command == YawCommand::Rate || _mode == YawCommand::Rate) {
+			_mode = command;
+		}
+
+		_rate_step = _mode != YawCommand::Angle;
+
 		if (!airborne) {
+			_hold = measured;
 			_yaw = {measured};
 			return 0.;
 		}
 
-		const Jet v = response(2., 56. * M_PI / 180., {goal - _yaw.value, -_yaw.first, -_yaw.second, -_yaw.third});
+		// track3 bypasses position response, preserving x2..x4 across transitions.
+		const Jet v = _rate_step ? Jet{_mode == YawCommand::Rate ? goal : 0.}
+			      : response(2., 56. * M_PI / 180., {_hold - _yaw.value, -_yaw.first, -_yaw.second, -_yaw.third});
 		const Jet a = response(5., static_cast<double>(1000.f * .0174532925f),
 				      {v.value - _yaw.first, v.first - _yaw.second, v.second - _yaw.third});
 		const Jet j = response(25., 1.e5, {a.value + v.first - _yaw.second, a.first + v.second - _yaw.third});
@@ -89,6 +105,17 @@ private:
 		_yaw.first += dt * _yaw.second;
 		_yaw.second += dt * _yaw.third;
 		_yaw.third += dt * snap;
+
+		if (_rate_step) {
+			_yaw.value = _hold = measured;
+
+			if (_mode == YawCommand::Lock && fabs(_yaw.first) <= .001 && fabs(measured_rate) <= .05) {
+				_mode = YawCommand::Angle;
+			}
+
+			return _yaw.first;
+		}
+
 		double error = fmod(_yaw.value - measured, 2. * M_PI);
 
 		if (fabs(error) > M_PI) {
@@ -113,28 +140,33 @@ private:
 
 	V2 _angle{}, _rate{}, _acc{}, _jerk{};
 	Jet _yaw{};
+	double _hold{};
+	YawCommand _mode{YawCommand::Angle};
+	bool _rate_step{};
 
 public:
 	double yawRate() const { return _yaw.first; }
 
 	struct Output {
 		double angle_error{};
+		YawCommand yaw_mode{YawCommand::Angle}; // mode for next update
 		V3 rate{}, acceleration{}, jerk{}, tracker_acceleration{};
 	};
 
 	bool advance(const V3 &goal, double yaw, bool airborne, const Q &tilt, const V3 &level_rate,
-		     const V3 &level_acceleration, Output &out)
+		     const V3 &level_acceleration, Output &out, YawCommand command = YawCommand::Angle)
 	{
 		out = {};
 
-		if (!goal.isAllFinite() || !std::isfinite(yaw) || !tilt.isAllFinite()
+		if (command > YawCommand::Lock || !goal.isAllFinite() || !std::isfinite(yaw) || !tilt.isAllFinite()
 		    || fabs(tilt.norm_squared() - 1.) > 1.e-6 || !level_rate.isAllFinite() || !level_acceleration.isAllFinite()) {
 			*this = {};
 			return false;
 		}
 
 		advanceTilt({goal(0), goal(1)});
-		const double yaw_rate = advanceYaw(goal(2), yaw, airborne);
+		const double yaw_rate = advanceYaw(goal(2), yaw, airborne, level_rate(2), command);
+		out.yaw_mode = _mode;
 		Q delta = desiredTilt() * tilt.inversed();
 		delta.normalize();
 		const V3 axis{delta(1), delta(2), delta(3)};
@@ -150,6 +182,11 @@ public:
 
 		if (!airborne) {
 			d1(2) = d2(2) = 0.;
+
+		} else if (_rate_step) {
+			// The lock-completion tick is still a track3 feed-forward step.
+			d1(2) = _yaw.second;
+			d2(2) = _yaw.third;
 		}
 
 		out.angle_error = rotation.norm();

@@ -294,3 +294,15 @@ after the marker means the next report was not yet visible, even on a
 shared simulation timestamp. A changed generation inside the bracket is
 ambiguous. Zero timestamps are unavailable. Neither snapshot is the
 estimator's consumed generation, a navigation input or an output permit.
+
+Yaw command at each 400 Hz angle update (Ctrl_Attitude.cpp:1385–1450,
+4435–4486,4517–4541,4553–4578; TD4_SL::track3): Angle supplies the
+existing continuous tracker-domain goal, Rate supplies rad/s and Lock
+requests braking from Rate or retains the angle goal. A held Lock is
+not a repeating angle command. Keep x2..x4 across airborne transitions.
+The measured rate is the level-frame ESO rate, not the raw gyro. Lock
+completion uses inclusive thresholds of .001 and .05 rad/s. Its update
+still uses track3 feed-forward, not the next update's angle feedback.
+Detected-state navigation shadow requests hold, following measured yaw
+at each ground allocation. No input authority, stick mapping, offboard
+mode, automatic geographic alignment or new motor output is implied.

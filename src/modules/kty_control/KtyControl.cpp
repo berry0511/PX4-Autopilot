@@ -358,6 +358,11 @@ private:
 			z.goal = z.home = -100. * static_cast<double>(_anchor.z);
 			t.angles(2) = _yaw_goal;
 
+			// Preserve the last ground allocation heading on liftoff, not the first navigation sample.
+			if (_detect) {
+				t.yaw_command = kty::AngleTracker::YawCommand::Lock;
+			}
+
 			// Exercise the numerical airborne branch only after one ground allocation.
 			// Not a flight-state estimate: no finite commands are published.
 			s.airborne = !_detect && _trace.allocation_time != 0;
