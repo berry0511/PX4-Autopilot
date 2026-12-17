@@ -23,6 +23,23 @@ struct NavigationOutput {
 	uint64_t epoch{}, reference{};
 	bool had_xy{}, had_z{}, had_vxy{}, had_vz{}, interrupted{};
 
+	// KTY SITL instrumentation cap, not a MAX timeout or control authority.
+	uint64_t last_heading_aid{};
+
+	bool headingAvailable(uint64_t sample, bool selected, float health)
+	{
+		if (!(health > 0.f) || !std::isfinite(health) || sample < last_heading_aid) {
+			last_heading_aid = 0;
+			return false;
+		}
+
+		if (selected) {
+			last_heading_aid = sample;
+		}
+
+		return last_heading_aid && sample - last_heading_aid <= 15000000ULL;
+	}
+
 	void update(uint64_t now, uint64_t sample, uint64_t session, const matrix::Quatd &q,
 		    const InertialPrediction &state, const NavigationErrors &nav, bool heading)
 	{

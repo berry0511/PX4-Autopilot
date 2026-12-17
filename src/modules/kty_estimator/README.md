@@ -398,8 +398,13 @@ outputs, automatic launch, commander health or heading control approval.
 The native message schemas avoid a parallel KTY transport. No other mode
 publishes these aliases. H743 does not compile this probe.
 
-A selected positive-health heading is required; loss stops the stream
-(consumers must check age). One IMU sample time and one publish time per
+First acquire a selected positive-health heading. During correction
+dropout the diagnostic aliases may continue gyro propagation with fresh
+IMU samples for at most 15 s from the last eligible selected scan. This
+KTY instrumentation ceiling is not a MAX parameter or a claim of usable
+control heading. Nonpositive/invalid health, IMU restart or prediction
+reset requires reacquisition. Consumers must check age; heading remains
+unapproved for control. One IMU sample time and one publish time per
 set. Positions and velocities use NED metres and m/s from MAX ENU cm.
 Axis flags require an acquired correction source and datum; they indicate
 diagnostic availability, not accuracy or flight readiness. Invalid local

@@ -870,6 +870,7 @@ private:
 #if defined(CONFIG_ARCH_BOARD_PX4_SITL)
 		if (_output) {
 			_output->interrupted = true;
+			_output->last_heading_aid = 0;
 		}
 
 #endif
@@ -1078,8 +1079,11 @@ private:
 #if defined(CONFIG_ARCH_BOARD_PX4_SITL)
 
 			if (_output) {
+				// Only a completed heading scan can renew the diagnostic propagation window.
+				const bool heading = _output->headingAvailable(sample, tilt_valid && _frames.selection.selected >= 0,
+						     _frames.health);
 				_output->update(hrt_absolute_time(), sample, _epoch, _frames.attitude(_alignment * integral),
-						_prediction, *_errors, _frames.selection.selected >= 0 && _frames.health > 0.f);
+						_prediction, *_errors, heading);
 			}
 
 #endif
