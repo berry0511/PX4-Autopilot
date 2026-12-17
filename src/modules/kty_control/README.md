@@ -517,3 +517,25 @@ of the saved/current minimum float trust, first slot on ties. Return the
 current minus saved sensor Z. Only finite nonnegative representable trust
 and finite heights participate. Reset the whole object on epoch change.
 No new live subscription, Home publication, RTL or actuator authority.
+
+Offline GlobalSelection (kty_estimator/GlobalSelection.hpp) is distinct
+from the PX4 global position publication and NavigationErrors::Choice.
+Neither supplies MAX's instantaneous 16-slot optimal global queries.
+Provide one coherent snapshot of source flags, LT_health, xy_trustD,
+z_trustD, projection maps and Position_Infs offsets, in MAX units.
+Horizontal cost is the norm of the first two LT_health entries plus
+XY trust. Vertical cost adds the third entry and Z trust. XYZ takes the
+norm of both costs for the same slot. Scan ascending global slots with
+the required source flags; only a strict improvement over 99999999 or
+the prior score wins. Nonfinite costs cannot win. Selection does not
+guarantee noise data availability or a valid reference.
+
+HomeReference::Input::useGlobal takes the XY winner plus current control
+position. GlobalTarget::Reference::useGlobal takes horizontal map and
+offsets from XYZ and vertical offset from Z, not XYZ. No fallback from
+missing XYZ to separate XY and Z. Never substitute current sensor minus
+filter position for stored offsets. MAX MeasurementSystem.lib ms_position.o
+(af3beddca6a3), get_OptimalGlobal_XY +0x48–190, Z +0x46–148,
+XYZ +0x4e–e8; Ctrl_Attitude.cpp 444–448, ctrl_Position.cpp 942–957,
+1134–1145. Numerical consumers only: no live LT_health or offset producer
+is assumed here and no estimator selection or actuator authority changes.

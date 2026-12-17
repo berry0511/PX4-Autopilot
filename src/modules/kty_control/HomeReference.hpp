@@ -1,6 +1,6 @@
 #pragma once
 
-#include "../kty_estimator/PvtInput.hpp"
+#include "../kty_estimator/GlobalSelection.hpp"
 #include <float.h>
 #include <matrix/math.hpp>
 
@@ -31,6 +31,14 @@ public:
 		double local_z{NAN}, yaw{NAN};
 		V healthy_position{}, global_position{}, offset{};
 		PvtInput::Local map{};
+
+		void useGlobal(const GlobalSelection &selection, const V &position)
+		{
+			global_xy = selection.xy.index >= 0;
+			global_position = position;
+			map = selection.xy_map;
+			offset = selection.xy_offset;
+		}
 	};
 
 	struct Snapshot {

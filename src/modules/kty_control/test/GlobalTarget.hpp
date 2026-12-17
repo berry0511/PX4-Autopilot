@@ -1,7 +1,7 @@
 #pragma once
 
 #include "LocalTarget.hpp"
-#include "../../kty_estimator/PvtInput.hpp"
+#include "../../kty_estimator/GlobalSelection.hpp"
 
 namespace kty
 {
@@ -12,6 +12,13 @@ struct GlobalTarget {
 		matrix::Vector2<double> horizontal_offset{NAN, NAN}; // optimal XYZ, ENU cm
 		double vertical_offset{NAN}; // optimal Z, cm
 		double home_z{NAN}; // local cm
+
+		void useGlobal(const GlobalSelection &selection)
+		{
+			map = selection.xyz_map;
+			horizontal_offset = selection.xyz_offset;
+			vertical_offset = selection.z_offset;
+		}
 	};
 
 	using Result = LocalTarget::Result;
