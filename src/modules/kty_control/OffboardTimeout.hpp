@@ -5,7 +5,7 @@
 
 namespace kty
 {
-// Numerical mode step before message dispatch. No navigation command in progress.
+// Numerical mode step before message dispatch. Navigation suppresses timeouts, not clock updates.
 class OffboardTimeout
 {
 public:
@@ -55,7 +55,7 @@ public:
 		_active = true;
 	}
 
-	bool step(uint64_t now, bool rc_available, Refresh message, Decision &out)
+	bool step(uint64_t now, bool rc_available, Refresh message, Decision &out, bool navigating = false)
 	{
 		out = {};
 
@@ -65,11 +65,11 @@ public:
 		}
 
 		_last = now;
-		out.lock_z = now - _z > 1000000;
-		out.lock_yaw = now - _yaw > 1000000;
-		out.lock_xy = now - _xy > 1000000;
+		out.lock_z = !navigating && now - _z > 1000000;
+		out.lock_yaw = !navigating && now - _yaw > 1000000;
+		out.lock_xy = !navigating && now - _xy > 1000000;
 
-		if (!rc_available && now - _z > 2000000 && now - _xy > 2000000) {
+		if (!navigating && !rc_available && now - _z > 2000000 && now - _xy > 2000000) {
 			out.request_rtl = true;
 			_active = false;
 			return true; // mode switch precedes message handling
@@ -97,26 +97,26 @@ public:
 		double tracker_yaw{}, alignment{};
 	};
 
-	// Airborne 50 Hz mode branch. A manual result consumes this tick and discards the message.
-	bool stepReceiver(uint64_t now, const Receiver &rc, Refresh message, Decision &out)
+	bool validReceiver(uint64_t now, const Receiver &rc) const
+	{
+		const auto valid = [](float value) { return value >= 0.f && value <= 100.f; };
+		return _active && now >= _last && (!rc.available
+				|| (valid(rc.throttle) && valid(rc.yaw) && valid(rc.pitch) && valid(rc.roll)));
+	}
+
+	// 50 Hz mode branch after ground checks. A manual result consumes this tick and discards the message.
+	bool stepReceiver(uint64_t now, const Receiver &rc, Refresh message, Decision &out, bool navigating = false)
 	{
 		out = {};
 
-		if (!_active || now < _last) {
+		if (!validReceiver(now, rc)) {
 			_active = false;
 			return false;
 		}
 
 		if (!rc.available) {
 			_manual = 0;
-			return step(now, false, message, out);
-		}
-
-		const auto valid = [](float value) { return value >= 0.f && value <= 100.f; };
-
-		if (!valid(rc.throttle) || !valid(rc.yaw) || !valid(rc.pitch) || !valid(rc.roll)) {
-			_active = false;
-			return false;
+			return step(now, false, message, out, navigating);
 		}
 
 		const auto stick = [](double value) { return value > 55. ? value - 55. : (value < 45. ? value - 45. : 0.); };
@@ -133,7 +133,7 @@ public:
 		}
 
 		if (now - _manual >= 1500000) {
-			return step(now, true, message, out);
+			return step(now, true, message, out, navigating);
 		}
 
 		if (!center_xy) {

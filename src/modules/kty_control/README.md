@@ -436,3 +436,28 @@ Only MAX defaults: 5 deadband subtracted for translation but not yaw,
 References: FlightMode_OffBoard.cpp 35–38,117–212, TimeBase.hpp 71–74,
 119–138, Modes.cpp 946,958, ctrl_Position.cpp 766–811,4447–4462,
 Ctrl_Attitude.cpp 4980. No receiver subscription or authority.
+
+OffboardMode is an offline 50 Hz step with the position controller enabled.
+PX4 Commander.cpp:2462ff uses arming/landed hysteresis; navigator/mission_block.cpp
+implements PX4 mission delays, not MAX's RC counters or Offboard priority.
+Supply airborne from MAX flight state and taken_off from the enclosing mode
+session (latched even across submode changes), not simulation truth. Ground
+exit precedes RC takeover, even with takeover inhibited. Low throttle <30
+requests disarm on sample 501, or sample 8 after takeoff or throttle >35.
+Throttle and yaw both <25 request on sample 16. With RC absent the counters
+pause. A request ends this offline mode instance; no arming or motor action.
+
+Pass only initialized events after routing. Command 0 means no event.
+For 93 and 112 duplicate identity includes the four source/frame bytes,
+command and all 16 double representations. Relative delay counts the
+admission tick; negative 112 remains pending. Negative 93 uses sampled
+RTC seconds of day (not boot time), comparing only seconds or minutes
+and seconds when higher fields are omitted. Nonfinite duration or missing
+required RTC is invalid in the probe. During navigation, suppress the
+normal timeout checks but retain the clocks. Manual control cancels the
+command; 1084/1086 denote preaccepted target groups and cancel it even
+without a refreshed group. Apply control first, then overlay target groups
+only on dispatch_target. Global decoding, other navigation and inflight
+commands, ACKs and mode authority are not implemented here.
+References: M32_PosCtrl.cpp 148–149,376–380,1318–1345; FlightMode_OffBoard.cpp
+75–235,509–511,625–639; NavCmdProcess.cpp 1585–1665,1680–1701,2132–2146.
