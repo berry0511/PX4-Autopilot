@@ -9,6 +9,7 @@
 #include "NavigationErrors.hpp"
 #if defined(CONFIG_ARCH_BOARD_PX4_SITL)
 #include "NavigationOutput.hpp"
+#include <uORB/topics/kty_imu.h>
 #include <cstdlib>
 #include <lib/drivers/device/Device.hpp>
 #include <drivers/drv_sensor.h>
@@ -37,10 +38,12 @@ class KtyEstimator final : public ModuleBase, public px4::ScheduledWorkItem
 {
 public:
 	static Descriptor desc;
-	KtyEstimator() : ScheduledWorkItem(MODULE_NAME, px4::wq_configurations::INS1) {}
+	explicit KtyEstimator(orb_id_t input) :
+		ScheduledWorkItem(MODULE_NAME, px4::wq_configurations::INS1), _imu(this, input) {}
 	~KtyEstimator() override
 	{
 #if defined(CONFIG_ARCH_BOARD_PX4_SITL)
+		perf_free(_caught);
 		delete _output;
 #endif
 		delete _errors;
@@ -78,7 +81,14 @@ public:
 			return usage(nullptr);
 		}
 
-		auto *instance = new KtyEstimator();
+		orb_id_t input = ORB_ID(vehicle_imu);
+#if defined(CONFIG_ARCH_BOARD_PX4_SITL)
+		if (vehicle) {
+			input = ORB_ID(kty_imu);
+		}
+
+#endif
+		auto *instance = new KtyEstimator(input);
 
 		if (instance) {
 			if (param_get(param_find("KTY_ACC_TD4P"), &instance->_gain) != PX4_OK
@@ -221,6 +231,7 @@ public:
 	{
 #if defined(CONFIG_ARCH_BOARD_PX4_SITL)
 		PX4_INFO("Gazebo GPS: %s; estimator aliases: %s", _gazebo ? "on" : "off", _output ? "on" : "off");
+		perf_print_counter(_caught);
 		PX4_INFO("vehicle probe: %s", _output && _output->vehicle_enabled ? "on (stop only)" : "off");
 #else
 		PX4_INFO("diagnostic only; no vehicle output");
@@ -476,7 +487,10 @@ private:
 	{
 #if defined(CONFIG_ARCH_BOARD_PX4_SITL)
 		if (_gazebo) {
-			updateGazeboGps();
+			if (!_backlog) {
+				updateGazeboGps();
+			}
+
 			return;
 		}
 
@@ -585,6 +599,29 @@ private:
 		}
 
 		ScheduleDelayed(50000);
+#if defined(CONFIG_ARCH_BOARD_PX4_SITL)
+		if (buffered()) {
+			for (unsigned i = 0; i < kty_imu_s::ORB_QUEUE_LENGTH && _imu.updated(); ++i) {
+				processImu();
+
+				if (_reselect) {
+					return;
+				}
+			}
+
+			if (_imu.updated()) {
+				ScheduleNow();
+			}
+
+			return;
+		}
+
+#endif
+		processImu();
+	}
+
+	void processImu()
+	{
 		if (_selection.update(&_ids)) {
 			_reselect = true;
 		}
@@ -600,7 +637,14 @@ private:
 		if (_reselect) {
 			_restart = true;
 
-			for (uint8_t i = 0; i < ORB_MULTI_MAX_INSTANCES; ++i) {
+			uint8_t instances = ORB_MULTI_MAX_INSTANCES;
+#if defined(CONFIG_ARCH_BOARD_PX4_SITL)
+			if (buffered()) {
+				instances = 1;
+			}
+
+#endif
+			for (uint8_t i = 0; i < instances; ++i) {
 				uORB::Subscription sub{ORB_ID(vehicle_imu), i};
 				vehicle_imu_s candidate{};
 
@@ -619,6 +663,26 @@ private:
 		vehicle_imu_s imu{};
 		const auto generation = _imu.get_last_generation();
 
+#if defined(CONFIG_ARCH_BOARD_PX4_SITL)
+		if (buffered()) {
+			kty_imu_s packet{};
+
+			if (!_imu.update(&packet)) {
+				return;
+			}
+
+			imu = packet.imu;
+			_restart |= _have_sequence && packet.sequence != _sequence + 1u;
+			_sequence = packet.sequence;
+			_have_sequence = true;
+			_backlog = _imu.updated() || hrt_elapsed_time(&imu.timestamp_sample) > 2500;
+
+			if (_backlog) {
+				perf_count(_caught);
+			}
+
+		} else
+#endif
 		if (!_imu.update(&imu)) {
 			return;
 		}
@@ -737,7 +801,16 @@ private:
 		const matrix::Vector3d rotated = relative.rotateVector(acceleration);
 
 		if (!_restart) {
-			updateMag(relative, received, acc_dt);
+#if defined(CONFIG_ARCH_BOARD_PX4_SITL)
+			if (_backlog) {
+				// Advance cached magnetic tracking without applying a newer report to history.
+				_fields.update(relative, imu.timestamp_sample, acc_dt, _mag_gain);
+
+			} else
+#endif
+			{
+				updateMag(relative, received, acc_dt);
+			}
 		}
 
 		if (_initialization == 0) {
@@ -1110,8 +1183,12 @@ private:
 				// Only a completed heading scan can renew the diagnostic propagation window.
 				const bool heading = _output->headingAvailable(sample, tilt_valid && _frames.selection.selected >= 0,
 						     _frames.health);
-				_output->update(hrt_absolute_time(), sample, _epoch, _frames.attitude(_alignment * integral),
-						_prediction, *_errors, heading);
+				const auto now = hrt_absolute_time();
+
+				if (!buffered() || (!_backlog && !_imu.updated() && now - sample <= 2500)) {
+					_output->update(now, sample, _epoch, _frames.attitude(_alignment * integral),
+							_prediction, *_errors, heading);
+				}
 			}
 
 #endif
@@ -1282,6 +1359,11 @@ private:
 	bool _feedback{};
 #if defined(CONFIG_ARCH_BOARD_PX4_SITL)
 	kty::NavigationOutput *_output{};
+	bool buffered() const { return _output && _output->vehicle_enabled; }
+	bool _backlog{};
+	bool _have_sequence{};
+	uint32_t _sequence{};
+	perf_counter_t _caught{perf_alloc(PC_COUNT, "kty: buffered history")};
 #endif
 	kty::NavigationErrors *_errors{};
 	kty::InertialPrediction _prediction{};
@@ -1290,7 +1372,7 @@ private:
 	bool _reselect{true};
 	sensor_selection_s _ids{};
 	uORB::Subscription _selection{ORB_ID(sensor_selection)};
-	uORB::SubscriptionCallbackWorkItem _imu{this, ORB_ID(vehicle_imu)};
+	uORB::SubscriptionCallbackWorkItem _imu;
 	perf_counter_t _accepted{perf_alloc(PC_COUNT, "kty: accepted")};
 	perf_counter_t _invalid{perf_alloc(PC_COUNT, "kty: dropped")};
 };

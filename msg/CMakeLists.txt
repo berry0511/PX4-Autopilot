@@ -128,6 +128,7 @@ set(msg_files
 	IrlockReport.msg
 	KtyGnssBaseline.msg
 	KtyGnssPvt.msg
+	KtyImu.msg
 	LandingGear.msg
 	LandingGearWheel.msg
 	LandingTargetInnovations.msg

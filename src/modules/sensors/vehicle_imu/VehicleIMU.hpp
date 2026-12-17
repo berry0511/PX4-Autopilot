@@ -56,6 +56,10 @@
 #include <uORB/topics/sensor_gyro.h>
 #include <uORB/topics/vehicle_control_mode.h>
 #include <uORB/topics/vehicle_imu.h>
+#if defined(CONFIG_ARCH_BOARD_PX4_SITL) && defined(CONFIG_MODULES_KTY_ESTIMATOR)
+#include <uORB/topics/kty_imu.h>
+#include <uORB/Publication.hpp>
+#endif
 #include <uORB/topics/vehicle_imu_status.h>
 
 using namespace time_literals;
@@ -96,6 +100,11 @@ private:
 	// return the square of two floating point numbers
 	static constexpr float sq(float var) { return var * var; }
 
+#if defined(CONFIG_ARCH_BOARD_PX4_SITL) && defined(CONFIG_MODULES_KTY_ESTIMATOR)
+	uORB::Publication<kty_imu_s> _kty_pub{ORB_ID(kty_imu)};
+	uint32_t _kty_sequence{};
+	bool _kty_buffer{};
+#endif
 	uORB::PublicationMulti<vehicle_imu_s> _vehicle_imu_pub{ORB_ID(vehicle_imu)};
 	uORB::PublicationMulti<vehicle_imu_status_s> _vehicle_imu_status_pub{ORB_ID(vehicle_imu_status)};
 

@@ -32,6 +32,10 @@
  ****************************************************************************/
 
 #include "VehicleIMU.hpp"
+#if defined(CONFIG_ARCH_BOARD_PX4_SITL) && defined(CONFIG_MODULES_KTY_ESTIMATOR)
+#include <cstdlib>
+#include <cstring>
+#endif
 
 #include <px4_platform_common/log.h>
 #include <px4_platform_common/events.h>
@@ -71,6 +75,11 @@ VehicleIMU::VehicleIMU(int instance, uint8_t accel_index, uint8_t gyro_index, co
 #endif
 	// advertise immediately to ensure consistent ordering
 	_vehicle_imu_pub.advertise();
+#if defined(CONFIG_ARCH_BOARD_PX4_SITL) && defined(CONFIG_MODULES_KTY_ESTIMATOR)
+	const char *stop = std::getenv("PX4_KTY_X500_STOP");
+	const char *model = std::getenv("PX4_SIM_MODEL");
+	_kty_buffer = _instance == 0 && stop && !strcmp(stop, "1") && model && !strcmp(model, "gz_x500");
+#endif
 	_vehicle_imu_status_pub.advertise();
 }
 
@@ -662,6 +671,16 @@ bool VehicleIMU::Publish()
 			imu.gyro_calibration_count = _gyro_calibration.calibration_count();
 			imu.timestamp = hrt_absolute_time();
 			_vehicle_imu_pub.publish(imu);
+#if defined(CONFIG_ARCH_BOARD_PX4_SITL) && defined(CONFIG_MODULES_KTY_ESTIMATOR)
+			if (_kty_buffer) {
+				kty_imu_s packet{};
+				packet.timestamp = imu.timestamp;
+				packet.imu = imu;
+				packet.sequence = ++_kty_sequence;
+				_kty_pub.publish(packet);
+			}
+
+#endif
 
 			// reset clip counts
 			_delta_angle_clipping = 0;

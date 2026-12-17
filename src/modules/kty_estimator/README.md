@@ -455,3 +455,16 @@ old:new sample, g old:new generation, d interval, a age, p pending and
 c gyro/accel calibration change bits. A pending restart can
 originate on a previous tick, so the new sample alone cannot explain it.
 The guard and reset path are unchanged. No extra board logging.
+
+Only gz_x500 STOP with -v uses kty_imu, a 16-deep native uORB queue
+of complete integrated vehicle_imu samples from VehicleIMU instance 0.
+The platform topic must remain latest-only for control and other readers.
+A subscriber-side ring cannot recover samples already overwritten before
+its work item runs. No alternative IMU or fallback; selected IDs must match.
+At most 16 samples are processed per dispatch. Producer sequence or uORB
+generation loss still starts a new epoch. Backlog advances the estimator
+with prior aiding data; it neither pulls newer GPS/mag reports nor sends
+historical states to control. Only a drained sample at most 2500 us old
+may be published. This improves estimator continuity, not control timing:
+the controller still rejects skipped cycles, stale data or IMU mismatch.
+The 20 ms storage at 800 Hz is not a new actuator lease.
