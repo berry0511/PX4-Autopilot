@@ -163,3 +163,25 @@ Local az is a velocity derivative, not a validated equivalent of MAX's
 control acceleration getter. No estimator reset, origin change, missing
 sample or invalid interval may carry an old reference into the next run.
 The no-argument ground-only mode remains independent of position validity.
+
+## Internal 4X state
+
+Use reset(true, true, true, true) for post-allocation state detection.
+This ignores externally supplied airborne and precontrol flags. A 400 Hz
+update uses realized collective percent, vertical ESO hover percent, ENU
+control acceleration (cm/s²), tilt cosine and rate estimates. The new
+flags in Trace are for the following observer/control cycle. The ordinary
+enabled path uses the 1.5 Hz fourth-order and 5 Hz second-order low-pass
+filters with zero history. See Ctrl_Attitude.cpp 300–390, 2034, 4416,
+4598 and 4917–4921. Reuse ObserverSection with selectable Butterworth
+pole fractions. No additional gains. PX4 land_detector is separate: it
+does not implement MAX precontrol latches or these ESO-based transitions.
+
+Manual SITL kty_control start -s uses this state with the same navigation
+inputs as -n but no synthetic airborne transition or takeoff command.
+State and crash flags are diagnostics, not vehicle state, authorization,
+or emergency handling. No forced airborne entry, battery learning or
+debug bypass. Reset of the numerical loop clears all latches and filters.
+The position_loop plant uses a separate physical ground-contact condition
+that is never passed into the control law. Landing criterion and crash
+timers need independent validation on realistic inputs.

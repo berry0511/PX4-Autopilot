@@ -20,6 +20,8 @@ public:
 		perf_free(_allocations);
 		perf_free(_rejects);
 		perf_free(_breaks);
+		perf_free(_air);
+		perf_free(_ground);
 		perf_free(_seeds);
 		perf_free(_holds);
 		perf_free(_invalid_nav);
@@ -27,7 +29,8 @@ public:
 
 	static int spawn(int argc, char **argv)
 	{
-		const bool nav = argc == 2 && strcmp(argv[1], "-n") == 0;
+		const bool detect = argc == 2 && strcmp(argv[1], "-s") == 0;
+		const bool nav = detect || (argc == 2 && strcmp(argv[1], "-n") == 0);
 
 		if (!nav && argc != 1) {
 			return PX4_ERROR;
@@ -40,6 +43,7 @@ public:
 			desc.task_id = task_id_is_work_queue;
 
 			p->_nav = nav;
+			p->_detect = detect;
 
 			if ((nav ? p->_local : p->_att).registerCallback()) {
 				p->ScheduleNow();
@@ -63,7 +67,9 @@ public:
 		perf_print_counter(_breaks);
 
 		if (_nav) {
-			PX4_INFO("numerical hold fixture; no flight authority");
+			PX4_INFO("%s; no flight authority", _detect ? "MAX state shadow" : "numerical hold fixture");
+			perf_print_counter(_ground);
+			perf_print_counter(_air);
 			perf_print_counter(_seeds);
 			perf_print_counter(_holds);
 			perf_print_counter(_invalid_nav);
@@ -77,6 +83,7 @@ public:
 		PRINT_MODULE_USAGE_NAME("kty_control", "controller");
 		PRINT_MODULE_USAGE_COMMAND("start");
 		PRINT_MODULE_USAGE_PARAM_FLAG('n', "Synchronous navigation hold replay, no outputs", true);
+		PRINT_MODULE_USAGE_PARAM_FLAG('s', "Navigation shadow with MAX flight-state detection", true);
 		PRINT_MODULE_USAGE_DEFAULT_COMMANDS();
 		return 0;
 	}
@@ -190,11 +197,11 @@ private:
 
 			// Exercise the numerical airborne branch only after one ground allocation.
 			// Not a flight-state estimate: this module has no publishers.
-			s.airborne = _trace.allocation_time != 0;
+			s.airborne = !_detect && _trace.allocation_time != 0;
 			t.pre_rp = t.pre_yaw = s.airborne;
 		}
 
-		if ((!_last.timestamp_sample && !_loop.reset(true, _nav, _nav))
+		if ((!_last.timestamp_sample && !_loop.reset(true, _nav, _nav, _detect))
 		    || !_loop.stepAngles(s, t, _trace, _nav ? &z : nullptr, _nav ? &xy : nullptr)) {
 			interrupt();
 			perf_count(_rejects);
@@ -209,7 +216,12 @@ private:
 			perf_count(_allocations);
 
 			if (_nav) {
-				perf_count(s.airborne ? _holds : _seeds);
+				if (_detect) {
+					perf_count(_trace.flight.airborne ? _air : _ground);
+
+				} else {
+					perf_count(s.airborne ? _holds : _seeds);
+				}
 			}
 		}
 	}
@@ -218,12 +230,14 @@ private:
 	uORB::SubscriptionCallbackWorkItem _local{this, ORB_ID(estimator_local_position)};
 	vehicle_local_position_s _anchor{};
 	double _yaw_goal{};
-	bool _nav{};
+	bool _nav{}, _detect{};
 	uORB::Subscription _imu{ORB_ID(vehicle_imu)};
 	vehicle_imu_s _last{};
 	uint8_t _epoch{};
 	kty::QuadRateLoop _loop{};
 	kty::QuadRateLoop::Trace _trace{};
+	perf_counter_t _ground{perf_alloc(PC_COUNT, "state ground")};
+	perf_counter_t _air{perf_alloc(PC_COUNT, "state airborne")};
 	perf_counter_t _seeds{perf_alloc(PC_COUNT, "nav seeds")};
 	perf_counter_t _holds{perf_alloc(PC_COUNT, "nav holds")};
 	perf_counter_t _invalid_nav{perf_alloc(PC_COUNT, "nav invalid")};

@@ -8,13 +8,13 @@ namespace kty
 class ObserverSection
 {
 public:
-	void lowpass(double hz, double cutoff)
+	void lowpass(double hz, double cutoff, double pole_fraction = .25)
 	{
 		*this = {};
 
 		if (cutoff > .0001) {
 			const double w = tan(M_PI / (hz / cutoff));
-			const double damp = 2. * cos(M_PI / 4.) * w;
+			const double damp = 2. * cos(M_PI * pole_fraction) * w;
 			const double scale = 1. / (1. + damp + w * w);
 			_b = w * w * scale;
 			_mid = 2.;

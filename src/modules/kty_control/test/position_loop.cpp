@@ -18,24 +18,25 @@ int main()
 		kty::QuadRateLoop::Trace out{};
 		kty::HeightControl::Input z{};
 		kty::HorizontalControl::Input xy{};
-		assert(loop.reset(true, true, true));
+		assert(loop.reset(true, true, true, true));
 		t.gain_scale = 1.;
 		z.takeoff = true;
 		z.goal = 300.;
 		Q q{};
 		V pos{}, vel{}, power{};
 		double drive{}, peak{};
-		unsigned allocations{};
+		unsigned allocations{}, lift{}, detected{};
 
 		for (int i = 0; i < 32000; ++i) {
 			s.time_us += 1250;
-			s.airborne = s.airborne || drive > hover;
-			t.pre_yaw = t.pre_rp = s.airborne;
+			if (!lift && drive > hover) {
+				lift = i;
+			}
 			t.yaw = 2. * atan2(q(3), q(0));
 			s.tilt = Q{matrix::Euler<double>{0., 0., -t.yaw}} * q;
 			const V up = q.rotateVector(V{0., 0., 1.});
 			s.cosine = up(2);
-			const V acc = s.airborne ? up * (980.665 * drive / hover) - V{0., 0., 980.665} : V{};
+			const V acc = lift ? up * (980.665 * drive / hover) - V{0., 0., 980.665} : V{};
 			s.up_acceleration = z.acceleration = acc(2);
 			z.position = pos(2);
 			z.velocity = vel(2);
@@ -57,6 +58,12 @@ int main()
 			}
 
 			assert(loop.stepAngles(s, t, out, &z, &xy));
+			if (out.flight.airborne && !detected) {
+				assert(lift && out.allocation_time == s.time_us);
+				detected = i;
+			}
+
+			assert(!out.flight.crash && (!detected || out.flight.airborne));
 			allocations += out.allocation_time == s.time_us;
 			peak = fmax(peak, out.horizontal.tilt.norm());
 			pos += vel * dt + acc * (.5 * dt * dt);
@@ -76,6 +83,8 @@ int main()
 		printf("end %.3f %.3f %.3f speed %.5f peak %.4f allocations %u\n",
 		       pos(0), pos(1), pos(2), vel.norm(), peak, allocations);
 		assert((pos - V{-100., 150., 150.}).norm() < 1. && vel.norm() < 1.);
+		assert(detected > lift && detected - lift < 800);
+		printf("lift %u detected %u delay %.4f s\n", lift, detected, (detected - lift) * dt);
 		assert(allocations == 16000 && peak > .1);
 		assert(fabs(t.yaw + .6) < .01);
 		s.time_us += 1250;

@@ -118,6 +118,7 @@ public:
 	double yawRate() const { return _yaw.first; }
 
 	struct Output {
+		double angle_error{};
 		V3 rate{}, acceleration{}, jerk{}, tracker_acceleration{};
 	};
 
@@ -151,6 +152,7 @@ public:
 			d1(2) = d2(2) = 0.;
 		}
 
+		out.angle_error = rotation.norm();
 		out.rate = tilt.rotateVectorInverse(rotation * 4. + V3{_rate(0), _rate(1), yaw_rate});
 		out.acceleration = tilt.rotateVectorInverse(d1);
 		out.jerk = tilt.rotateVectorInverse(d2);

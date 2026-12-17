@@ -2,6 +2,7 @@
 
 #include <stdint.h>
 #include "HeightControl.hpp"
+#include "FlightState.hpp"
 #include "HorizontalControl.hpp"
 #include "QuadAllocation.hpp"
 #include "RateObserver.hpp"
@@ -34,6 +35,7 @@ public:
 	};
 
 	struct Trace {
+		FlightState::Flags flight{};
 		HorizontalControl::Output horizontal{};
 		HeightControl::Output height{};
 		AngleTracker::Output tracking{};
@@ -44,8 +46,10 @@ public:
 		uint64_t allocation_time{};
 	};
 
-	bool reset(bool angle_mode = false, bool height_mode = false, bool horizontal_mode = false)
+	bool reset(bool angle_mode = false, bool height_mode = false, bool horizontal_mode = false, bool detect = false)
 	{
+		_detect = detect;
+		_flight = {};
 		_horizontal = {};
 		_horizontal_output = {};
 		_horizontal_mode = horizontal_mode;
@@ -64,7 +68,8 @@ public:
 		_hover = 0.;
 		_due = false;
 		_angle_mode = angle_mode;
-		_ready = ((!height_mode && !horizontal_mode) || angle_mode) && _vertical.reset(800.) && _axes[0].reset({}) && _axes[1].reset({})
+		_ready = (!detect || (height_mode && angle_mode)) && ((!height_mode && !horizontal_mode) || angle_mode)
+			 && _vertical.reset(800.) && _axes[0].reset({}) && _axes[1].reset({})
 			 && _axes[2].reset(RateObserver::Profile::yaw(800.));
 		return _ready;
 	}
@@ -107,11 +112,18 @@ private:
 			return invalidate();
 		}
 
+		const bool airborne = _detect ? _flight.flags().airborne : s.airborne;
+
+		if (_detect) {
+			target.pre_rp = _flight.flags().pre_rp;
+			target.pre_yaw = _flight.flags().pre_yaw;
+		}
+
 		Trace frame{};
 		matrix::Vector3d acceleration{};
 
 		for (int i = 0; i < 3; ++i) {
-			if (!_axes[i].correct(s.gyro(i), s.airborne, frame.axes[i])) {
+			if (!_axes[i].correct(s.gyro(i), airborne, frame.axes[i])) {
 				return invalidate();
 			}
 
@@ -123,12 +135,12 @@ private:
 		}
 
 		if (_due) {
-			if (horizontal && !_horizontal.advance(*horizontal, s.airborne, angles->yaw, _tracker.yawRate(), _horizontal_output)) {
+			if (horizontal && !_horizontal.advance(*horizontal, airborne, angles->yaw, _tracker.yawRate(), _horizontal_output)) {
 				return invalidate();
 			}
 
 			if (height) {
-				if (!_height.advance(*height, frame.vertical, s.cosine, s.airborne, _held.collective, _height_output)) {
+				if (!_height.advance(*height, frame.vertical, s.cosine, airborne, _held.collective, _height_output)) {
 					return invalidate();
 				}
 
@@ -151,7 +163,7 @@ private:
 					goal(1) = _horizontal_output.tilt(1);
 				}
 
-				if (!_tracker.advance(goal, angles->yaw, s.airborne, s.tilt, s.tilt.rotateVector(rate),
+				if (!_tracker.advance(goal, angles->yaw, airborne, s.tilt, s.tilt.rotateVector(rate),
 						      level_acc, _tracking)) {
 					return invalidate();
 				}
@@ -171,6 +183,15 @@ private:
 				return invalidate();
 			}
 
+			if (_detect) {
+				const matrix::Vector3d rates{frame.axes[0].rate, frame.axes[1].rate, frame.axes[2].rate};
+
+				if (!_flight.update(_held.collective, frame.vertical.hover, height->acceleration, s.cosine,
+						    rates(0), rates(1), rates(2), _tracking.angle_error, (target.rate - rates).norm())) {
+					return invalidate();
+				}
+			}
+
 			_scale = target.gain_scale;
 			_stamp = s.time_us;
 			_hover = frame.vertical.hover;
@@ -186,6 +207,7 @@ private:
 			return invalidate();
 		}
 
+		frame.flight = _flight.flags();
 		frame.horizontal = _horizontal_output;
 		frame.height = _height_output;
 		frame.tracking = _tracking;
@@ -226,6 +248,8 @@ private:
 		return false;
 	}
 
+	FlightState _flight{};
+	bool _detect{};
 	HorizontalControl _horizontal{};
 	HorizontalControl::Output _horizontal_output{};
 	bool _horizontal_mode{};
