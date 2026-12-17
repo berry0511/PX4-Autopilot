@@ -206,6 +206,19 @@ void VehicleIMU::Run()
 
 	int sensor_sub_updates = 0;
 
+#if defined(CONFIG_ARCH_BOARD_PX4_SITL) && defined(CONFIG_MODULES_KTY_ESTIMATOR)
+	// KTY history needs each 800 Hz pair, not a single integral over the backlog.
+	// Decide at entry: never switch a skewed or partially accumulated callback mid-run.
+	const bool aligned_entry = _kty_buffer && _intervals_configured && !_update_integrator_config
+				   && _imu_integration_interval_us == 1250 && _gyro_integrator.get_reset_samples() == 1
+				   && _accel_integrator.get_reset_samples() == 1 && _gyro_timestamp_sample_last != 0
+				   && _gyro_timestamp_sample_last == _accel_timestamp_sample_last
+				   && _gyro_integrator.integral_dt() < sensors::Integrator::DT_MIN
+				   && _accel_integrator.integral_dt() < sensors::Integrator::DT_MIN;
+#else
+	constexpr bool aligned_entry = false;
+#endif
+
 	while ((_sensor_gyro_sub.updated() || _sensor_accel_sub.updated())
 	       && (sensor_sub_updates < math::max(sensor_accel_s::ORB_QUEUE_LENGTH, sensor_gyro_s::ORB_QUEUE_LENGTH))) {
 		sensor_sub_updates++;
@@ -213,9 +226,10 @@ void VehicleIMU::Run()
 		bool updated = false;
 
 		bool consume_all_gyro = !_intervals_configured || _data_gap;
+		const bool paired = aligned_entry && !_data_gap && _gyro_timestamp_sample_last == _accel_timestamp_sample_last;
 
 		// monitor scheduling latency and force catch up with latest gyro if falling behind
-		if (_intervals_configured && !consume_all_gyro && _sensor_gyro_sub.updated()
+		if (!paired && _intervals_configured && !consume_all_gyro && _sensor_gyro_sub.updated()
 		    && _gyro_publish_latency_mean_us.valid() && _gyro_mean_interval_us.valid()
 		    && (_gyro_publish_latency_mean_us.mean() > _gyro_mean_interval_us.mean())
 		   ) {
@@ -265,6 +279,12 @@ void VehicleIMU::Run()
 		// publish if both accel & gyro integrators are ready
 		if (_intervals_configured && _accel_integrator.integral_ready() && _gyro_integrator.integral_ready()) {
 			if (Publish()) {
+				// Drain only complete pairs, within the existing queue-length budget.
+				if (paired && !_data_gap && _gyro_timestamp_sample_last == _accel_timestamp_sample_last
+				    && _sensor_gyro_sub.updated() && _sensor_accel_sub.updated()) {
+					continue;
+				}
+
 				break;
 			}
 		}

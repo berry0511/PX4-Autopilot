@@ -974,3 +974,16 @@ mode/arming loss and test overrides. Revocation after launch latches off.
 This is a single-run simulator interlock, not an airborne recovery policy:
 loss of control or an unsupported mode can stop motors in midair. Use an
 isolated simulation only. No hardware controller, landing or safety claim.
+
+Set PX4_PARAM_IMU_INTEG_RATE=800 **before** PX4 starts sensors. Use a
+1.25 ms physics step and 800 Hz IMU in the native Gazebo x500 test model.
+Changing integration rate on a running queue can leave gyro and accel
+samples out of phase even when both integral durations read 1250 us.
+Check synchronized timestamps before takeoff; restart a skewed test.
+
+In buffered x500 SITL (STOP or FLIGHT), VehicleIMU can drain consecutive
+pairs in a single callback instead of merging them during latency catch-up.
+This requires aligned sample times and empty integrators on entry, one
+sample per integral, and both streams pending to continue. The queue-length
+bound and native gap handling remain in effect. No sample is synthesized.
+This does not relax the control deadline or guarantee timely motor updates.
