@@ -450,6 +450,8 @@ a diagnostic policy, not a verified flight timeout.
 
 SITL logs an IMU epoch change after tilt alignment. Sample times, gyro
 integration interval and age are in microseconds; generation is the local
-uORB subscriber cursor, not a hardware sequence. A pending restart can
+uORB subscriber cursor, not a hardware sequence. The compact fields are
+old:new sample, g old:new generation, d interval, a age, p pending and
+c gyro/accel calibration change bits. A pending restart can
 originate on a previous tick, so the new sample alone cannot explain it.
 The guard and reset path are unchanged. No extra board logging.

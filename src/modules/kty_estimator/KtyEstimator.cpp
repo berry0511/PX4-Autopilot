@@ -651,12 +651,12 @@ private:
 #if defined(CONFIG_ARCH_BOARD_PX4_SITL)
 			// Report at most once per aligned epoch, before clearing the old sample.
 			if (_initialization == tilt_aligned) {
-				PX4_WARN("IMU epoch %llu -> %llu gen %u -> %u dt %u age %u pending %d gyro %u -> %u accel %u -> %u",
+				PX4_WARN("IMU epoch %llu:%llu g%u:%u d%u a%u p%d c%d%d",
 					 (unsigned long long)_last.timestamp_sample, (unsigned long long)imu.timestamp_sample,
 					 generation, _imu.get_last_generation(), (unsigned)imu.delta_angle_dt,
 					 (unsigned)(received - imu.timestamp_sample), (int)_restart,
-					 (unsigned)_last.gyro_calibration_count, (unsigned)imu.gyro_calibration_count,
-					 (unsigned)_last.accel_calibration_count, (unsigned)imu.accel_calibration_count);
+					 (int)(_last.gyro_calibration_count != imu.gyro_calibration_count),
+					 (int)(_last.accel_calibration_count != imu.accel_calibration_count));
 			}
 
 #endif
