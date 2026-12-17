@@ -115,6 +115,8 @@ private:
 	Jet _yaw{};
 
 public:
+	double yawRate() const { return _yaw.first; }
+
 	struct Output {
 		V3 rate{}, acceleration{}, jerk{}, tracker_acceleration{};
 	};

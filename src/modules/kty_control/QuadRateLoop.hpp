@@ -2,6 +2,7 @@
 
 #include <stdint.h>
 #include "HeightControl.hpp"
+#include "HorizontalControl.hpp"
 #include "QuadAllocation.hpp"
 #include "RateObserver.hpp"
 #include "VerticalObserver.hpp"
@@ -33,6 +34,7 @@ public:
 	};
 
 	struct Trace {
+		HorizontalControl::Output horizontal{};
 		HeightControl::Output height{};
 		AngleTracker::Output tracking{};
 		RateObserver::Estimate axes[3]{};
@@ -42,8 +44,11 @@ public:
 		uint64_t allocation_time{};
 	};
 
-	bool reset(bool angle_mode = false, bool height_mode = false)
+	bool reset(bool angle_mode = false, bool height_mode = false, bool horizontal_mode = false)
 	{
+		_horizontal = {};
+		_horizontal_output = {};
+		_horizontal_mode = horizontal_mode;
 		_height = {};
 		_height_output = {};
 		_height_mode = height_mode;
@@ -59,7 +64,7 @@ public:
 		_hover = 0.;
 		_due = false;
 		_angle_mode = angle_mode;
-		_ready = (!height_mode || angle_mode) && _vertical.reset(800.) && _axes[0].reset({}) && _axes[1].reset({})
+		_ready = ((!height_mode && !horizontal_mode) || angle_mode) && _vertical.reset(800.) && _axes[0].reset({}) && _axes[1].reset({})
 			 && _axes[2].reset(RateObserver::Profile::yaw(800.));
 		return _ready;
 	}
@@ -69,22 +74,25 @@ public:
 		return advance(s, target, nullptr, out);
 	}
 
-	bool stepAngles(const Sample &s, const AngleTarget &angles, Trace &out, const HeightControl::Input *height = nullptr)
+	bool stepAngles(const Sample &s, const AngleTarget &angles, Trace &out, const HeightControl::Input *height = nullptr,
+			 const HorizontalControl::Input *horizontal = nullptr)
 	{
 		Target target{};
 		target.throttle = angles.throttle;
 		target.gain_scale = angles.gain_scale;
 		target.pre_rp = angles.pre_rp;
 		target.pre_yaw = angles.pre_yaw;
-		return advance(s, target, &angles, out, height);
+		return advance(s, target, &angles, out, height, horizontal);
 	}
 
 private:
-	bool advance(const Sample &s, Target target, const AngleTarget *angles, Trace &out, const HeightControl::Input *height = nullptr)
+	bool advance(const Sample &s, Target target, const AngleTarget *angles, Trace &out, const HeightControl::Input *height = nullptr,
+			 const HorizontalControl::Input *horizontal = nullptr)
 	{
 		out = {};
 
-		if (_height_mode != (height != nullptr) || (height && !height->valid())
+		if (_horizontal_mode != (horizontal != nullptr) || (horizontal && !horizontal->valid())
+		    || _height_mode != (height != nullptr) || (height && !height->valid())
 		    || _angle_mode != (angles != nullptr)
 		    || (angles && (!angles->angles.isAllFinite() || !std::isfinite(angles->yaw)))) {
 			return invalidate();
@@ -115,6 +123,10 @@ private:
 		}
 
 		if (_due) {
+			if (horizontal && !_horizontal.advance(*horizontal, s.airborne, angles->yaw, _tracker.yawRate(), _horizontal_output)) {
+				return invalidate();
+			}
+
 			if (height) {
 				if (!_height.advance(*height, frame.vertical, s.cosine, s.airborne, _held.collective, _height_output)) {
 					return invalidate();
@@ -132,7 +144,14 @@ private:
 			if (angles) {
 				const matrix::Vector3d rate{frame.axes[0].rate, frame.axes[1].rate, frame.axes[2].rate};
 
-				if (!_tracker.advance(angles->angles, angles->yaw, s.airborne, s.tilt, s.tilt.rotateVector(rate),
+				auto goal = angles->angles;
+
+				if (horizontal) {
+					goal(0) = _horizontal_output.tilt(0);
+					goal(1) = _horizontal_output.tilt(1);
+				}
+
+				if (!_tracker.advance(goal, angles->yaw, s.airborne, s.tilt, s.tilt.rotateVector(rate),
 						      level_acc, _tracking)) {
 					return invalidate();
 				}
@@ -167,6 +186,7 @@ private:
 			return invalidate();
 		}
 
+		frame.horizontal = _horizontal_output;
 		frame.height = _height_output;
 		frame.tracking = _tracking;
 		frame.allocation = _held;
@@ -206,6 +226,9 @@ private:
 		return false;
 	}
 
+	HorizontalControl _horizontal{};
+	HorizontalControl::Output _horizontal_output{};
+	bool _horizontal_mode{};
 	HeightControl _height{};
 	HeightControl::Output _height_output{};
 	bool _height_mode{};

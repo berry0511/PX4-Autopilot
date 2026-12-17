@@ -126,3 +126,24 @@ not the vertical ESO estimate. The test uses an ideal sensor for both
 measurement paths. test/height_loop.cpp uses a scalar lag plant, not a
 vehicle, mode machine, motor mapping or physical flight test. No height
 command is enabled in the live ground shadow.
+
+## Coupled horizontal replay
+
+Use reset(true, true, true) and supply both input records every tick.
+HorizontalControl replaces roll/pitch goals on divider ticks; the caller
+retains yaw and owns navigation validity, goal latching and mode transitions.
+The previous yaw TD4 rate supplies turn compensation, not measured gyro Z.
+The stock PX4 PositionControl velocity PID and thrust mapping cannot supply
+the MAX radial response, heading filter, wind subtraction and coupled
+angle limit. Reuse PX4 matrix vectors and rotations. No added gains.
+
+Scope: ctrl_Position.cpp 2804–2896, 3828–3863 and 3944–4025, successful
+Ctrl_Attitude.cpp 1036–1044 setter. Default hold cap 200 cm/s, no inherited
+route speed. TargetVelocity_1 uses half the radial derivative. The command
+uses T3 directly, not the jerk integrator. Brake/route transition states,
+TAcc readback, wind estimation and overrides are not implemented here.
+Supply estimated ENU wind acceleration, not simulator wind or truth.
+Velocity goals are post-command-layer ENU; negative limits disable clamps.
+No live mode or actuator interface. test/position_loop.cpp couples all axes
+to an ideal lag model with instantaneous state measurements; it is not
+flight, estimator validation or evidence of general load adaptation.
