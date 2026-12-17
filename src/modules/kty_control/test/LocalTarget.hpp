@@ -11,7 +11,7 @@ struct LocalTarget {
 	using XY = HorizontalControl::Command;
 	using Yaw = AngleTracker::YawCommand;
 
-	enum class Result { Ready, Unsupported, Force, MaskConflict, Nonfinite };
+	enum class Result { Ready, Unsupported, Force, MaskConflict, Nonfinite, MissingReference, InvalidCoordinate, TerrainConflict };
 
 	static Result decode(const mavlink_set_position_target_local_ned_t &p, HeightControl::Input &z,
 			     QuadRateLoop::AngleTarget &angles, HorizontalControl::Input &xy, OffboardTimeout::Refresh &refresh)

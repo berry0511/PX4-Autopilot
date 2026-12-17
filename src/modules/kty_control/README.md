@@ -478,3 +478,22 @@ subtract a full turn for a remainder above pi. A negative result passes
 the strict <0.01 test even near the opposite heading. Finished means
 only that the reference handler exited, not that physical heading was
 reached. This behavior is for offline comparison, never live authorization.
+
+Offline global target probe (test/GlobalTarget.hpp): message 86 after
+routing. PX4 mavlink_receiver.cpp:1311–1361 couples XYZ, uses a different
+map and applies terrain height. MAX MavlinkRCProcess.cpp:3015–3039,
+FlightMode_OffBoard.cpp:509–601, ctrl_Position.cpp:942–957,1134–1145,
+1165–1171 handle XY and Z independently. Supply the selected XYZ map
+and horizontal offset, separate selected Z offset, and local home Z in
+cm. Leave unavailable references unset. Project E7 coordinates using
+a copy of PvtInput::Local, then subtract XY offsets. Global Z subtracts
+the vertical offset; relative Z adds home. Reuse message 84 NED feed
+and heading mapping, not its float position fields. Velocity alone
+requires no map or altitude reference.
+
+The MAX handler treats terrain Z as relative to home and renews timers
+even when a position setter fails. The probe instead rejects terrain
+position, missing required references or invalid coordinates atomically.
+Only dispatch Ready events to OffboardMode; do not use this probe as a
+live target source. Reference selection, freshness, home acquisition,
+ACKs and flight authority are outside this numerical comparison.
