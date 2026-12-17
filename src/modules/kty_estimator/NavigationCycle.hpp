@@ -30,6 +30,15 @@ struct NavigationCycle {
 		_xy[index] = {&peer, gate.wide, gate.xy_trust};
 	}
 
+	void observeReceiver(unsigned index, GlobalPvtGate &gate, GlobalErrorObserver &peer, GlobalSelection::Slot &slot,
+			     const PvtInput &input, const PvtLever &arm, NavigationErrors &nav, double hz, uint64_t now)
+	{
+		if (index < GlobalSelection::count) {
+			const uint64_t session = gate.updateReceiver(input, arm, peer, now);
+			observe(index, gate, peer, slot, session, nav, hz, now);
+		}
+	}
+
 	Result step(NavigationErrors &nav, InertialPrediction &state, uint64_t now, double hz, double timer_gap,
 		    const GyroHistory &history, double gyro_hz, const matrix::Quatd &heading, const matrix::Quatd &correction)
 	{

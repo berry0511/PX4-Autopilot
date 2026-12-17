@@ -15,6 +15,61 @@ int main()
 	using G = GlobalSelection;
 	G::Slot slots[G::count]{};
 	{
+		PvtInput input{};
+		input.device = 17;
+		input.epoch = 100;
+		input.receipt = input.state.last = 100100;
+		input.local.initialized = true;
+		input.local.interval = .1;
+		input.local.up = 1000.;
+		input.result.available = input.result.xyz = true;
+		input.result.up = -30.;
+		input.result.z = 213.;
+		PvtLever arm{};
+		GlobalPvtGate gate{};
+		GlobalErrorObserver peer{};
+		NavigationErrors nav{};
+		NavigationCycle cycle{};
+
+		for (unsigned i = 1; i <= 120; ++i) {
+			nav.history.push({i, {}, {}});
+		}
+
+		auto read = [&](uint64_t now) {
+			cycle.observeReceiver(0, gate, peer, slots[0], input, arm, nav, 400., now);
+			return slots[0].z;
+		};
+		assert(read(100100) && gate.z_lt_trust == 213. && gate.delay == input.delay);
+		assert(gate.previous_velocity(2) == -30. && gate.delay != input.targetDelay());
+		assert(read(2100100) && !gate.changed);
+		assert(!read(2100101) && !peer.channel.group);
+		input.receipt = input.state.last = 2200100;
+		arm.forward = 10.f;
+		assert(!read(input.receipt));
+		arm.epoch = input.epoch;
+		arm.stamp = input.receipt;
+		arm.gyro_stamp = input.receipt + 1;
+		arm.ready = true;
+		arm.velocity(2) = 42.;
+		assert(!read(input.receipt));
+		arm.gyro_stamp = input.receipt;
+		assert(read(input.receipt) && gate.previous_velocity(2) == 42.);
+		input.closed = true;
+		assert(!read(input.receipt) && !peer.receiver);
+		input.closed = false;
+		input.receipt = input.state.last = 2300100;
+		arm = {};
+		assert(!read(input.receipt));
+		input.epoch = 2200200;
+		assert(read(input.receipt) && peer.receiver == input.epoch);
+		input.epoch = 100;
+		assert(!read(input.receipt));
+		input.epoch = 2200200;
+		input.device = 18;
+		assert(!read(input.receipt));
+		slots[0] = {};
+	}
+	{
 		static GyroHistory history;
 		matrix::Quatd out{};
 		HeadingFrames frames{};

@@ -1,6 +1,7 @@
 #pragma once
 
 #include "GlobalErrorObserver.hpp"
+#include "PvtLever.hpp"
 
 namespace kty
 {
@@ -27,6 +28,9 @@ private:
 	// Snapshot, not a ring pointer: feedback and wrap may change that entry between reports.
 	NavigationErrors::Sample delayed{};
 	uint64_t delayed_session{};
+	int32_t bound_device{};
+	uint64_t bound_epoch{};
+	bool retired{};
 
 	bool accept(uint64_t now, const Packet &p)
 	{
@@ -101,6 +105,52 @@ public:
 
 		xy = global = wide = true;
 		z = p.xyz;
+	}
+
+	// Fixed receiver slot, offline only. Recreate the bank for a different device.
+	uint64_t updateReceiver(const PvtInput &input, const PvtLever &arm, GlobalErrorObserver &peer, uint64_t now)
+	{
+		const bool binding = input.device > 0 && (!bound_device || input.device == bound_device)
+				     && input.epoch && input.epoch >= bound_epoch && input.epoch <= now;
+
+		if (binding && input.epoch != bound_epoch) {
+			*this = {};
+			peer = {};
+			bound_device = input.device;
+			bound_epoch = input.epoch;
+		}
+
+		if (binding && input.closed) {
+			retired = true;
+			peer = {};
+		}
+
+		const auto &r = input.result;
+		const auto &local = input.local;
+		const auto receipt = input.state.last;
+		const bool lever = arm.configured();
+		const bool paired = !lever || (arm.ready && arm.epoch == input.epoch && arm.stamp == receipt
+					      && arm.gyro_stamp && arm.gyro_stamp <= receipt);
+		Packet packet{};
+
+		if (binding && !retired && receipt >= bound_epoch && receipt == input.receipt && receipt >= stamp
+		    && receipt <= now && now - receipt <= 2000000ULL && r.available && local.initialized && paired
+		    && input.delay >= 0. && std::isfinite(input.delay)) {
+			packet.position = lever ? arm.position : matrix::Vector3d{local.east, local.north, local.up};
+			packet.velocity = lever ? arm.velocity : matrix::Vector3d{r.east, r.north, r.up};
+			packet.readable = packet.available = packet.position.isAllFinite() && packet.velocity.isAllFinite();
+			packet.xyz = r.xyz;
+			packet.stamp = receipt;
+			packet.interval = local.interval;
+			// Ublox passes -1 at update: retain registration delay, not the attitude half-sample target.
+			packet.delay = input.delay;
+			packet.xy_trust = r.xy;
+			packet.z_trust = packet.z_lt_trust = r.z;
+			packet.map = local;
+		}
+
+		update(now, packet);
+		return outer ? bound_epoch : 0;
 	}
 
 	// Call immediately after update/updateZ, before correction and the decimated store.

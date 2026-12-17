@@ -677,3 +677,12 @@ is converted to FLU-to-ENU (same convention as KtyControl::compute).
 The native gz bridge reverse transform is tied to simulator types and
 is not linked or queried. State and packets remain ENU cm; body_bias
 remains MAX FLU. No bias injection or runtime publication is enabled.
+
+NavigationCycle::observeReceiver binds one fixed KTY PVT device per
+offline slot. Both Ublox drivers supply ENU cm and cm/s, current Z trust
+also as long-term trust, and -1 to preserve the registered sensor delay.
+Do not reuse the half-interval attitude target. Use the receiver's own
+projection and MSL-based Z, or its paired compensated PvtLever values
+once, never a common-origin reprojection. KTY rejects retired epochs,
+stale receipts and unpaired configured arms. Recreate the bank on a device
+change. No sensor subscription, live navigation or actuator authority.
