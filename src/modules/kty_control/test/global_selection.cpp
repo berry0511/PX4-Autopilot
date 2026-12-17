@@ -107,11 +107,21 @@ int main()
 
 		AttitudeReplay startup{};
 		HeadingReplay warming{};
+		static PositionReplay aligned{};
+		aligned.resetAcquisition();
+		PositionReplay::Input absent[2]{};
+		bool span{};
+		double seed{};
+		assert(!aligned.update(1, .004, .5, {}, absent));
+		assert(!warming.referenceStep(aligned, {}, .004, grid, 1, false, seed));
+		assert(!aligned.acquire(startup, 0, {}, {}, .004, .5f, true, grid));
 		const matrix::Vector3d field{.2, 0., .4};
 		const matrix::Vector3d down{0., 0., -980.665};
 		assert(!startup.startDefault({}, down, .004, 10.f, true, grid));
 		for (unsigned i = 0; i < 3000; ++i) {
-			assert(startup.startDefault({}, down, .004, .5f, true, grid));
+			assert(aligned.acquire(startup, 1000 + 4000ULL * i, {}, down, .004, .5f, true, grid));
+			aligned.history.read(1499., 1., span);
+			assert(span == (i >= 1499));
 			assert(startup.phase == i + 1 && !startup.pending_dt);
 			const uint64_t now = 1000 + 4000ULL * i;
 			assert(warming.sampleCalibrated(now, now - (i % 5) * 4000, .02, .004, .5,
@@ -121,20 +131,27 @@ int main()
 		const auto &warm = warming.magnetic.slots[0].td.value;
 		assert(warm(0) > 0. && warm(1) > 0. && warm(2) < 0.);
 		assert(!startup.predict({}, down, .004, .5));
-		assert(startup.startDefault({}, down, .004, .5f, false, grid));
+		assert(!aligned.acquire(startup, aligned.last, {}, down, .004, .5f, true, grid));
+		assert(aligned.acquire(startup, 12001000, {}, down, .004, .5f, false, grid));
 		assert(startup.phase == 3000 && !startup.pending_dt);
-		assert(startup.startDefault({}, down, .004, .5f, true, grid));
+		assert(aligned.acquire(startup, 12005000, {}, down, .004, .5f, true, grid));
+		assert(aligned.epoch == 1000 && aligned.last == 12001000);
 		assert(startup.phase == 20000 && startup.pending_dt == .004 && startup.joint(0) == 1.);
 		assert(!startup.startDefault({}, down, .004, .5f, true, grid));
 
 		assert(warming.sampleCalibrated(12005000, 12001000, .02, .004, .5, {0., -.2, .4}, startup));
-		PositionReplay aligned{};
-		aligned.resetReference();
-		double seed{};
 		assert(warming.referenceStep(aligned, startup.joint, .004, grid, 12005000, false, seed));
 		assert(seed > 0. && seed < M_PI_2 && warming.frames.initial_scan_done);
 		assert(!warming.sampleCalibrated(12009000, 12010000, .02, .004, .5, field, startup));
 		assert(!warming.magnetic.roles.stamp[0]);
+		assert(!aligned.update(12009000, .004, .5, {}, absent));
+		assert(aligned.update(12005000, .004, .5, startup.flu(startup.force.value), absent));
+		assert(!aligned.update(12005000, .004, .5, {}, absent));
+		assert(aligned.history.read(1499., 1., span)(2) > 980. && span);
+		aligned.resetAcquisition();
+		aligned.history.read(0., 1., span);
+		assert(!span && !aligned.last && !aligned.epoch);
+		assert(!aligned.acquire(startup, 12009000, {}, down, .004, .5f, true, grid));
 
 		AttitudeReplay imu{};
 		const AttitudeReplay::Gains gains{.45, .1, 2., .01};

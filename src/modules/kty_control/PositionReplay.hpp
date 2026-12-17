@@ -161,14 +161,14 @@ struct PositionReplay {
 	uint64_t epoch{}, last{};
 	bool locked{};
 	// Offline initialization and MS_Status only. Never use as PX4 navigation validity.
-	enum class Phase : uint16_t { inactive = 0, transfer = 3000, aligned = 20000, scanned = 30000, ready = 50000 };
+	enum class Phase : uint16_t { inactive = 0, warming = 1, transfer = 3000, aligned = 20000, scanned = 30000, ready = 50000 };
 	Phase phase{Phase::inactive};
 	bool referenceReady() const { return phase == Phase::ready; }
 
 	uint16_t transfer_count{};
 	bool ins_fixed{};
 	bool reference_clock{};
-	uint64_t last_error{};
+	uint64_t last_error{}, alignment_tick{};
 	double pure{}, weight{};
 	AttitudeReplay::Aid aid{};
 
@@ -187,7 +187,7 @@ struct PositionReplay {
 		phase = Phase::inactive;
 		transfer_count = 0;
 		ins_fixed = false;
-		last_error = 0;
+		last_error = alignment_tick = 0;
 		pure = weight = 0.;
 		aid = {};
 	}
@@ -199,6 +199,36 @@ struct PositionReplay {
 		reset();
 		reference_clock = true;
 		phase = Phase::aligned;
+	}
+
+	// Local replay state, not a MAX status code. Pair with a fresh IMU.
+	void resetAcquisition()
+	{
+		reset();
+		reference_clock = true;
+		phase = Phase::warming;
+	}
+
+	// MS_Attitude +24f0 precedes the warm-up heading call. On alignment
+	// +872 replaces that write: update() owns the sample, not both paths.
+	bool acquire(AttitudeReplay &imu, uint64_t now, const Vec &gyro_frd, const Vec &specific_frd,
+		     double dt, float gain, bool eligible, const replay::Grid &grid)
+	{
+		if (phase != Phase::warming || now <= last || now < last_error || imu.initialized != (epoch != 0) ||
+		    !imu.startDefault(gyro_frd, specific_frd, dt, gain, eligible, grid)) {
+			return false;
+		}
+		if (!epoch) {
+			epoch = now;
+		}
+		if (imu.pending_dt > 0.) {
+			alignment_tick = now;
+			phase = Phase::aligned;
+		} else {
+			last = now;
+			history.push(AttitudeReplay::flu(imu.force.value));
+		}
+		return true;
 	}
 
 	// Only for a registered INS, at entry to the optional transfer branch.
@@ -276,7 +306,8 @@ struct PositionReplay {
 	// Publish neither a slot nor delayed data when the ring cannot cover it.
 	bool update(uint64_t now, double dt, double gain, const Vec &force_flu, const Input (&inputs)[2])
 	{
-		if (phase == Phase::transfer || !now || now < epoch || now < last_error || now <= last ||
+		if (phase == Phase::warming || phase == Phase::transfer || (alignment_tick && now != alignment_tick) ||
+		    !now || now < epoch || now < last_error || now <= last ||
 		    !std::isfinite(dt) || !std::isfinite(gain) ||
 		    !(dt > 0. && gain > 0. && dt * gain < 1.) || !force_flu.isAllFinite()) {
 			return false;
@@ -284,6 +315,7 @@ struct PositionReplay {
 		if (!epoch) {
 			epoch = now;
 		}
+		alignment_tick = 0;
 		last = now;
 		history.push(force_flu);
 		const Vec error = AttitudeReplay::direction(force_flu, {0., 0., 1.}, -force_flu, true);

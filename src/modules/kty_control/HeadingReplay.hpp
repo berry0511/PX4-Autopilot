@@ -216,7 +216,7 @@ struct HeadingReplay {
 	{
 		using Phase = PositionReplay::Phase;
 		if (!position.reference_clock || !(dt > 0.) || !std::isfinite(dt) || !joint.isAllFinite()
-		    || position.phase == Phase::transfer || position.phase == Phase::inactive) {
+		    || position.phase == Phase::warming || position.phase == Phase::transfer || position.phase == Phase::inactive) {
 			return false;
 		}
 

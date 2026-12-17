@@ -847,7 +847,15 @@ age strictly above 7.5 s and real history coverage. A positive score after
 envelopes and separately rounded divisions for ARM replay; these are not
 a change to production floating-point flags. No truth or EKF2 input.
 
-For MAX-only boot traces use resetReference() instead of reset(epoch).
+For default MAX boot traces without a registered INS, resetAcquisition()
+once with fresh attitude and heading instances. Call acquire instead of
+startDefault on each input through alignment. It writes filtered FLU force
+to Acc_Mid on each accepted waiting tick. Sample the magnetic field even
+while warming. On the first pending_dt, call referenceStep, update and
+correct at that same timestamp; update owns the single aligned write.
+Never reset the ring at this transition. Use predict on later ticks.
+The local warming tag is not a MAX status. For traces beginning already
+aligned, resetReference() starts with an empty ring instead.
 Supply ordered gyroReport(boot_us, index, data_error) events before update.
 Only a primary gyro error clears the latch and restarts its five-second
 clock; this does not flush the tracking history. The audited MAX driver
