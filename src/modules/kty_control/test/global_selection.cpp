@@ -12,6 +12,19 @@
 int main()
 {
 	using namespace kty;
+	{
+		NavigationCycle cycle{};
+		InertialPrediction state{};
+		cycle.horizontal.acquired = cycle.vertical.acquired = true;
+		cycle.vertical.feedback.body_bias = {15., 20., 30.};
+		assert(cycle.predictPx4(state, {}, {1., -2., -9.80665}, .01));
+		assert((state.previous - matrix::Vector3d{-200., 100., -30.}).norm() < 1.e-10);
+		cycle.vertical.acquired = false;
+		assert(cycle.predictPx4(state, {}, {1., -2., -9.80665}, .01));
+		assert(state.position(2) == 0. && state.velocity(2) == 0. && state.velocity(0) < 0.);
+		cycle.vertical.feedback.body_bias(1) = NAN;
+		assert(!cycle.predictPx4(state, {}, {}, .01) && state.velocity.norm() == 0.);
+	}
 	using G = GlobalSelection;
 	{
 		static GyroHistory history;

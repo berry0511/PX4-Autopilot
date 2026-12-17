@@ -18,6 +18,33 @@ struct NavigationCycle {
 	VerticalSelection vertical{};
 	HorizontalSelection horizontal{};
 
+	// Offline MS_Position +0xc4..1b6, before observation. Only the Up row
+	// uses bias-corrected specific force. The stored bias is FLU cm/s^2.
+	bool predictPx4(InertialPrediction &state, const matrix::Quatd &attitude,
+			const matrix::Vector3d &specific_frd, double dt) const
+	{
+		const auto &bias = vertical.feedback.body_bias;
+		const matrix::Vector3d bias_frd{bias(0), -bias(1), -bias(2)};
+		const auto force = specific_frd * 100.;
+		const auto ned = attitude.rotateVector(force);
+		const auto corrected = attitude.rotateVector(force - bias_frd);
+		const matrix::Vector3d acceleration{ned(1), ned(0), -corrected(2) - 980.665};
+
+		if (!acceleration.isAllFinite() || !(dt > 0.) || !std::isfinite(dt)) {
+			state = {};
+			return false;
+		}
+
+		state.advance(acceleration, dt, horizontal.acquired, vertical.acquired);
+
+		if (!state.position.isAllFinite() || !state.velocity.isAllFinite()) {
+			state = {};
+			return false;
+		}
+
+		return true;
+	}
+
 	void observe(unsigned index, GlobalPvtGate &gate, GlobalErrorObserver &peer, GlobalSelection::Slot &slot,
 		     uint64_t session, NavigationErrors &nav, double hz, uint64_t now)
 	{

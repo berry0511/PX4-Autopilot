@@ -691,3 +691,11 @@ For nonzero antenna offsets, update PvtLever once per new PVT receipt
 compensated report both belong to one device and receiver epoch; equal
 timestamps alone do not identify a receiver. Changing devices requires
 a fresh offset pair and a new slot bank.
+
+Offline NavigationCycle::predictPx4 precedes observeReceiver and stepPx4
+on each accepted IMU sample. Supply the current aligned FRD-to-NED
+attitude and uncorrected specific force (m/s²). MAX +0xc4..1b6 subtracts
+the previous FLU acceleration offset only for the Up projection. Do not
+pre-subtract it on all axes, confuse it with gyro bias or propagate twice.
+Abort and reset the whole replay bank if prediction fails. This path does
+not replace the live diagnostic prediction or enable output.
