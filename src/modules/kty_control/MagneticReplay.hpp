@@ -1,6 +1,7 @@
 #pragma once
 
 #include <cmath>
+#include "ReplayMath.hpp"
 #include "../kty_estimator/HeadingFrames.hpp"
 
 namespace kty
@@ -185,6 +186,7 @@ struct MagneticReplay {
 		}
 	}
 
+	template<bool Ordered = false>
 	bool update(unsigned i, uint64_t now, uint64_t stamp, bool readable, bool slam, double period,
 		    double dt, double gain, const matrix::Vector3d &raw, const matrix::Vector3d &rotated)
 	{
@@ -221,7 +223,8 @@ struct MagneticReplay {
 			}
 		}
 
-		if (!s.filtered.isAllFinite() || !s.td.update(rotated, dt, gain)) {
+		if (!s.filtered.isAllFinite() ||
+		    !(Ordered ? replay::advance(s.td, rotated, dt, gain) : s.td.update(rotated, dt, gain))) {
 			roles.stamp[i] = 0;
 			return false;
 		}

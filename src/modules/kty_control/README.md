@@ -755,7 +755,7 @@ sample period in seconds, 10 MHz timestamps, compensated sensor axes
 and independently rotated field. Acquisition initializes the two
 10 Hz direct-form sections per axis only above 19.9 Hz; neither PX4's
 single 2-pole filter nor two identical sections match these poles.
-Reuse ObserverSection for the LP state and TrackingDifferentiator for
+Use private magnetic poles for the LP state and TrackingDifferentiator for
 the separate IMU-rate path. LP changes only on a different timestamp.
 The one-second getter expiry normally precedes the internal two-second
 duplicate branch. Neither rule replaces native PX4 input validation.
@@ -777,3 +777,24 @@ replace the MAX lookup interpolation in this offline adapter. Use
 observeMounted only for this input convention. It applies the learned
 offset before rotation, skips mounting for internal role 2 and rejects
 unconfigured external roles. Never reapply it to calibrated PX4 FRD.
+
+### Ordered heading replay (offline only)
+
+HeadingReplay owns the raw magnetic bank, two DaoTrack states and one
+HeadingFrames selector. Start fresh per run. Pass the fixed 513-element
+sine grid (one turn, repeated endpoint) to mount, observeDao and step.
+This is a math input, not a stream of reference states. Its precision
+matters. PX4 matrix rotations and the expanded TD polynomial do not
+preserve the fused operations of the original feedback loop. No shared
+control filter, uORB publication or runtime selection is changed.
+
+For each valid gyro tick, push the FRD integral into GyroHistory as usual.
+Feed sample for all three magnetic slots (FLU integral, 10 MHz stamps),
+expire both DaoInputs and call observeDao for both tracks even on loss.
+The joint argument maps FLU to ENU. Pass the same prior joint to step.
+It performs tracking arbitration, returns the yaw increment in radians,
+rotates the horizontal DAO values and completes offset learning. Apply
+replay::increment({0., 0., delta}, grid, joint) once before tilt feedback.
+Use absolute_enu for the first DAO connection, not the native NED factor.
+This adapter assumes tracking has started, non-SLAM DAO and no fixed yaw;
+it does not replace startup alignment, calibration or sensor validation.

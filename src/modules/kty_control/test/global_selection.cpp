@@ -1,4 +1,4 @@
-#include "../MagneticReplay.hpp"
+#include "../HeadingReplay.hpp"
 #include "../../kty_estimator/NavigationCycle.hpp"
 #include "../../kty_estimator/VerticalSelection.hpp"
 #include "../../kty_estimator/HorizontalSelection.hpp"
@@ -13,6 +13,49 @@
 int main()
 {
 	using namespace kty;
+	{
+		static replay::Grid grid{};
+
+		for (unsigned i = 0; i < 512; ++i) {
+			grid[i] = sin(M_PI * i / 256.);
+		}
+
+		static HeadingReplay chain{};
+		static GyroHistory gyro{};
+		MagneticReplay::Mount mount{};
+		assert(!chain.mount(mount, NAN, 0.f, {}, grid));
+		assert(!chain.sample(0, 10, 10, true, false, .02, .004, .5, {}, {}, mount));
+		assert(chain.mount(mount, 0.f, 0.f, {}, grid));
+		assert(chain.sample(0, 20, 20, true, false, .02, .004, .5, {.1, .2, .3}, {}, mount));
+		assert(!chain.sample(3, 20, 20, true, false, .02, .004, .5, {}, {}, mount));
+
+		DaoInput rx{17, 100.f, 0.f, 0.f, 0.f};
+		rx.epoch = rx.stamp = 10;
+		rx.east_cm = 100.;
+		rx.available = true;
+		auto &s = chain.tracks[1];
+		auto observe = [&]() {
+			return chain.observeDao(s, rx, gyro, {}, .004, 250., .5, 10, grid);
+		};
+		assert(!observe());
+		gyro.push(10, {});
+		gyro.push(20, {});
+		assert(observe() && fabs(s.angle) < 1.e-12);
+		s.td.rate = {1., 2., 3.};
+		s.angle = .03;
+		s.score = .8;
+		chain.frames.selection.selected = 4;
+		const double delta = chain.step({}, .004, grid);
+		assert(fabs(delta - .03 * 1.5 * .004 * .8) < 1.e-15);
+		assert(fabs(s.td.value(1) + 100. * sin(delta)) < 1.e-9);
+		assert(s.td.value(2) == 100. && s.td.rate(1) == 2.);
+		rx.available = false;
+		assert(!observe() && !s.device && s.score == -1000.);
+		rx.available = true;
+		rx.forward = 0.f;
+		rx.up = 100.f;
+		assert(!observe());
+	}
 	{
 		// ARM MS_AttitudeHeading +0x664..0x7b4, 50 Hz, both poles.
 		static MagneticReplay bank{};
