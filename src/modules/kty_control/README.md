@@ -559,3 +559,15 @@ tests position-rate span for both gates (+0x500c, +0x5052, +0x5074);
 XY uses position span for the narrow gate. Loss preserves offsets within
 a receiver session; a different session clears them (KTY isolation rule).
 No Z-only input, gate derivation, history lookup or correction is implied.
+
+GlobalPvtGate (offline only) models global ENU sv_xy and sv_xyz, Sensors.hpp
+types 16/18. MS_Position +0x1aee..1cf6 accepts a readable available packet
+with positive sample_time; repeated timestamps skip integration and age
+out strictly after 2 s. The timeout branch clears XY/Z but not the global
+type flag. New timestamps, including older ones, use the supplied sample
+interval for trapezoidal integration and 0.07 position pullback, including
+the acquisition tick (+0x21dc, +0x22f0, +0x39b8, +0x3d48). Global sets
+both +56 and +88; +40 and +104 track XY and Z. Reset gate and observer
+together on receiver replacement. The offline adapter requires a delayed
+sample to offer a slot. This is not a freshness policy for live flight:
+do not replace KTY receipt, session or revocation guards with these rules.

@@ -1,4 +1,4 @@
-#include "../../kty_estimator/GlobalErrorObserver.hpp"
+#include "../../kty_estimator/GlobalPvtGate.hpp"
 #include <initializer_list>
 #include "../HomeReference.hpp"
 #include "GlobalTarget.hpp"
@@ -9,6 +9,36 @@ int main()
 	using namespace kty;
 	using G = GlobalSelection;
 	G::Slot slots[G::count]{};
+	{
+		GlobalPvtGate gate{};
+		GlobalPvtGate::Packet p{};
+		p.available = p.readable = p.xyz = true;
+		p.map.initialized = true;
+		p.interval = .1;
+		p.velocity = {3., 4., 5.};
+		p.stamp = 100;
+		GlobalErrorObserver chain{};
+		NavigationErrors::Sample delayed{};
+		auto tick = [&](uint64_t now) {
+			gate.update(now, p);
+			gate.observe(chain, slots[0], 1, &delayed, .0025, {}, now);
+			return G::select(slots);
+		};
+		assert(tick(100).xyz.index == 0);
+		assert(fabs(gate.position(0) - .2979) < 1.e-12);
+		p.xyz = false;
+		p.xy_trust = 77.;
+		assert(tick(2000100).xyz.index == 0 && !gate.changed && slots[0].xy_trust == 0.);
+		assert(tick(2000101).xy.index == -1 && gate.expired && gate.global && !chain.channel.group);
+		p.stamp = 2000102;
+		assert(tick(p.stamp).xy.index == 0 && !slots[0].z && slots[0].xy_trust == 77.);
+		p.xyz = true;
+		p.stamp += 100000;
+		assert(tick(p.stamp).xyz.index == 0 && fabs(gate.position(2) - .4965) < 1.e-12);
+		p.available = false;
+		assert(tick(p.stamp).xy.index == -1 && !gate.global);
+		slots[0] = {};
+	}
 	GlobalErrorObserver observer{};
 	NavigationErrors::Sample past{};
 	NavigationErrors::Gains cfg{};
