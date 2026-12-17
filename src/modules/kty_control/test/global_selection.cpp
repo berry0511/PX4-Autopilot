@@ -85,7 +85,14 @@ int main()
 				assert(!peers[i].stability.axis[0].present && !peers[i].stability.axis[1].present);
 			}
 
-			const auto d = rank.step(bank, nav, state, .0025, 400.);
+			unsigned lookups = 0;
+			const auto d = rank.correctBank(bank, nav, state, .0025, 400., 0.,
+			[&](double delay) -> const matrix::Quatd * {
+				assert(delay == .05);
+				++lookups;
+				return nullptr;
+			});
+			assert(lookups == unsigned(d.correct));
 			captures += d.captured;
 
 			if (t == 1300) {
@@ -98,12 +105,6 @@ int main()
 
 			if (d.correct) {
 				assert(rank.primary == 0);
-				auto correction = rank.feedback.prepare(nav, peers[0], .0025, 0., nullptr);
-				correction.apply(state, nav, .0025);
-
-				for (auto &peer : peers) {
-					correction.applyPeer(peer);
-				}
 			}
 
 			if (delayed) {

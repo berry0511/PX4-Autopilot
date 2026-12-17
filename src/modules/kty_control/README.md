@@ -642,3 +642,11 @@ with the selected peer only on Decision::correct. On loss with no stable local s
 a still-valid non-wide incumbent integrates once without feedback.
 Retired incumbents and missing replacements with a stable local source
 remain KTY fail-closed guards, not ARM parity claims. No live arbitration, hardware authority or flight qualification.
+
+VerticalSelection::correctBank combines selection and the normal Z
+correction instead of calling step and prepare separately. After all
+delayed observations, resolve the selected delay in MAX attitude history,
+apply to state and history, then update every valid Z peer once, including
+the source. Supply distinct peers and a non-mutating attitude resolver.
+Run XY separately and call nav.store once after both axes, not per sensor.
+This is offline only; no estimator output or sensor authorization.

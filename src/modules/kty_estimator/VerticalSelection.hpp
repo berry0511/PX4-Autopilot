@@ -186,5 +186,30 @@ struct VerticalSelection {
 		d.correct = true;
 		return d;
 	}
+
+	// Offline normal Z pass, after all observers and before XY and the shared history store.
+	// resolve(delay) returns a borrowed MAX-frame quaternion or nullptr on a lookup miss.
+	template<typename Resolve>
+	Decision correctBank(const Bank &slots, NavigationErrors &nav, InertialPrediction &state,
+			     double dt, double hz, double timer_gap, Resolve resolve)
+	{
+		const auto decision = step(slots, nav, state, dt, hz);
+
+		if (!decision.correct) {
+			return decision;
+		}
+
+		const auto &source = *slots[primary].peer;
+		const auto correction = feedback.prepare(nav, source, dt, timer_gap, resolve(source.channel.delay));
+		correction.apply(state, nav, dt);
+
+		for (const auto &slot : slots) {
+			if (slot.valid()) {
+				correction.applyPeer(*slot.peer);
+			}
+		}
+
+		return decision;
+	}
 };
 }
