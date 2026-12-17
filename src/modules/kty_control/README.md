@@ -497,3 +497,23 @@ position, missing required references or invalid coordinates atomically.
 Only dispatch Ready events to OffboardMode; do not use this probe as a
 live target source. Reference selection, freshness, home acquisition,
 ACKs and flight authority are outside this numerical comparison.
+
+HomeReference (offline) models Ctrl_Attitude.cpp:171–272,427–471,4923–4924
+and Sensors.hpp:74,98–132, not Commander/HomePosition.cpp or the live STOP
+anchor. Supply selected inputs at the MAX throttle-update boundary. With
+attitude control disabled, capture local Z and yaw, local healthy XY and
+global XY separately. Invert global ENU cm plus offset at the resulting
+latitude, preserving +180 degrees. The global getter can retain a previous
+value; global_stored is not freshness or permission to navigate. A failed
+inverse never marks global_updated. Z and yaw are unavailable before first
+capture rather than assuming the source's static zeros.
+
+With attitude control enabled, freeze before takeoff. Losing position
+readiness clears local XY validity until a new disabled capture, not Z.
+Pass snapshot.z to GlobalTarget::Reference::home_z for relative altitude.
+The RTL sensor-relative getter is different: capture one of 16 baselines
+per disabled call, pause the scan while enabled, and choose the smallest
+of the saved/current minimum float trust, first slot on ties. Return the
+current minus saved sensor Z. Only finite nonnegative representable trust
+and finite heights participate. Reset the whole object on epoch change.
+No new live subscription, Home publication, RTL or actuator authority.
