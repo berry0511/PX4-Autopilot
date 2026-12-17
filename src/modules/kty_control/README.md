@@ -373,3 +373,16 @@ the event; on ground the position target follows the measurement and
 tilt remains zero. No timeout, authority or live subscriber is implied.
 Reference: ctrl_Position.cpp 918–931,997–1006,2899–2971,3828–3863,4447.
 The independent horizontal modes are not the OffBoard3D route branch.
+
+Vertical Offboard numerical events at 400 Hz (ctrl_Position.cpp:1113–1123,
+1192–1199,4079–4124,4260–4273,4371–4380; TD4.hpp:515–565,605–642):
+OffboardPosition uses absolute ENU goal, feed_velocity and feed_acceleration
+(cm, cm/s, cm/s²). Its position correction is limited to +500/-400 cm/s;
+the supplied velocity is added separately. OffboardVelocity ignores goal,
+clips supplied velocity to +500/-400 and tracks acceleration with track3.
+Continue retains the event. On ground a position request needs at least
+10 cm above current position and nonnegative velocity, or a velocity
+request needs at least +10 cm/s. Both require nonnegative acceleration.
+If eligible, advance the tracker before applying the launch ramp; otherwise
+reset to measured height and idle. This does not admit live commands.
+The independent horizontal and vertical branches are not OffBoard3D.
