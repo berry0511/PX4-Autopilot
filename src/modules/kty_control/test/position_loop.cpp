@@ -7,6 +7,7 @@
 int main()
 {
 	using V = matrix::Vector3d;
+	using Mode = kty::HorizontalControl::Command;
 	using Q = matrix::Quatd;
 	constexpr double dt = 1. / 800.;
 	constexpr double lag = .07f;
@@ -27,7 +28,10 @@ int main()
 		double drive{}, peak{};
 		unsigned allocations{}, lift{}, detected{};
 
-		for (int i = 0; i < 32000; ++i) {
+		matrix::Vector2<double> held{};
+		unsigned locks{}, braking{};
+
+		for (int i = 0; i < 56000; ++i) {
 			s.time_us += 1250;
 
 			if (i == 2) {
@@ -62,7 +66,46 @@ int main()
 				t.angles(2) = -.6;
 			}
 
+			if (i == 32000) {
+				assert((pos - V{-100., 150., 150.}).norm() < 1. && vel.norm() < 1.);
+				assert(allocations == 16000);
+			}
+
+			if (i >= 32000) {
+				xy.command = Mode::Continue;
+
+				if (i == 32001 || i == 44001) {
+					xy.command = Mode::Velocity;
+					xy.goal = i == 32001 ? matrix::Vector2<double>{250., -100.} : matrix::Vector2<double>{-200., 150.};
+
+				} else if (i == 35201 || i == 47201) {
+					xy.command = i == 35201 ? Mode::Lock : Mode::LockFast;
+					xy.brake_limit = 200.;
+					braking = 0;
+				}
+			}
+
+			const auto prior = out.horizontal.mode;
 			assert(loop.stepAngles(s, t, out, &z, &xy));
+
+			if (out.allocation_time == s.time_us && i >= 32000) {
+				if (out.horizontal.mode == Mode::Lock) {
+					++braking;
+
+				} else if (prior == Mode::Lock && out.horizontal.mode == Mode::Position) {
+					held = xy.position + xy.velocity * .5;
+					assert(out.horizontal.velocity.norm() == 0.);
+					assert(locks == 0 ? braking + 1 > 400 : braking + 1 == 400);
+					printf("hover %.0f brake ticks %u hold %.2f %.2f\n", hover, braking + 1, held(0), held(1));
+					++locks;
+				}
+			}
+
+			if (i == 44000 || i == 55999) {
+				assert(locks == (i == 44000 ? 1u : 2u));
+				assert((xy.position - held).norm() < 1. && vel.norm() < 1.);
+			}
+
 			if (out.flight.airborne && !detected) {
 				assert(lift && out.allocation_time == s.time_us);
 				detected = i;
@@ -87,10 +130,10 @@ int main()
 
 		printf("end %.3f %.3f %.3f speed %.5f peak %.4f allocations %u\n",
 		       pos(0), pos(1), pos(2), vel.norm(), peak, allocations);
-		assert((pos - V{-100., 150., 150.}).norm() < 1. && vel.norm() < 1.);
+		assert(fabs(pos(2) - 150.) < 1.);
 		assert(detected > lift && detected - lift < 800);
 		printf("lift %u detected %u delay %.4f s\n", lift, detected, (detected - lift) * dt);
-		assert(allocations == 16000 && peak > .1);
+		assert(allocations == 28000 && peak > .1);
 		assert(fabs(t.yaw + .6) < .01);
 		s.time_us += 1250;
 		xy.velocity(0) = NAN;

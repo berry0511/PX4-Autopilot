@@ -142,7 +142,7 @@ command is enabled in the live ground shadow.
 
 Use reset(true, true, true) and supply both input records every tick.
 HorizontalControl replaces roll/pitch goals on divider ticks; the caller
-retains yaw and owns navigation validity, goal latching and mode transitions.
+retains yaw and owns navigation validity and command admission.
 The previous yaw TD4 rate supplies turn compensation, not measured gyro Z.
 The stock PX4 PositionControl velocity PID and thrust mapping cannot supply
 the MAX radial response, heading filter, wind subtraction and coupled
@@ -151,7 +151,7 @@ angle limit. Reuse PX4 matrix vectors and rotations. No added gains.
 Scope: ctrl_Position.cpp 2804–2896, 3828–3863 and 3944–4025, successful
 Ctrl_Attitude.cpp 1036–1044 setter. Default hold cap 200 cm/s, no inherited
 route speed. TargetVelocity_1 uses half the radial derivative. The command
-uses T3 directly, not the jerk integrator. Brake/route transition states,
+uses T3 directly, not the jerk integrator. Route transition states,
 TAcc readback, wind estimation and overrides are not implemented here.
 Supply estimated ENU wind acceleration, not simulator wind or truth.
 Velocity goals are post-command-layer ENU; negative limits disable clamps.
@@ -341,3 +341,23 @@ rad/s; missing required data invalidates the loop. No guessed declination.
 Ctrl_Attitude.cpp:1218–1229,1270–1276,1318–1328,1370–1378,4286–4287,
 4487–4516; TD4.hpp:515–565; AC_Math.hpp:71–80. No live Offboard
 subscription, admission logic, arming permission or actuator authority.
+
+
+Horizontal command state (ctrl_Position.cpp:656–659,838–846,876–885,
+2857–2896,3782–3904; TD4.hpp:336–400). Supply Position or Velocity
+in the existing ENU units at the 400 Hz target update. Continue holds
+the last command; observation-only ticks do not queue events. A new
+epoch starts in braking with current measured velocity. Ground position
+hold follows the measured location; no tilt is commanded on ground.
+The detected-state shadow only uses Continue. No live velocity source.
+
+Outside braking, estimate remaining velocity using the projection of
+the filtered acceleration demand (TD3_Lite 15/15/25) on velocity.
+Ordinary Lock ramps deceleration at 2000 cm/s³ after each target update;
+a command limit above 50 cm/s² overrides the 600 default. LockFast
+zeros expected velocity on entry. Neither request restarts braking
+while already locking, nor moves a position hold. After 400 updates
+at zero target, latch measured position plus 0.5 s of measured velocity.
+The transition tick still requests zero velocity. The reference wait
+counter survives intervening modes unless a lock branch resets it;
+the KTY epoch reset clears it. No new tuning parameters.

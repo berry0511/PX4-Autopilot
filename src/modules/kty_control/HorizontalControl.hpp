@@ -1,6 +1,7 @@
 #pragma once
 
 #include <float.h>
+#include <stdint.h>
 #include <matrix/math.hpp>
 
 namespace kty
@@ -13,14 +14,18 @@ class HorizontalControl
 	static constexpr double g = 980.665;
 
 public:
+	enum class Command : uint8_t { Position, Velocity, Lock, LockFast, Continue };
+
 	struct Input {
 		V position{}, velocity{}, goal{}, wind{}; // goal: cm or cm/s; wind: estimated cm/s²
 		double roll_limit{-1.}, pitch_limit{-1.};
-		bool speed_mode{};
+		double brake_limit{-1.}; // optional MAX lock command argument, cm/s²
+		Command command{Command::Position};
 
 		bool valid() const
 		{
-			return position.isAllFinite() && velocity.isAllFinite() && goal.isAllFinite()
+			return command <= Command::Continue && std::isfinite(brake_limit)
+			       && position.isAllFinite() && velocity.isAllFinite() && goal.isAllFinite()
 			       && std::isfinite(wind.norm()) && std::isfinite(roll_limit) && std::isfinite(pitch_limit)
 			       && roll_limit < M_PI_2 && pitch_limit < M_PI_2;
 		}
@@ -28,6 +33,7 @@ public:
 
 	struct Output {
 		V velocity{}, acceleration{}, tilt{};
+		Command mode{Command::Position}; // next update
 	};
 
 	bool advance(const Input &in, bool airborne, double yaw, double tracker_rate, Output &out)
@@ -38,19 +44,89 @@ public:
 			return false;
 		}
 
+		if (!_started) {
+			_expected = in.velocity;
+			_started = true;
+		}
+
+		switch (in.command) {
+		case Command::Position:
+			_position = in.goal;
+			_mode = in.command;
+			break;
+
+		case Command::Velocity:
+			_velocity = in.goal;
+			_roll = in.roll_limit;
+			_pitch = in.pitch_limit;
+			_mode = in.command;
+			break;
+
+		case Command::Lock:
+		case Command::LockFast:
+			if (_mode != Command::Position) {
+				_limit = in.brake_limit > 50. ? in.brake_limit : 600.;
+
+				if (_mode != Command::Lock) {
+					const bool fast = in.command == Command::LockFast;
+					_deceleration = fast ? 600. : 0.;
+
+					if (fast) {
+						_expected.zero();
+					}
+
+					_mode = Command::Lock;
+				}
+			}
+
+			break;
+
+		case Command::Continue:
+			break;
+		}
+
 		if (!airborne) {
+			if (_mode != Command::Velocity) {
+				if (_mode == Command::Lock) {
+					_wait = 0;
+				}
+
+				_position = in.position;
+				_mode = Command::Position;
+			}
+
+			out.mode = _mode;
 			return true;
 		}
 
 		V feed{};
+		const bool speed_mode = _mode == Command::Velocity;
 
-		if (in.speed_mode) {
-			out.velocity = in.goal;
-			const V &v = in.goal.norm_squared() > in.velocity.norm_squared() ? in.velocity : in.goal;
+		if (speed_mode) {
+			out.velocity = _velocity;
+			const V &v = _velocity.norm_squared() > in.velocity.norm_squared() ? in.velocity : _velocity;
 			feed = V{-v(1), v(0)} * tracker_rate;
 
+		} else if (_mode == Command::Lock) {
+			const double length = _expected.norm();
+
+			if (length > _deceleration * dt) {
+				_wait = 0;
+				_expected -= _expected * ((1. / length) * _deceleration * dt);
+				out.velocity = _expected;
+
+			} else if (++_wait >= 400) {
+				_wait = 0;
+				_position = in.position + in.velocity * .5;
+				_mode = Command::Position;
+			}
+
+			if (_mode == Command::Lock) {
+				_deceleration = fmax(10., fmin(_limit, _deceleration + dt * 2000.));
+			}
+
 		} else {
-			const V error = in.goal - in.position;
+			const V error = _position - in.position;
 			const double r = error.norm();
 
 			if (r * r * r >= DBL_EPSILON) {
@@ -64,11 +140,17 @@ public:
 
 		const V dv = out.velocity - in.velocity;
 		const double speed = dv.norm();
-		const double gain = in.speed_mode ? 4. : 2.;
+		const double gain = speed_mode ? 4. : 2.;
 		out.acceleration = feed;
 
 		if (speed * speed >= DBL_EPSILON) {
 			out.acceleration += dv * (600. * tanh(gain * speed / 600.) / speed);
+		}
+
+		out.mode = _mode;
+
+		if (!updateExpected(out.acceleration, in.velocity, gain)) {
+			return false;
 		}
 
 		// MAX commands T3 directly, not the integrated jerk state.
@@ -85,12 +167,12 @@ public:
 		const D inverse(-_heading);
 		V body = inverse * out.acceleration;
 
-		if (in.speed_mode && in.roll_limit > 0.) {
-			const double side = g * tan(in.roll_limit);
+		if (speed_mode && _roll > 0.) {
+			const double side = g * tan(_roll);
 
-			if (in.pitch_limit > 0.) {
+			if (_pitch > 0.) {
 				const V center = D(-yaw) * feed;
-				const V limit{g * tan(in.pitch_limit), side};
+				const V limit{g * tan(_pitch), side};
 
 				for (int i = 0; i < 2; ++i) {
 					body(i) = fmax(center(i) - limit(i), fmin(center(i) + limit(i), body(i)));
@@ -121,6 +203,38 @@ private:
 		return fabs(r) > M_PI ? r - copysign(2. * M_PI, r) : r;
 	}
 
-	double _heading{};
+	// TD3_Lite filters T3 only for the *next* brake entry, not the tilt demand.
+	bool updateExpected(const V &demand, const V &velocity, double gain)
+	{
+		const V v = (demand - _filtered) * 15.;
+		const V a = (v - _rate) * 15. - _rate * 15.;
+		const V j = (a - _second) * 25. + (_rate * -15. - _second) * 15. - _second * 15.;
+		_filtered += _rate * dt;
+		_rate += _second * dt;
+		_second += j * dt;
+
+		if (_mode != Command::Lock) {
+			const double square = velocity.norm_squared();
+
+			if (square < 1.e-6) {
+				_expected.zero();
+
+			} else {
+				const double length = sqrt(square);
+				const double decel = -velocity.dot(_filtered) * (1. / length);
+				_expected = decel < 0. ? velocity : velocity * (fmax(0., length - decel / gain) / length);
+			}
+		}
+
+		return _filtered.isAllFinite() && _rate.isAllFinite() && _second.isAllFinite()
+		       && _expected.isAllFinite() && _position.isAllFinite();
+	}
+
+	static constexpr double dt = 1. / 400.;
+	V _position{}, _velocity{}, _expected{}, _filtered{}, _rate{}, _second{};
+	double _roll{-1.}, _pitch{-1.}, _limit{600.}, _deceleration{}, _heading{};
+	unsigned _wait{};
+	Command _mode{Command::Lock};
+	bool _started{};
 };
 }
