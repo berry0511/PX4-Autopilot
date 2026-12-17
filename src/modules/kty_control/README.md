@@ -622,6 +622,7 @@ The main source minimizes short-term cost with incumbent hysteresis.
 Auxiliary challengers must have span <50 and improve on the running
 long-term score by more than max(25, 30%). The transfer uses the old
 residual before clearing it on a change. Call feedback.prepare once
-with the selected peer only on Decision::correct. A missing main
-candidate while acquired is a KTY fail-closed guard, not an ARM parity
-claim. No live arbitration, hardware authority or flight qualification.
+with the selected peer only on Decision::correct. On loss with no stable local source,
+a still-valid non-wide incumbent integrates once without feedback.
+Retired incumbents and missing replacements with a stable local source
+remain KTY fail-closed guards, not ARM parity claims. No live arbitration, hardware authority or flight qualification.

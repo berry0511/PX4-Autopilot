@@ -84,6 +84,7 @@ struct VerticalSelection {
 	Decision step(const Bank &slots, NavigationErrors &nav, InertialPrediction &state, double dt, double hz)
 	{
 		Decision d{};
+		bool local_stable = false;
 
 		if (valid(slots, auxiliary) && slots[auxiliary].wide) {
 			d.long_cost = slots[auxiliary].longCost();
@@ -95,7 +96,12 @@ struct VerticalSelection {
 		for (unsigned i = 0; i < GlobalSelection::count; ++i) {
 			const auto &s = slots[i];
 
-			if (!s.valid() || !s.wide) {
+			if (!s.valid()) {
+				continue;
+			}
+
+			if (!s.wide) {
+				local_stable |= s.peer->stability.axis[2].stable;
 				continue;
 			}
 
@@ -138,11 +144,20 @@ struct VerticalSelection {
 		ticks = 0;
 
 		if (d.best < 0) {
-			// KTY guard: never dereference a missing or retired primary.
 			acquired = false;
-			primary = previous_auxiliary = -1;
+			previous_auxiliary = -1;
 			residual = 0.;
-			d.guarded = true;
+
+			// +53e6 clears acquisition; +56e6 integrates once before +56ee skips feedback.
+			if (!local_stable && valid(slots, primary) && !slots[primary].wide) {
+				nav.accumulated(2) += dt * slots[primary].peer->channel.position.rate(2);
+
+			} else {
+				// Never follow a retired slot or an invalid replacement index.
+				primary = -1;
+				d.guarded = true;
+			}
+
 			return d;
 		}
 
