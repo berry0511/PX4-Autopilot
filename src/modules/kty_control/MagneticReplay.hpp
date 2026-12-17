@@ -1,6 +1,6 @@
 #pragma once
 
-#include "ObserverSection.hpp"
+#include <cmath>
 #include "../kty_estimator/HeadingFrames.hpp"
 
 namespace kty
@@ -8,6 +8,43 @@ namespace kty
 // Offline MAX inputs only. The LP bank sees sensor-frame samples; TD4
 // sees a freshly rotated field on every successful getter, even on holds.
 struct MagneticReplay {
+	// MS_AttitudeHeading +0x664..0x7a4. Keep the fused magnetic recurrence
+	// local: reassociating the shared control filter changes its rounding.
+	struct Pole {
+		double b{}, a1{}, a2{}, x1{}, x2{}, y1{}, y2{};
+
+		void lowpass(double hz, double cutoff, double fraction)
+		{
+			const double w = tan(M_PI / (hz / cutoff));
+			const double pole = 2. * cos(M_PI * fraction);
+			const double scale = 1. / (::fma(w, pole, 1.) + w * w);
+			b = w * w * scale;
+			a1 = 2. * (w * w - 1.) * scale;
+			a2 = (::fma(w, -pole, 1.) + w * w) * scale;
+		}
+
+		void seed(double value)
+		{
+			x1 = x2 = y1 = y2 = value;
+		}
+
+		double apply(double x)
+		{
+			if (!(b > 0.)) {
+				seed(x);
+				return x;
+			}
+
+			const double sum = ::fma(2., x1, x) + x2;
+			const double y = ::fma(-a2, y2, ::fma(b, sum, -a1 * y1));
+			x2 = x1;
+			y2 = y1;
+			x1 = x;
+			y1 = y;
+			return y;
+		}
+	};
+
 	// MAX sensor axes only. PX4 vehicle_magnetometer is already in FRD.
 	struct Mount {
 		matrix::Quatd rotation{};
@@ -55,7 +92,7 @@ struct MagneticReplay {
 	}
 
 	struct Slot {
-		ObserverSection lp[3][2]{};
+		Pole lp[3][2]{};
 		matrix::Vector3d filtered{};
 		TrackingDifferentiator td{};
 		matrix::Vector3d point{}, offset{};
@@ -98,17 +135,17 @@ struct MagneticReplay {
 		void acquire(double period, const matrix::Vector3d &raw, const matrix::Vector3d &rotated)
 		{
 			const double hz = 1. / period;
-			ObserverSection poles[2]{};
+			Pole poles[2]{};
 
 			if (hz > 19.9) {
-				poles[0].lowpass<true>(hz, 10., .125);
-				poles[1].lowpass<true>(hz, 10., .375);
+				poles[0].lowpass(hz, 10., .125);
+				poles[1].lowpass(hz, 10., .375);
 			}
 
 			for (int i = 0; i < 3; ++i) {
 				for (int j = 0; j < 2; ++j) {
 					lp[i][j] = poles[j];
-					lp[i][j].subtract(-raw(i)); // seed all four delays
+					lp[i][j].seed(raw(i)); // seed all four delays
 				}
 			}
 
@@ -180,7 +217,7 @@ struct MagneticReplay {
 			s.advanced = true;
 
 			for (int j = 0; j < 3; ++j) {
-				s.filtered(j) = s.lp[j][1].apply<true>(s.lp[j][0].apply<true>(raw(j)));
+				s.filtered(j) = s.lp[j][1].apply(s.lp[j][0].apply(raw(j)));
 			}
 		}
 
