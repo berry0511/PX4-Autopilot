@@ -1,3 +1,4 @@
+#include "../../kty_estimator/GlobalFeedback.hpp"
 #include "../../kty_estimator/GlobalPvtGate.hpp"
 #include <initializer_list>
 #include "../HomeReference.hpp"
@@ -9,6 +10,42 @@ int main()
 	using namespace kty;
 	using G = GlobalSelection;
 	G::Slot slots[G::count]{};
+	{
+		NavigationErrors nav{};
+		InertialPrediction state{};
+		nav.phase = 5;
+		nav.history.push({1, {5., 6., 7.}, {8., 9., 10.}});
+		GlobalFeedback feedback({1., 2., 3.}, {4., 5., 6.}, 7., .2, nav.gains);
+		feedback.apply(state, nav, .0025);
+		assert(fabs(state.position(2) - 3.14) < 1.e-12 && fabs(state.velocity(2) - 4.6) < 1.e-12);
+		auto &entry = nav.history[nav.history.get_newest_index()];
+		assert(fabs(entry.position(2) - 10.82125) < 1.e-12 && fabs(entry.velocity(2) - 14.95) < 1.e-12);
+		assert(!nav.history[nav.history.prev(nav.history.get_newest_index())].time_us);
+
+		GlobalPvtGate gate{};
+		GlobalPvtGate::Packet packet{};
+		packet.readable = packet.available = packet.xyz = true;
+		packet.interval = packet.delay = .1;
+		packet.stamp = 123;
+		packet.position = {10., 20., 30.};
+		gate.update(123, packet);
+		GlobalErrorObserver peer{};
+		NavigationErrors::Sample past{};
+
+		for (unsigned tick = 1; tick <= 1500; ++tick) {
+			gate.observe(peer, slots[0], 1, &past, .0025, nav.gains, tick);
+		}
+
+		auto &axis = peer.stability.axis[2];
+		const double hi = axis.range[2].hi;
+		const double stored = axis.offset;
+		feedback.applyPeer(peer);
+		assert(fabs(peer.channel.previous(2) - 26.4) < 1.e-12);
+		assert(peer.channel.velocity.rate(2) == 7. && axis.range[2].hi == hi + 7.);
+		assert(axis.time == 1500 && axis.offset == stored);
+		assert(peer.channel.bounds[2].high == axis.range[1].hi);
+		slots[0] = {};
+	}
 	{
 		GlobalPvtGate gate{};
 		GlobalPvtGate::Packet p{};

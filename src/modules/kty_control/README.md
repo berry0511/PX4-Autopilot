@@ -571,3 +571,13 @@ both +56 and +88; +40 and +104 track XY and Z. Reset gate and observer
 together on receiver replacement. The offline adapter requires a delayed
 sample to offer a slot. This is not a freshness policy for live flight:
 do not replace KTY receipt, session or revocation guards with these rules.
+
+GlobalFeedback replays the normal XY and Z correction tails offline
+(MS_Position +0x63ec..64f0, +0x669c..6a1e, +0x6f98..748a). Apply once
+to the prediction and delayed history and once per GlobalErrorObserver
+peer before the next observation. Use NavigationErrors for history and
+accumulator storage only, not its separate live channels or correct()
+in the same replay. Peer delays come from GlobalPvtGate. The Z acceleration
+term changes velocity-rate bounds, not the previously captured offset.
+Requires finite, preweighted inputs, valid poles and matching IMU phase.
+No upstream weighting, bias rotation, reset branch or live authority here.
