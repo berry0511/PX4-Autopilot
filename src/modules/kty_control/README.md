@@ -826,7 +826,9 @@ specific force (cm/s²) and two timestamped ENU velocity inputs (cm/s).
 It is an offline tracking-phase companion to AttitudeReplay, not a publisher
 or a live estimator. Keep the full-rate history off the flight stack.
 Use it between predict and correct; never consume a rejected tick. Pass
-a null aid when the selected ID is negative. Reset on a new IMU epoch.
+a null aid when the selected ID is negative. On IMU restart call reset(first_accepted_imu_us)
+before alignment. Do not start the five-second clock at tilt alignment;
+that would omit the initial 3000 samples. Slot age still starts separately.
 
 Slots 6/7 reuse PositionTrack storage and PositionSelection arbitration.
 Registration seeds the stamp. The third changed receipt starts the age

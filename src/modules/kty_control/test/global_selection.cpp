@@ -42,6 +42,13 @@ int main()
 		assert(!covered && !p.locked && !p.epoch && !p.last);
 		slots[0] = {1, now + 1, true, .1, {}};
 		assert(p.update(now, .004, .5, force, slots) && !p.tracks[0].epoch);
+		p.reset(now);
+		assert(!p.update(now - 1, .004, .5, force, slots));
+		assert(!p.last && !p.locked);
+		assert(p.update(now + 3750000, .004, .5, force, slots));
+		assert(p.epoch == now && p.last == now + 3750000);
+		assert(p.gate(1., now + 7492500 - p.epoch) == 1.);
+		assert(p.gate(0., now + 8000000 - p.epoch) == 0.);
 	}
 	{
 		static replay::Grid grid{};

@@ -163,14 +163,17 @@ struct PositionReplay {
 	double pure{}, weight{};
 	AttitudeReplay::Aid aid{};
 
-	void reset()
+	// Supply the first accepted IMU timestamp when replay includes alignment.
+	// Zero is for standalone traces whose first tick defines the epoch.
+	void reset(uint64_t imu_epoch = 0)
 	{
 		history.reset();
 		gravity = {};
 		tracks[0] = {};
 		tracks[1] = {};
 		selection = {};
-		epoch = last = 0;
+		epoch = imu_epoch;
+		last = 0;
 		locked = false;
 		pure = weight = 0.;
 		aid = {};
@@ -191,7 +194,7 @@ struct PositionReplay {
 	// Publish neither a slot nor delayed data when the ring cannot cover it.
 	bool update(uint64_t now, double dt, double gain, const Vec &force_flu, const Input (&inputs)[2])
 	{
-		if (!now || now <= last || !std::isfinite(dt) || !std::isfinite(gain) ||
+		if (!now || now < epoch || now <= last || !std::isfinite(dt) || !std::isfinite(gain) ||
 		     !(dt > 0. && gain > 0. && dt * gain < 1.) || !force_flu.isAllFinite()) {
 			return false;
 		}
