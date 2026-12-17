@@ -748,7 +748,9 @@ tracking ticks pass roles.excluded to earlyMagnetic, not to the ordinary
 score selector. A missing role contributes no score. Reset both banks
 for a new replay. Do not apply this getter timeout to native PX4 reports.
 
-MagneticReplay is host/offline only. Supply a MAX getter result, its
+MagneticReplay is host/offline only. Its low-pass coefficients and feedback
+use the magnetic variant of ObserverSection (ordered fused operations); the
+default control path retains its original arithmetic. Supply a MAX getter result, its
 sample period in seconds, 10 MHz timestamps, compensated sensor axes
 and independently rotated field. Acquisition initializes the two
 10 Hz direct-form sections per axis only above 19.9 Hz; neither PX4's

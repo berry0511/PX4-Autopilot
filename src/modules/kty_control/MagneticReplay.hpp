@@ -101,8 +101,8 @@ struct MagneticReplay {
 			ObserverSection poles[2]{};
 
 			if (hz > 19.9) {
-				poles[0].lowpass(hz, 10., .125);
-				poles[1].lowpass(hz, 10., .375);
+				poles[0].lowpass<true>(hz, 10., .125);
+				poles[1].lowpass<true>(hz, 10., .375);
 			}
 
 			for (int i = 0; i < 3; ++i) {
@@ -180,7 +180,7 @@ struct MagneticReplay {
 			s.advanced = true;
 
 			for (int j = 0; j < 3; ++j) {
-				s.filtered(j) = s.lp[j][1].apply(s.lp[j][0].apply(raw(j)));
+				s.filtered(j) = s.lp[j][1].apply<true>(s.lp[j][0].apply<true>(raw(j)));
 			}
 		}
 

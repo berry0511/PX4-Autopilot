@@ -14,6 +14,19 @@ int main()
 {
 	using namespace kty;
 	{
+		// ARM MS_AttitudeHeading +0x664..0x7b4, 50 Hz, both poles.
+		static MagneticReplay bank{};
+		const double ref[] = {-0x1.851eb851eb853p-3, -0x1.7115eb6c2f885p-3, -0x1.fa7d6a465aaf2p-4,
+				      0x1.60de924aa4e6dp-6, 0x1.f612e42d0a541p-3
+				     };
+
+		for (unsigned i = 1; i <= 5; ++i) {
+			const matrix::Vector3d v{.21 * i - .4, .2, .3};
+			assert(bank.update(0, 100 * i, 100 * i, true, false, .02, .004, .5, v, v));
+			assert(bank.slots[0].filtered(0) == ref[i - 1]);
+		}
+	}
+	{
 		MagneticReplay::Mount mount{};
 		const matrix::Quatf zero{0.f, 0.f, 0.f, 0.f};
 		assert(!mount.configure(0.f, 0.f, zero));
