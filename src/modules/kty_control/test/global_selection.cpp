@@ -15,6 +15,31 @@ int main()
 	using G = GlobalSelection;
 	G::Slot slots[G::count]{};
 	{
+		static GyroHistory history;
+		matrix::Quatd out{};
+		HeadingFrames frames{};
+		assert(!NavigationCycle::delayedMax(history, 0., 800., frames, {}, out));
+		assert(out(0) == 1. && out(3) == 0.);
+		const matrix::Quatf raw{.8f, .6f, 0.f, 0.f};
+		history.push(1, raw);
+		history.push(2, raw);
+		history.push(3, {});
+		history.push(4, {});
+		frames.absolute = HeadingFrames::up(.35);
+		frames.correction = HeadingFrames::up(-.14);
+		const matrix::Quatd tilt{.8, 0., .6, 0.};
+		assert(NavigationCycle::delayedMax(history, .0025, 800., frames, tilt, out));
+		const auto ned = frames.attitude(tilt * matrix::Quatd{raw(0), raw(1), 0., 0.});
+
+		for (int i = 0; i < 3; ++i) {
+			matrix::Vector3d frd{};
+			frd(i) = 1.;
+			const auto v = ned.rotateVector(frd);
+			const matrix::Vector3d enu{v(1), v(0), -v(2)};
+			assert((out.rotateVector({frd(0), -frd(1), -frd(2)}) - enu).norm() < 1.e-12);
+		}
+	}
+	{
 		NavigationCycle cycle{};
 		NavigationErrors nav{};
 		InertialPrediction state{};

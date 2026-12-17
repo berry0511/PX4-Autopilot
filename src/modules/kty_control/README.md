@@ -669,3 +669,11 @@ performs Z then XY then one store and retires the borrowed slot pointers.
 Omitted slots cannot vote; process loss through the gate to reset peers.
 Use positive finite rates, monotonic accepted ticks and reset the cycle
 with the observer bank and history on epoch changes. No live authority.
+
+NavigationCycle::stepPx4 is the offline KTY-frame alternative to step,
+not a second pass. It uses current HeadingFrames and tilt alignment with
+the delayed FRD integral as in KtyEstimator; only a successful query
+is converted to FLU-to-ENU (same convention as KtyControl::compute).
+The native gz bridge reverse transform is tied to simulator types and
+is not linked or queried. State and packets remain ENU cm; body_bias
+remains MAX FLU. No bias injection or runtime publication is enabled.
