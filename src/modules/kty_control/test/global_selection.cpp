@@ -1,3 +1,4 @@
+#include "../PositionReplay.hpp"
 #include "../AttitudeReplay.hpp"
 #include "../HeadingReplay.hpp"
 #include "../../kty_estimator/NavigationCycle.hpp"
@@ -14,6 +15,34 @@
 int main()
 {
 	using namespace kty;
+	{
+		static PositionReplay p{};
+		const matrix::Vector3d force{0., 0., 980.665};
+		PositionReplay::Input slots[2]{{1, 1, true, .1, {}}, {1, 1, false, .1, {}}};
+		assert(p.gate(1., 5000000) == 1. && p.gate(0., 5000000) == .5);
+		assert(p.gate(1., 5000001) == 1. && p.gate(0., 5000002) == 0.);
+		p.reset();
+		uint64_t now = 10000000;
+		for (unsigned i = 0; i <= 1951; ++i, now += 4000) {
+			slots[0].receipt = slots[1].receipt = 1 + i / 25;
+			assert(p.update(now, .004, .5, force, slots));
+			assert(p.tracks[0].health.mature == (i > 1950));
+			assert(p.selection.selected.id == (i > 1950 ? 6 : -1));
+		}
+		slots[0] = {};
+		assert(!p.update(now - 4000, .004, .5, force, slots));
+		assert(p.selection.selected.id == 6);
+		assert(p.update(now, .004, .5, force, slots) && p.selection.selected.id == 7);
+		slots[1] = {};
+		assert(p.update(now + 4000, .004, .5, force, slots) && p.selection.selected.id == -1);
+		assert(p.aid.delayed_flu.norm() == 0.);
+		p.reset();
+		bool covered = true;
+		p.history.read(0., 250., covered);
+		assert(!covered && !p.locked && !p.epoch && !p.last);
+		slots[0] = {1, now + 1, true, .1, {}};
+		assert(p.update(now, .004, .5, force, slots) && !p.tracks[0].epoch);
+	}
 	{
 		static replay::Grid grid{};
 

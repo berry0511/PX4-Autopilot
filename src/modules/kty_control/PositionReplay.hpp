@@ -1,0 +1,233 @@
+#pragma once
+#include "../kty_estimator/PositionSelection.hpp"
+#include "../kty_estimator/PositionTrack.hpp"
+#include "AttitudeReplay.hpp"
+
+namespace kty
+{
+// Tracking-phase ground replay. The native PositionTrack state and ring
+// layout are shared; the arithmetic is deliberately isolated from live code.
+struct PositionReplay {
+	using Vec = matrix::Vector3d;
+	static constexpr int first = 6;
+	struct Input {
+		uint64_t session{}, receipt{};
+		bool xyz{};
+		double delay{};
+		Vec velocity_enu{};
+	};
+
+	static void bounds(double alpha, double value, double &lo, double &hi)
+	{
+		lo = value < lo ? value : ::fma(alpha, value - lo, lo);
+		hi = value > hi ? value : ::fma(alpha, value - hi, hi);
+	}
+	struct Gravity {
+		Vec last{}, low{}, high{};
+		double span{}, length_min{-10.}, length_max{10.};
+		bool initialized{};
+		double update(const matrix::Vector3d &error, double length_cm_s2, double dt, double frequency)
+		{
+			if (!(length_cm_s2 > 0.7 * 980.665)) {
+				return -1000.;
+			}
+
+			const double alpha = 0.8 * dt;
+			if (!initialized) {
+				last = error;
+				initialized = true;
+			}
+
+			const auto rate = (error - last) * frequency;
+			last = error;
+
+			for (int i = 0; i < 3; ++i) {
+				bounds(alpha, rate(i), low(i), high(i));
+			}
+
+			const double width = sqrt(replay::dot(high - low, high - low));
+			const double change = frequency * (width - span);
+			span = width;
+			bounds(alpha, length_cm_s2 - 980.665, length_min, length_max);
+			const double a = change * (180. / M_PI) * 5.;
+			const double b = width * (180. / M_PI) * 5.;
+			const double c = length_max - length_min;
+			return 1. - (::fma(c, c, ::fma(b, b, a * a)));
+		}
+	};
+	struct Track : PositionTrack {
+		// Two rounded divisions, not a multiplication by a folded reciprocal.
+		static double divide(double a, double b)
+		{
+			volatile double divisor = b;
+			volatile double result = a / divisor;
+			return result;
+		}
+		void advance(uint64_t now, double dt, double gain, uint64_t session, uint64_t receipt, bool vertical,
+			     double target, const matrix::Vector3d &velocity)
+		{
+			if (!session || !receipt || receipt < session || receipt > now || !velocity.isAllFinite() ||
+			    !(dt > 0. && gain > 0. && target >= 0.) || !std::isfinite(target)) {
+				*this = {};
+				return;
+			}
+
+			if (session != epoch || vertical != xyz || receipt < stamp || now < started) {
+				*this = {};
+				epoch = session;
+				xyz = vertical;
+				started = now;
+				stamp = receipt;
+				delay = target;
+				return;
+			}
+
+			delay = ::fma(.1 * dt, target - delay, delay);
+			acceleration.zero();
+
+			if (receipt != stamp) {
+				if (count) {
+					// Impulse per IMU tick, not a finite difference at GNSS frequency.
+					acceleration = (velocity - previous) * (1. / dt);
+				}
+
+				previous = velocity;
+				stamp = receipt;
+
+				if (count < 3) {
+					++count;
+					started = now;
+					return;
+				}
+			}
+
+			if (count < 3) {
+				return;
+			}
+
+			if (!xyz) {
+				acceleration(2) = 0.;
+			}
+
+			const double p = now - started < 3000000ULL ? 3. * gain : gain;
+			if (!(dt * p < 1.)) {
+				*this = {};
+				return;
+			}
+			if (!replay::advance(td, acceleration, dt, p)) {
+				*this = {};
+				return;
+			}
+
+			group = xyz ? 3 : 2;
+		}
+
+		void assess(const AccMidHistory &history, uint64_t now, double dt)
+		{
+			auto &h = health;
+			const auto age = now - started;
+			const double hz = 1. / dt;
+			const Vec mid = history.read(delay, hz, h.covered);
+			const Vec reference = td.value + Vec{0., 0., 980.665};
+			const double a = sqrt(replay::dot(mid, mid)), b = sqrt(replay::dot(reference, reference));
+			const double difference = a - b;
+			h.score = -1000.;
+			h.mature = age > 7500000ULL;
+			if (age < 3000000ULL) {
+				h.minimum = h.maximum = difference;
+				return;
+			}
+			const double alpha = .8 * dt;
+			bounds(alpha, difference, h.minimum, h.maximum);
+			if (!h.mature) {
+				return;
+			}
+			const Vec error = directionError(mid, reference);
+			const Vec rate = (error - h.last) * hz;
+			h.last = error;
+			for (int j = 0; j < 3; j++) {
+				bounds(alpha, rate(j), h.low(j), h.high(j));
+			}
+			const double width = fabs(h.maximum - h.minimum) * .3;
+			const double ratio = a > 10. && b > 10. ? divide(divide(difference, fmin(a, b)), .3) : 100.;
+			h.score = 1. - (width * width + ratio * ratio);
+		}
+	};
+
+	AccMidHistory history{};
+	Gravity gravity{};
+	Track tracks[2]{};
+	PositionSelection selection{};
+	uint64_t epoch{}, last{};
+	bool locked{};
+	double pure{}, weight{};
+	AttitudeReplay::Aid aid{};
+
+	void reset()
+	{
+		history.reset();
+		gravity = {};
+		tracks[0] = {};
+		tracks[1] = {};
+		selection = {};
+		epoch = last = 0;
+		locked = false;
+		pure = weight = 0.;
+		aid = {};
+	}
+
+	// Positive scores arm the latch only after five seconds. Once latched,
+	// loss of a positive score blocks correction instead of restoring half gain.
+	double gate(double score, uint64_t elapsed)
+	{
+		if (score > 0.) {
+			locked = locked || elapsed > 5000000ULL;
+			return score;
+		}
+		return locked ? 0. : .5;
+	}
+
+	// Call once per accepted IMU prediction. Input receipt zero means absent.
+	// Publish neither a slot nor delayed data when the ring cannot cover it.
+	bool update(uint64_t now, double dt, double gain, const Vec &force_flu, const Input (&inputs)[2])
+	{
+		if (!now || now <= last || !std::isfinite(dt) || !std::isfinite(gain) ||
+		     !(dt > 0. && gain > 0. && dt * gain < 1.) || !force_flu.isAllFinite()) {
+			return false;
+		}
+		if (!epoch) {
+			epoch = now;
+		}
+		last = now;
+		history.push(force_flu);
+		const Vec error = AttitudeReplay::direction(force_flu, {0., 0., 1.}, -force_flu, true);
+		pure = gravity.update(error, sqrt(replay::dot(force_flu, force_flu)), dt, 1. / dt);
+		PositionSelection::Round round(selection.selected.id, pure);
+		for (int j = 0; j < 2; j++) {
+			const auto &r = inputs[j];
+			auto &t = tracks[j];
+			t.advance(now, dt, gain, r.session, r.receipt, r.xyz, r.delay, r.velocity_enu);
+			if (!t.epoch) {
+				continue;
+			}
+			t.assess(history, now, dt);
+			if (t.group && t.health.covered && t.health.mature) {
+				round.offer(first + j, t.group, t.health.score);
+			}
+		}
+		selection.update(round);
+		weight = gate(selection.selected.score, now - epoch);
+		aid = {};
+		if (selection.selected.id >= 0) {
+			const auto &t = tracks[selection.selected.id - first];
+			bool covered = false;
+			aid.delayed_flu = history.read(t.delay, 1. / dt, covered);
+			if (!covered) {
+				return false;
+			}
+			aid.acceleration_enu = t.td.value;
+		}
+		return true;
+	}
+};
+} // namespace kty

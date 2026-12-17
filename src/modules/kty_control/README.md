@@ -818,3 +818,21 @@ operation order of GyroIntegral +44c or MS_Attitude +3cd0. The offline
 adapter reuses TiltCorrection for unaided steps and ReplayMath for fused sums. It
 does not select position sources, infer flight state, initialize alignment,
 publish attitude or replace the running estimator.
+
+### Ground position replay
+
+PositionReplay.hpp consumes accepted IMU ticks (microseconds), filtered FLU
+specific force (cm/s²) and two timestamped ENU velocity inputs (cm/s).
+It is an offline tracking-phase companion to AttitudeReplay, not a publisher
+or a live estimator. Keep the full-rate history off the flight stack.
+Use it between predict and correct; never consume a rejected tick. Pass
+a null aid when the selected ID is negative. Reset on a new IMU epoch.
+
+Slots 6/7 reuse PositionTrack storage and PositionSelection arbitration.
+Registration seeds the stamp. The third changed receipt starts the age
+clock. Velocity changes are impulses at the IMU rate; held reports continue
+TD4 with zero input. The initial gain ends at 3 s; eligibility requires
+age strictly above 7.5 s and real history coverage. A positive score after
+5 s latches suppression of nonpositive corrections. Keep the explicit FMA
+envelopes and separately rounded divisions for ARM replay; these are not
+a change to production floating-point flags. No truth or EKF2 input.
