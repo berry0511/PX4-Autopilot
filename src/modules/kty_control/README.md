@@ -30,3 +30,18 @@ Output gain clipping does not clip the tracker. Invalid order, nonfinite
 arithmetic or input outside the diagnostic domain invalidates the observer
 until reset. These guards are KTY policy. No timing/authorization adapter,
 automatic hover command, or claims of physical identification.
+
+RateObserver.hpp: one ordinary multirotor rate axis, second-order filters,
+fixed zero/one/two notch snapshot. Use Profile{} for roll or pitch and
+Profile::yaw(hz) for yaw (MultiRotor_Init uses one tick, not T2). Rate
+in rad/s. Return the completed axis allocation in MAX model units and
+the effective battery/density scale together after correction; repeat the
+held pair on divider ticks. The rate prediction uses previous power,
+then the new scaled input changes power. Zero the disturbance derivative
+on ground, not the residual or filtered state. Never use normalized PX4
+torque directly. Caller still owes the scale calculation, freshness,
+flight state and allocation identity. Neither the FFT selector nor
+in-flight notch changes, other orders or helicopter dynamics are covered.
+ObserverSection shares double direct-form histories with VerticalObserver.
+PX4 NotchFilter and LowPassFilter2p use float coefficients and do not
+expose the four-delay residual shift. No observer is linked into flight.

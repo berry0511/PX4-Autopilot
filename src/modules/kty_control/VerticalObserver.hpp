@@ -1,6 +1,6 @@
 #pragma once
 
-#include <cmath>
+#include "ObserverSection.hpp"
 
 namespace kty
 {
@@ -28,17 +28,7 @@ public:
 		_drive = initial;
 		_gain = initial > .1 ? gravity / initial : 10.;
 		_model = _gain < 10. ? 10. : _gain;
-		_filter = cutoff > .0001;
-
-		if (_filter) {
-			const double w = tan(M_PI / (hz / cutoff));
-			const double damp = 2. * cos(M_PI / 4.) * w;
-			const double scale = 1. / (1. + damp + w * w);
-			_b = w * w * scale;
-			_a1 = 2. * (w * w - 1.) * scale;
-			_a2 = (1. - damp + w * w) * scale;
-		}
-
+		_filter.lowpass(hz, cutoff);
 		_ready = true;
 		return true;
 	}
@@ -72,11 +62,7 @@ public:
 		_model = _gain < 10. ? 10. : (_gain > 1000. ? 1000. : _gain);
 		const double force = _drive * _model * _cosine;
 		const double residual = measured - force;
-		const double filtered = _filter ? _b * (residual + 2. * _x1 + _x2) - _a1 * _y1 - _a2 * _y2 : residual;
-		_x2 = _filter ? _x1 : residual;
-		_y2 = _filter ? _y1 : filtered;
-		_x1 = residual;
-		_y1 = filtered;
+		const double filtered = _filter.apply(residual);
 		const double estimate = force + filtered - gravity;
 
 		if (!std::isfinite(estimate)) {
@@ -111,7 +97,7 @@ private:
 	static constexpr double gravity = 980.665;
 	double _dt{}, _p{}, _alpha{}, _drive{}, _cosine{1.};
 	double _gain{}, _rate{}, _second{}, _third{}, _model{};
-	double _b{}, _a1{}, _a2{}, _x1{}, _x2{}, _y1{}, _y2{};
-	bool _ready{}, _pending{}, _filter{};
+	ObserverSection _filter{};
+	bool _ready{}, _pending{};
 };
 }
