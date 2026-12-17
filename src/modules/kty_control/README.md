@@ -249,3 +249,17 @@ Historical ticks and missed allocation slots are separate counters. They
 cannot publish a timestamped motor frame or count as live service. The
 stored feedback is the numerical plant's allocation, NOT applied thrust.
 This is not an actuator hold or a recovery policy for enabled outputs.
+
+## Live shadow receipt (-o, SITL only)
+
+kty_control_receipt records the exact IMU, attitude and local position
+passed to a live allocation, only after publishing its all-NaN marker.
+No history-only tick, interruption marker or failed marker gets a receipt.
+Join marker_timestamp and imu.timestamp_sample to the motor message's
+timestamp and timestamp_sample. Compare the full sequence starting at 1
+to shadow allocations after stopping the estimator, and require zero
+receipt errors. Do not infer completeness from ULog dropout counts.
+Independent latest-only topics cannot preserve this input set atomically.
+The history queue is for suppressed estimator ticks and must not accept
+live samples. The receipt queue is diagnostic only: no feedback into the
+loop, retry, arming permission, or proof that the ESC consumed a command.

@@ -127,6 +127,7 @@ set(msg_files
 	IridiumsbdStatus.msg
 	IrlockReport.msg
 	KtyControlHistory.msg
+	KtyControlReceipt.msg
 	KtyGnssBaseline.msg
 	KtyGnssPvt.msg
 	KtyImu.msg

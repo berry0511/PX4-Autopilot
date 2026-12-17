@@ -3,6 +3,7 @@
 #include <cstring>
 #include <uORB/Publication.hpp>
 #include <uORB/topics/kty_control_history.h>
+#include <uORB/topics/kty_control_receipt.h>
 #include <uORB/topics/vehicle_local_position.h>
 #include <drivers/drv_hrt.h>
 #include <lib/perf/perf_counter.h>
@@ -19,6 +20,7 @@ public:
 	KtyControl() : ScheduledWorkItem(MODULE_NAME, px4::wq_configurations::INS2) {}
 	~KtyControl() override
 	{
+		perf_free(_receipt_errors);
 		perf_free(_historical);
 		perf_free(_missed);
 		perf_free(_mapped);
@@ -55,6 +57,10 @@ public:
 			p->_nav = nav;
 			p->_detect = detect;
 
+			if (stop) {
+				p->_receipts.advertise();
+			}
+
 			if ((nav ? p->_local : p->_att).registerCallback()) {
 				p->ScheduleNow();
 				return PX4_OK;
@@ -76,6 +82,10 @@ public:
 			perf_print_counter(_mapped);
 			perf_print_counter(_historical);
 			perf_print_counter(_missed);
+		}
+
+		if (_stop) {
+			perf_print_counter(_receipt_errors);
 		}
 
 		perf_print_counter(_ticks);
@@ -110,7 +120,7 @@ public:
 	static int unknown(int, char **) { usage(nullptr); return PX4_ERROR; }
 
 private:
-	bool publishStop(uint64_t sample)
+	bool publishStop(uint64_t sample, uint64_t *marker_time = nullptr)
 	{
 		actuator_motors_s stop{};
 		stop.timestamp = hrt_absolute_time();
@@ -124,7 +134,15 @@ private:
 			value = NAN;
 		}
 
-		return _motors.publish(stop);
+		if (!_motors.publish(stop)) {
+			return false;
+		}
+
+		if (marker_time) {
+			*marker_time = stop.timestamp;
+		}
+
+		return true;
 	}
 
 	void interrupt()
@@ -351,10 +369,27 @@ private:
 					return;
 				}
 
-				if (_stop && !publishStop(frame.timestamp_sample)) {
-					interrupt();
-					perf_count(_rejects);
-					return;
+				if (_stop) {
+					uint64_t marker_time{};
+
+					if (!publishStop(frame.timestamp_sample, &marker_time)) {
+						interrupt();
+						perf_count(_rejects);
+						return;
+					}
+
+					// Capture the actual validated inputs, never a later topic read.
+					kty_control_receipt_s receipt{};
+					receipt.timestamp = hrt_absolute_time();
+					receipt.marker_timestamp = marker_time;
+					receipt.sequence = ++_receipt_sequence;
+					receipt.imu = imu;
+					receipt.attitude = a;
+					receipt.local = l;
+
+					if (!_receipts.publish(receipt)) {
+						perf_count(_receipt_errors);
+					}
 				}
 
 				perf_count(_mapped);
@@ -380,6 +415,9 @@ private:
 	bool _history_ready{};
 	bool _nav{}, _detect{}, _x500{}, _stop{};
 	uORB::Publication<actuator_motors_s> _motors{ORB_ID(kty_actuator_motors)};
+	uORB::Publication<kty_control_receipt_s> _receipts{ORB_ID(kty_control_receipt)};
+	uint32_t _receipt_sequence{};
+	perf_counter_t _receipt_errors{perf_alloc(PC_COUNT, "shadow receipt errors")};
 	uORB::Subscription _history{ORB_ID(kty_control_history)};
 	perf_counter_t _historical{perf_alloc(PC_COUNT, "shadow history")};
 	perf_counter_t _missed{perf_alloc(PC_COUNT, "shadow missed allocations")};
