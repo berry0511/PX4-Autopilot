@@ -1,4 +1,6 @@
 #include "QuadRateLoop.hpp"
+#include <cstring>
+#include <uORB/topics/vehicle_local_position.h>
 #include <drivers/drv_hrt.h>
 #include <lib/perf/perf_counter.h>
 #include <px4_platform_common/module.h>
@@ -18,11 +20,16 @@ public:
 		perf_free(_allocations);
 		perf_free(_rejects);
 		perf_free(_breaks);
+		perf_free(_seeds);
+		perf_free(_holds);
+		perf_free(_invalid_nav);
 	}
 
-	static int spawn(int argc, char **)
+	static int spawn(int argc, char **argv)
 	{
-		if (argc != 1) {
+		const bool nav = argc == 2 && strcmp(argv[1], "-n") == 0;
+
+		if (!nav && argc != 1) {
 			return PX4_ERROR;
 		}
 
@@ -32,7 +39,9 @@ public:
 			desc.object.store(p);
 			desc.task_id = task_id_is_work_queue;
 
-			if (p->_att.registerCallback()) {
+			p->_nav = nav;
+
+			if ((nav ? p->_local : p->_att).registerCallback()) {
 				p->ScheduleNow();
 				return PX4_OK;
 			}
@@ -52,6 +61,14 @@ public:
 		perf_print_counter(_allocations);
 		perf_print_counter(_rejects);
 		perf_print_counter(_breaks);
+
+		if (_nav) {
+			PX4_INFO("numerical hold fixture; no flight authority");
+			perf_print_counter(_seeds);
+			perf_print_counter(_holds);
+			perf_print_counter(_invalid_nav);
+		}
+
 		return 0;
 	}
 
@@ -59,6 +76,7 @@ public:
 	{
 		PRINT_MODULE_USAGE_NAME("kty_control", "controller");
 		PRINT_MODULE_USAGE_COMMAND("start");
+		PRINT_MODULE_USAGE_PARAM_FLAG('n', "Synchronous navigation hold replay, no outputs", true);
 		PRINT_MODULE_USAGE_DEFAULT_COMMANDS();
 		return 0;
 	}
@@ -72,13 +90,15 @@ private:
 			perf_count(_breaks);
 			_last = {};
 			_trace = {};
+			_anchor = {};
+			_yaw_goal = 0.;
 		}
 	}
 
 	void Run() override
 	{
 		if (should_exit()) {
-			_att.unregisterCallback();
+			(_nav ? _local : _att).unregisterCallback();
 			ScheduleClear();
 			exit_and_cleanup(desc);
 			return;
@@ -87,11 +107,23 @@ private:
 		ScheduleDelayed(10000);
 		vehicle_attitude_s a{};
 
-		if (!_att.update(&a)) {
+		vehicle_local_position_s l{};
+
+		// NavigationOutput publishes attitude first, then local position.
+		if (!(_nav ? _local.update(&l) : _att.update(&a))) {
 			if (_last.timestamp_sample && hrt_elapsed_time(&_last.timestamp_sample) > 10000) {
 				interrupt();
 			}
 
+			return;
+		}
+
+		if (_nav && (!_att.copy(&a) || a.timestamp_sample != l.timestamp_sample || a.timestamp != l.timestamp
+			     || !l.xy_valid || !l.v_xy_valid || !l.z_valid || !l.v_z_valid
+			     || !PX4_ISFINITE(l.x) || !PX4_ISFINITE(l.y) || !PX4_ISFINITE(l.z)
+			     || !PX4_ISFINITE(l.vx) || !PX4_ISFINITE(l.vy) || !PX4_ISFINITE(l.vz) || !PX4_ISFINITE(l.az))) {
+			interrupt();
+			perf_count(_invalid_nav);
 			return;
 		}
 
@@ -115,6 +147,13 @@ private:
 			interrupt();
 		}
 
+		if (_nav && _last.timestamp_sample && (l.ref_timestamp != _anchor.ref_timestamp
+				|| l.xy_reset_counter != _anchor.xy_reset_counter || l.z_reset_counter != _anchor.z_reset_counter
+				|| l.vxy_reset_counter != _anchor.vxy_reset_counter || l.vz_reset_counter != _anchor.vz_reset_counter
+				|| l.heading_reset_counter != _anchor.heading_reset_counter)) {
+			interrupt();
+		}
+
 		q.normalize();
 		// NED/FRD to ENU/FLU; remove left yaw twist before passing tilt to the tracker.
 		const matrix::Quatd aligned = matrix::Quatd{matrix::Euler<double>{0., 0., M_PI / 2.}}
@@ -131,7 +170,32 @@ private:
 		t.angles(2) = t.yaw = yaw;
 		t.gain_scale = 1.;
 
-		if ((!_last.timestamp_sample && !_loop.reset(true)) || !_loop.stepAngles(s, t, _trace)) {
+		kty::HorizontalControl::Input xy{};
+		kty::HeightControl::Input z{};
+
+		if (_nav) {
+			if (!_last.timestamp_sample) {
+				_anchor = l;
+				_yaw_goal = yaw;
+			}
+
+			xy.position = {100. * l.y, 100. * l.x};
+			xy.velocity = {100. * l.vy, 100. * l.vx};
+			xy.goal = {100. * _anchor.y, 100. * _anchor.x};
+			z.position = -100. * l.z;
+			z.velocity = -100. * l.vz;
+			z.acceleration = -100. * l.az;
+			z.goal = z.home = -100. * _anchor.z;
+			t.angles(2) = _yaw_goal;
+
+			// Exercise the numerical airborne branch only after one ground allocation.
+			// Not a flight-state estimate: this module has no publishers.
+			s.airborne = _trace.allocation_time != 0;
+			t.pre_rp = t.pre_yaw = s.airborne;
+		}
+
+		if ((!_last.timestamp_sample && !_loop.reset(true, _nav, _nav))
+		    || !_loop.stepAngles(s, t, _trace, _nav ? &z : nullptr, _nav ? &xy : nullptr)) {
 			interrupt();
 			perf_count(_rejects);
 			return;
@@ -143,15 +207,26 @@ private:
 
 		if (_trace.allocation_time == stamp) {
 			perf_count(_allocations);
+
+			if (_nav) {
+				perf_count(s.airborne ? _holds : _seeds);
+			}
 		}
 	}
 
 	uORB::SubscriptionCallbackWorkItem _att{this, ORB_ID(estimator_attitude)};
+	uORB::SubscriptionCallbackWorkItem _local{this, ORB_ID(estimator_local_position)};
+	vehicle_local_position_s _anchor{};
+	double _yaw_goal{};
+	bool _nav{};
 	uORB::Subscription _imu{ORB_ID(vehicle_imu)};
 	vehicle_imu_s _last{};
 	uint8_t _epoch{};
 	kty::QuadRateLoop _loop{};
 	kty::QuadRateLoop::Trace _trace{};
+	perf_counter_t _seeds{perf_alloc(PC_COUNT, "nav seeds")};
+	perf_counter_t _holds{perf_alloc(PC_COUNT, "nav holds")};
+	perf_counter_t _invalid_nav{perf_alloc(PC_COUNT, "nav invalid")};
 	perf_counter_t _ticks{perf_alloc(PC_COUNT, "shadow ticks")};
 	perf_counter_t _allocations{perf_alloc(PC_COUNT, "shadow allocations")};
 	perf_counter_t _rejects{perf_alloc(PC_COUNT, "shadow rejects")};

@@ -147,3 +147,19 @@ Velocity goals are post-command-layer ENU; negative limits disable clamps.
 No live mode or actuator interface. test/position_loop.cpp couples all axes
 to an ideal lag model with instantaneous state measurements; it is not
 flight, estimator validation or evidence of general load adaptation.
+
+## SITL navigation fixture
+
+Manual kty_control start -n uses the existing estimator_local_position
+callback after estimator_attitude publication. Require matched timestamps,
+four valid position/velocity flags, finite NED data including az and the
+same strict 800 Hz IMU contract. Convert to ENU centimetres. Capture the
+first valid pose as hold reference; after one ground allocation exercise
+the numerical airborne branches with this fixed goal and zero wind input.
+nav holds counts completed calculations, not successful station keeping.
+The vehicle remains disarmed. No publication, actuator access, flight
+state inference or authority: heading_good_for_control is still false.
+Local az is a velocity derivative, not a validated equivalent of MAX's
+control acceleration getter. No estimator reset, origin change, missing
+sample or invalid interval may carry an old reference into the next run.
+The no-argument ground-only mode remains independent of position validity.
