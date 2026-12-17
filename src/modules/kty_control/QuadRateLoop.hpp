@@ -88,6 +88,8 @@ public:
 		return advance(s, target, nullptr, out);
 	}
 
+	double yawTrackError() const { return _ready && _angle_mode && _stamp ? _tracker.yawTrackError() : static_cast<double>(NAN); }
+
 	bool stepAngles(const Sample &s, const AngleTarget &angles, Trace &out, const HeightControl::Input *height = nullptr,
 			 const HorizontalControl::Input *horizontal = nullptr)
 	{

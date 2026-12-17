@@ -448,7 +448,7 @@ Throttle and yaw both <25 request on sample 16. With RC absent the counters
 pause. A request ends this offline mode instance; no arming or motor action.
 
 Pass only initialized events after routing. Command 0 means no event.
-For 93 and 112 duplicate identity includes the four source/frame bytes,
+For 93, 112 and 115 duplicate identity includes the four source/frame bytes,
 command and all 16 double representations. Relative delay counts the
 admission tick; negative 112 remains pending. Negative 93 uses sampled
 RTC seconds of day (not boot time), comparing only seconds or minutes
@@ -461,3 +461,20 @@ only on dispatch_target. Global decoding, other navigation and inflight
 commands, ACKs and mode authority are not implemented here.
 References: M32_PosCtrl.cpp 148–149,376–380,1318–1345; FlightMode_OffBoard.cpp
 75–235,509–511,625–639; NavCmdProcess.cpp 1585–1665,1680–1701,2132–2146.
+
+Offline CONDITION_YAW (115). Call Output::apply on fresh Continue inputs;
+supply airframe yaw and alignment at admission. The first mode tick issues
+one angle setter; subsequent ticks read QuadRateLoop::yawTrackError()
+from the preceding allocation. Invalid feedback ends the probe command
+with InvalidYaw, not success. Both XY and Z lock throughout when ready.
+
+MAX NavCmdProcess.cpp:1716–1763 and Objects/navcmdprocess.o differ from
+standard message semantics. With parameter 4 zero use (90 - parameter 1)
+degrees converted to radians. Otherwise parameter 4 itself is the relative
+radian offset, negated if parameter 3 is positive. Parameter 2 is unused.
+Do not substitute PX4 mission behavior. Ctrl_Attitude.cpp:1148–1163,
+1218–1229,1270–1276 and AC_Math.hpp:71–80 take abs before modulo and
+subtract a full turn for a remainder above pi. A negative result passes
+the strict <0.01 test even near the opposite heading. Finished means
+only that the reference handler exited, not that physical heading was
+reached. This behavior is for offline comparison, never live authorization.

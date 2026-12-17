@@ -226,6 +226,20 @@ private:
 	bool _rate_step{};
 
 public:
+	// MAX takes the absolute difference before wrapping, not after.
+	static double trackError(double tracker, double target)
+	{
+		const double turns = fabs(tracker - target) / (2. * M_PI);
+
+		if (!(turns < 2147483648.)) {
+			return NAN;
+		}
+
+		const double wrapped = (turns - trunc(turns)) * (2. * M_PI);
+		return wrapped > M_PI ? wrapped - 2. * M_PI : wrapped;
+	}
+
+	double yawTrackError() const { return trackError(_yaw.value, _hold); }
 	double yawRate() const { return _yaw.first; }
 
 	struct Output {
