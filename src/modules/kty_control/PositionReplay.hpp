@@ -160,11 +160,13 @@ struct PositionReplay {
 	PositionSelection selection{};
 	uint64_t epoch{}, last{};
 	bool locked{};
-	// Post-alignment MS_Status only. Never use as PX4 navigation validity.
-	enum class Phase : uint16_t { inactive = 0, aligned = 20000, scanned = 30000, ready = 50000 };
+	// Offline initialization and MS_Status only. Never use as PX4 navigation validity.
+	enum class Phase : uint16_t { inactive = 0, transfer = 3000, aligned = 20000, scanned = 30000, ready = 50000 };
 	Phase phase{Phase::inactive};
 	bool referenceReady() const { return phase == Phase::ready; }
 
+	uint16_t transfer_count{};
+	bool ins_fixed{};
 	bool reference_clock{};
 	uint64_t last_error{};
 	double pure{}, weight{};
@@ -183,6 +185,8 @@ struct PositionReplay {
 		last = 0;
 		locked = reference_clock = false;
 		phase = Phase::inactive;
+		transfer_count = 0;
+		ins_fixed = false;
 		last_error = 0;
 		pure = weight = 0.;
 		aid = {};
@@ -195,6 +199,51 @@ struct PositionReplay {
 		reset();
 		reference_clock = true;
 		phase = Phase::aligned;
+	}
+
+	// Only for a registered INS, at entry to the optional transfer branch.
+	void resetTransfer()
+	{
+		resetReference();
+		phase = Phase::transfer;
+		transfer_count = 3000;
+	}
+
+	// MS_Attitude +53a8. Use the selected position slot and score, not
+	// the INS registration index. Quaternions are in the MAX native basis.
+	bool transferStep(bool readable, uint64_t stamp, int slot, double score, const replay::Q &ins,
+			  const replay::Q &integral, replay::Q &correction)
+	{
+		if (phase != Phase::transfer) {
+			return false;
+		}
+
+		if (!readable || !stamp || slot < 0 || !(score > .6)) {
+			// +53ba writes 3000 before the common increment at +2548.
+			transfer_count = 3001;
+			return false;
+		}
+
+		if (transfer_count < 4500) {
+			++transfer_count;
+			return false;
+		}
+
+		// Local protection: never commit a degenerate quaternion.
+		if (!ins.isAllFinite() || !integral.isAllFinite() || !(ins.norm_squared() > 0.)
+		    || !(integral.norm_squared() > 0.)) {
+			return false;
+		}
+
+		const auto next = replay::product(ins, {integral(0), -integral(1), -integral(2), -integral(3)});
+		if (!next.isAllFinite() || !(next.norm_squared() > 0.)) {
+			return false;
+		}
+
+		correction = next;
+		ins_fixed = true;
+		phase = Phase::aligned;
+		return true;
 	}
 
 	// Dispatch in time order before the corresponding attitude tick.
@@ -227,8 +276,9 @@ struct PositionReplay {
 	// Publish neither a slot nor delayed data when the ring cannot cover it.
 	bool update(uint64_t now, double dt, double gain, const Vec &force_flu, const Input (&inputs)[2])
 	{
-		if (!now || now < epoch || now < last_error || now <= last || !std::isfinite(dt) || !std::isfinite(gain) ||
-		     !(dt > 0. && gain > 0. && dt * gain < 1.) || !force_flu.isAllFinite()) {
+		if (phase == Phase::transfer || !now || now < epoch || now < last_error || now <= last ||
+		    !std::isfinite(dt) || !std::isfinite(gain) ||
+		    !(dt > 0. && gain > 0. && dt * gain < 1.) || !force_flu.isAllFinite()) {
 			return false;
 		}
 		if (!epoch) {

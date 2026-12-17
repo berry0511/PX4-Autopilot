@@ -81,6 +81,22 @@ int main()
 		assert(p.update(now + 5012000, .004, .5, {}, slots) && p.referenceReady());
 		p.resetReference();
 		assert(!p.referenceReady() && !p.locked);
+		p.resetTransfer();
+		replay::Q correction{};
+		assert(!p.update(now, .004, .5, force, slots));
+		assert(!p.transferStep(true, 1, 6, .6, {}, {}, correction));
+		assert(p.transfer_count == 3001 && !p.ins_fixed);
+		for (int n = 3001; n < 4500; ++n) {
+			assert(!p.transferStep(true, 1, 6, .8, {}, {}, correction));
+		}
+		assert(!p.transferStep(true, 1, 6, .8, {0., 0., 0., 0.}, {}, correction));
+		assert(!p.ins_fixed && correction(0) == 1.);
+		assert(p.transferStep(true, 1, 6, .8, {}, {0., 1., 0., 0.}, correction));
+		assert(p.ins_fixed && correction(1) == -1. && p.phase == PositionReplay::Phase::aligned);
+		assert(!p.transferStep(true, 1, 6, .8, {}, {}, correction));
+		assert(p.update(now, .004, .5, force, slots) && p.phase == PositionReplay::Phase::scanned);
+		p.resetReference();
+		assert(!p.ins_fixed && !p.transfer_count);
 	}
 	{
 		static replay::Grid grid{};

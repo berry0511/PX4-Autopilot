@@ -855,3 +855,13 @@ The scan ends at 30000. A subsequent tick that enters with IErr set promotes
 30000 to 50000 before evaluating that tick’s score. referenceReady() reports
 only this latched MAX status. It proves neither heading quality nor current
 aid availability and must not authorize outputs, arming or control.
+
+For the optional registered INS branch only, use resetTransfer() at the
+3000-count decision point instead of resetReference(). While waiting, call
+transferStep once per decision with the INS snapshot, the selected position
+slot and its score, and the native MAX integral quaternion. The stamp is a
+nonzero marker, not a new-report test. A failed gate ends at 3001 after the
+common increment. The first eligible entry at or above 4500 writes the
+normalized correction, sets ins_fixed and allows aligned tracking that tick.
+Only consume the correction on success. Invalid quaternion protection is local.
+No external INS is registered here; ordinary GNSS is not a transfer source.
