@@ -648,6 +648,18 @@ private:
 		    || imu.gyro_calibration_count != _last.gyro_calibration_count
 		    || imu.accel_calibration_count != _last.accel_calibration_count
 		    || imu.timestamp_sample - _last.timestamp_sample > 2ULL * imu.delta_angle_dt) {
+#if defined(CONFIG_ARCH_BOARD_PX4_SITL)
+			// Report at most once per aligned epoch, before clearing the old sample.
+			if (_initialization == tilt_aligned) {
+				PX4_WARN("IMU epoch %llu -> %llu gen %u -> %u dt %u age %u pending %d gyro %u -> %u accel %u -> %u",
+					 (unsigned long long)_last.timestamp_sample, (unsigned long long)imu.timestamp_sample,
+					 generation, _imu.get_last_generation(), (unsigned)imu.delta_angle_dt,
+					 (unsigned)(received - imu.timestamp_sample), (int)_restart,
+					 (unsigned)_last.gyro_calibration_count, (unsigned)imu.gyro_calibration_count,
+					 (unsigned)_last.accel_calibration_count, (unsigned)imu.accel_calibration_count);
+			}
+
+#endif
 			_frames = {};
 
 			if (_history) {

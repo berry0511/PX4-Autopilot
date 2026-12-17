@@ -447,3 +447,9 @@ Commander checks the actual messages; horizontal validity in KTY does not
 imply passing Commander accuracy checks. This profile forces all ESC outputs
 to zero and is not for arming or flight. The heading propagation cap remains
 a diagnostic policy, not a verified flight timeout.
+
+SITL logs an IMU epoch change after tilt alignment. Sample times, gyro
+integration interval and age are in microseconds; generation is the local
+uORB subscriber cursor, not a hardware sequence. A pending restart can
+originate on a previous tick, so the new sample alone cannot explain it.
+The guard and reset path are unchanged. No extra board logging.
