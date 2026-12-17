@@ -179,13 +179,13 @@ private:
 				_yaw_goal = yaw;
 			}
 
-			xy.position = {100. * l.y, 100. * l.x};
-			xy.velocity = {100. * l.vy, 100. * l.vx};
-			xy.goal = {100. * _anchor.y, 100. * _anchor.x};
-			z.position = -100. * l.z;
-			z.velocity = -100. * l.vz;
-			z.acceleration = -100. * l.az;
-			z.goal = z.home = -100. * _anchor.z;
+			xy.position = {100. * static_cast<double>(l.y), 100. * static_cast<double>(l.x)};
+			xy.velocity = {100. * static_cast<double>(l.vy), 100. * static_cast<double>(l.vx)};
+			xy.goal = {100. * static_cast<double>(_anchor.y), 100. * static_cast<double>(_anchor.x)};
+			z.position = -100. * static_cast<double>(l.z);
+			z.velocity = -100. * static_cast<double>(l.vz);
+			z.acceleration = -100. * static_cast<double>(l.az);
+			z.goal = z.home = -100. * static_cast<double>(_anchor.z);
 			t.angles(2) = _yaw_goal;
 
 			// Exercise the numerical airborne branch only after one ground allocation.
