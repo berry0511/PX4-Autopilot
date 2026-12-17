@@ -128,6 +128,7 @@ set(msg_files
 	IrlockReport.msg
 	KtyControlHistory.msg
 	KtyControlReceipt.msg
+	KtyEstimatorReceipt.msg
 	KtyFlightState.msg
 	KtyGnssBaseline.msg
 	KtyGnssPvt.msg

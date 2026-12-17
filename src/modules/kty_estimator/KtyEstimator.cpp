@@ -10,6 +10,7 @@
 #if defined(CONFIG_ARCH_BOARD_PX4_SITL)
 #include "NavigationOutput.hpp"
 #include <uORB/topics/kty_imu.h>
+#include <uORB/topics/kty_estimator_receipt.h>
 #include <uORB/topics/kty_flight_state.h>
 #include <cstdlib>
 #include <lib/drivers/device/Device.hpp>
@@ -146,6 +147,10 @@ public:
 					id.devid_s.address = 1;
 					instance->_positions[0].device = id.devid;
 					instance->_gazebo = true;
+
+					if (vehicle) {
+						instance->_input_receipts.advertise();
+					}
 				}
 
 #endif
@@ -436,6 +441,25 @@ private:
 
 #if defined(CONFIG_ARCH_BOARD_PX4_SITL)
 	bool _gazebo{};
+	uORB::Publication<kty_estimator_receipt_s> _input_receipts{ORB_ID(kty_estimator_receipt)};
+	kty_estimator_receipt_s _receipt{};
+	uint32_t _receipt_sequence{};
+
+	void recordInputs(uint64_t sample)
+	{
+		if (!_receipt.gps_timestamp && !_receipt.mag_timestamp && sample != _epoch) {
+			return;
+		}
+
+		_receipt.timestamp = hrt_absolute_time();
+		_receipt.timestamp_sample = sample;
+		_receipt.epoch = _epoch;
+		_receipt.sequence = ++_receipt_sequence;
+		_receipt.imu_sequence = _sequence;
+		_input_receipts.publish(_receipt);
+		_receipt = {};
+	}
+
 	uORB::Subscription _flight_state{ORB_ID(kty_flight_state)};
 	px4::atomic<unsigned> _flight_reports{0}, _air_reports{0};
 	uORB::Subscription _sim_gps{ORB_ID(sensor_gps)};
@@ -450,6 +474,11 @@ private:
 		slot.expire(now);
 
 		if (updated) {
+			if (buffered()) {
+				_receipt.gps_timestamp = g.timestamp;
+				_receipt.gps_read = now;
+			}
+
 			if (g.device_id != static_cast<uint32_t>(slot.device) || g.timestamp_sample != g.timestamp ||
 			    g.timestamp < _epoch || g.timestamp > now || now - g.timestamp > 2000000ULL ||
 			    g.timestamp <= slot.receipt || g.fix_type != 3 || !g.vel_ned_valid ||
@@ -824,6 +853,12 @@ private:
 			}
 		}
 
+#if defined(CONFIG_ARCH_BOARD_PX4_SITL)
+		if (buffered() && !_restart) {
+			recordInputs(imu.timestamp_sample);
+		}
+
+#endif
 		if (_initialization == 0) {
 			_acc.value = rotated;
 		}
@@ -869,7 +904,21 @@ private:
 	void updateMag(const matrix::Quatd &relative, uint64_t now, double dt)
 	{
 		for (int i = 0; i < _mag_count; ++i) {
-			_mag_sub[i].update(&_fields.reports[i]);
+			if (!_mag_sub[i].update(&_fields.reports[i])) {
+				continue;
+			}
+
+#if defined(CONFIG_ARCH_BOARD_PX4_SITL)
+			if (buffered() && i == 0) {
+				const auto &mag = _fields.reports[i];
+				_receipt.mag_timestamp = mag.timestamp;
+				_receipt.mag_sample = mag.timestamp_sample;
+				_receipt.mag_device_id = mag.device_id;
+				_receipt.mag_calibration_count = mag.calibration_count;
+				memcpy(_receipt.magnetometer_ga, mag.magnetometer_ga, sizeof(_receipt.magnetometer_ga));
+			}
+
+#endif
 		}
 
 		_fields.update(relative, now, dt, _mag_gain);

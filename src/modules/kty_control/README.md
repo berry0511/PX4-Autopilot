@@ -699,3 +699,11 @@ the previous FLU acceleration offset only for the Up projection. Do not
 pre-subtract it on all axes, confuse it with gyro bias or propagate twice.
 Abort and reset the whole replay bank if prediction fails. This path does
 not replace the live diagnostic prediction or enable output.
+
+In the native x500 STOP -v probe, log kty_estimator_receipt alongside
+kty_imu and sensor_gps. Unlike control receipts (only successful shadow
+allocations), these mark actual estimator reads even during acquisition
+and loss. Match by epoch, IMU sequence and sample, not publication time.
+Require contiguous receipt attempts and check for missing GPS payloads.
+The first magnetic instance is recorded before validation. A read does
+not authorize use. No subscription or control feedback from this topic.
