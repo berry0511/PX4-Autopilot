@@ -15,7 +15,37 @@ class AngleTracker
 	static constexpr double dt = 1. / 400.;
 
 public:
-	enum class YawCommand : uint8_t { Angle, Rate, Lock };
+	enum class YawCommand : uint8_t { Angle, Rate, Lock, Offboard, Absolute, Relative, OffboardRelative, Continue };
+
+	// Euler yaw at command admission is not the tilt-removed yaw used by the loop.
+	struct YawReference {
+		double airframe{NAN}, aligned{NAN}, alignment{NAN}, rate{NAN};
+
+		bool valid(YawCommand command) const
+		{
+			switch (command) {
+			case YawCommand::Angle:
+			case YawCommand::Rate:
+			case YawCommand::Lock:
+			case YawCommand::Continue:
+				return true;
+
+			case YawCommand::Absolute:
+				return std::isfinite(airframe) && std::isfinite(alignment);
+
+			case YawCommand::Relative:
+				return std::isfinite(airframe);
+
+			case YawCommand::Offboard:
+				return std::isfinite(airframe) && std::isfinite(aligned) && std::isfinite(rate);
+
+			case YawCommand::OffboardRelative:
+				return std::isfinite(airframe) && std::isfinite(rate);
+			}
+
+			return false;
+		}
+	};
 
 	struct Jet {
 		double value{}, first{}, second{}, third{};
@@ -76,27 +106,74 @@ private:
 		_acc += _jerk * dt;
 	}
 
-	double advanceYaw(double goal, double measured, bool airborne, double measured_rate, YawCommand command)
+	bool setYaw(double goal, YawCommand command, const YawReference &ref)
 	{
-		if (command == YawCommand::Angle) {
-			_mode = command;
-			_hold = goal;
-
-		} else if (command == YawCommand::Rate || _mode == YawCommand::Rate) {
-			_mode = command;
+		if (command == YawCommand::Continue) {
+			return true;
 		}
 
-		_rate_step = _mode != YawCommand::Angle;
+		if (command == YawCommand::Lock) {
+			if (_mode == YawCommand::Rate || _mode == YawCommand::Offboard) {
+				_mode = YawCommand::Lock;
+			}
+
+			return true;
+		}
+
+		if (command == YawCommand::Rate || command == YawCommand::Angle) {
+			_mode = command;
+			_hold = goal;
+			return true;
+		}
+
+		const bool offboard = command == YawCommand::Offboard || command == YawCommand::OffboardRelative;
+
+		if (_mode != YawCommand::Angle && !(offboard && _mode == YawCommand::Offboard)) {
+			_yaw.value = ref.airframe;
+		}
+
+		double delta = goal;
+
+		if (command == YawCommand::Absolute || command == YawCommand::Offboard) {
+			const double error = offboard ? goal - ref.aligned : goal - _yaw.value - ref.alignment;
+			const double turns = error / (2. * M_PI);
+
+			// MAX Mod truncates to int32; reject outside its defined domain.
+			if (!std::isfinite(turns) || fabs(turns) >= 2147483648.) {
+				return false;
+			}
+
+			delta = (turns - trunc(turns)) * (2. * M_PI);
+
+			if (fabs(delta) > M_PI) {
+				delta -= copysign(2. * M_PI, delta);
+			}
+		}
+
+		_hold = _yaw.value + delta;
+		_mode = offboard ? YawCommand::Offboard : YawCommand::Angle;
+		_feed = offboard ? ref.rate : 0.;
+		return std::isfinite(_hold);
+	}
+
+	double advanceYaw(double measured, bool airborne, double measured_rate)
+	{
+		_rate_step = _mode == YawCommand::Rate || _mode == YawCommand::Lock;
 
 		if (!airborne) {
-			_hold = measured;
+			if (_mode != YawCommand::Rate) {
+				_hold = measured;
+			}
+
 			_yaw = {measured};
 			return 0.;
 		}
 
 		// track3 bypasses position response, preserving x2..x4 across transitions.
-		const Jet v = _rate_step ? Jet{_mode == YawCommand::Rate ? goal : 0.}
-			      : response(2., 56. * M_PI / 180., {_hold - _yaw.value, -_yaw.first, -_yaw.second, -_yaw.third});
+		const double feed = _mode == YawCommand::Offboard ? _feed : 0.;
+		Jet v = _rate_step ? Jet{_mode == YawCommand::Rate ? _hold : 0.}
+			      : response(2., 56. * M_PI / 180., {_hold - _yaw.value, feed - _yaw.first, -_yaw.second, -_yaw.third});
+		v.value += feed;
 		const Jet a = response(5., static_cast<double>(1000.f * .0174532925f),
 				      {v.value - _yaw.first, v.first - _yaw.second, v.second - _yaw.third});
 		const Jet j = response(25., 1.e5, {a.value + v.first - _yaw.second, a.first + v.second - _yaw.third});
@@ -107,7 +184,11 @@ private:
 		_yaw.third += dt * snap;
 
 		if (_rate_step) {
-			_yaw.value = _hold = measured;
+			_yaw.value = measured;
+
+			if (_mode == YawCommand::Lock) {
+				_hold = measured;
+			}
 
 			if (_mode == YawCommand::Lock && fabs(_yaw.first) <= .001 && fabs(measured_rate) <= .05) {
 				_mode = YawCommand::Angle;
@@ -140,7 +221,7 @@ private:
 
 	V2 _angle{}, _rate{}, _acc{}, _jerk{};
 	Jet _yaw{};
-	double _hold{};
+	double _hold{}, _feed{};
 	YawCommand _mode{YawCommand::Angle};
 	bool _rate_step{};
 
@@ -154,18 +235,23 @@ public:
 	};
 
 	bool advance(const V3 &goal, double yaw, bool airborne, const Q &tilt, const V3 &level_rate,
-		     const V3 &level_acceleration, Output &out, YawCommand command = YawCommand::Angle)
+		     const V3 &level_acceleration, Output &out, YawCommand command = YawCommand::Angle,
+		     const YawReference *reference = nullptr)
 	{
 		out = {};
 
-		if (command > YawCommand::Lock || !goal.isAllFinite() || !std::isfinite(yaw) || !tilt.isAllFinite()
-		    || fabs(tilt.norm_squared() - 1.) > 1.e-6 || !level_rate.isAllFinite() || !level_acceleration.isAllFinite()) {
+		const YawReference empty{};
+		const auto &ref = reference ? *reference : empty;
+
+		if (!ref.valid(command) || !goal.isAllFinite() || !std::isfinite(yaw) || !tilt.isAllFinite()
+		    || fabs(tilt.norm_squared() - 1.) > 1.e-6 || !level_rate.isAllFinite() || !level_acceleration.isAllFinite()
+		    || !setYaw(goal(2), command, ref)) {
 			*this = {};
 			return false;
 		}
 
 		advanceTilt({goal(0), goal(1)});
-		const double yaw_rate = advanceYaw(goal(2), yaw, airborne, level_rate(2), command);
+		const double yaw_rate = advanceYaw(yaw, airborne, level_rate(2));
 		out.yaw_mode = _mode;
 		Q delta = desiredTilt() * tilt.inversed();
 		delta.normalize();

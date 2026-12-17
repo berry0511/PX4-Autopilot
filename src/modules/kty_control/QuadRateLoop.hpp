@@ -29,8 +29,9 @@ public:
 	};
 
 	struct AngleTarget {
-		matrix::Vector3d angles{}; // tilt vector; z is continuous yaw (rad), rate (rad/s) or unused in Lock
+		matrix::Vector3d angles{}; // tilt vector; z is a yaw command (rad), rate (rad/s) or ignored by Lock/Continue
 		double yaw{}, throttle{}, gain_scale{};
+		AngleTracker::YawReference yaw_reference{};
 		AngleTracker::YawCommand yaw_command{AngleTracker::YawCommand::Angle};
 		bool pre_rp{}, pre_yaw{};
 	};
@@ -107,7 +108,7 @@ private:
 		if (_horizontal_mode != (horizontal != nullptr) || (horizontal && !horizontal->valid())
 		    || _height_mode != (height != nullptr) || (height && !height->valid())
 		    || _angle_mode != (angles != nullptr)
-		    || (angles && (angles->yaw_command > AngleTracker::YawCommand::Lock
+		    || (angles && (!angles->yaw_reference.valid(angles->yaw_command)
 				    || !angles->angles.isAllFinite() || !std::isfinite(angles->yaw)))) {
 			return invalidate();
 		}
@@ -177,7 +178,7 @@ private:
 				}
 
 				if (!_tracker.advance(goal, angles->yaw, airborne, s.tilt, s.tilt.rotateVector(rate),
-						      level_acc, _tracking, angles->yaw_command)) {
+						      level_acc, _tracking, angles->yaw_command, &angles->yaw_reference)) {
 					return invalidate();
 				}
 

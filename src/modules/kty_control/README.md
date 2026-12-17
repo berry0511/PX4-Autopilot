@@ -310,5 +310,22 @@ The measured rate is the level-frame ESO rate, not the raw gyro. Lock
 completion uses inclusive thresholds of .001 and .05 rad/s. Its update
 still uses track3 feed-forward, not the next update's angle feedback.
 Detected-state navigation shadow requests hold, following measured yaw
-at each ground allocation. No input authority, stick mapping, offboard
+at each ground allocation. No input authority, stick mapping, live offboard
 mode, automatic geographic alignment or new motor output is implied.
+
+Yaw command injection (numerical loop only): supply one event on the
+400 Hz target update, then Continue on intervening target updates. No
+event queue on observation-only ticks. Repeating a relative event commands
+a new offset from the moving tracker; Continue does not. Angle is still
+the existing continuous tracker-domain goal. Absolute subtracts tracker
+yaw and alignment; Offboard subtracts aligned Euler yaw instead. Both
+wrap the difference with signed half turns preserved. Relative and
+OffboardRelative add unwrapped offsets. Switching from rate/locking
+seeds x1 with unaligned airframe Euler yaw, not the loop's twist yaw.
+Ordinary setters also reseed coming from Offboard. The Offboard modes
+use the commanded yaw rate in both the error derivative and the TD4
+velocity feed-forward. Use explicit YawReference values in radians and
+rad/s; missing required data invalidates the loop. No guessed declination.
+Ctrl_Attitude.cpp:1218–1229,1270–1276,1318–1328,1370–1378,4286–4287,
+4487–4516; TD4.hpp:515–565; AC_Math.hpp:71–80. No live Offboard
+subscription, admission logic, arming permission or actuator authority.
