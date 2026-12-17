@@ -747,3 +747,14 @@ At phase 20000 call scanMagnetic with finite aligned NED fields, then on
 tracking ticks pass roles.excluded to earlyMagnetic, not to the ordinary
 score selector. A missing role contributes no score. Reset both banks
 for a new replay. Do not apply this getter timeout to native PX4 reports.
+
+MagneticReplay is host/offline only. Supply a MAX getter result, its
+sample period in seconds, 10 MHz timestamps, compensated sensor axes
+and independently rotated field. Acquisition initializes the two
+10 Hz direct-form sections per axis only above 19.9 Hz; neither PX4's
+single 2-pole filter nor two identical sections match these poles.
+Reuse ObserverSection for the LP state and TrackingDifferentiator for
+the separate IMU-rate path. LP changes only on a different timestamp.
+The one-second getter expiry normally precedes the internal two-second
+duplicate branch. Neither rule replaces native PX4 input validation.
+No in-flight trust decision follows from successful numerical replay.

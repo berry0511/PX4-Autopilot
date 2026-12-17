@@ -1,3 +1,4 @@
+#include "../MagneticReplay.hpp"
 #include "../../kty_estimator/NavigationCycle.hpp"
 #include "../../kty_estimator/VerticalSelection.hpp"
 #include "../../kty_estimator/HorizontalSelection.hpp"
@@ -12,6 +13,23 @@
 int main()
 {
 	using namespace kty;
+	{
+		static MagneticReplay bank{};
+		const matrix::Vector3d v{.25, -.1, .4}, rotated{.1, .25, .4};
+		auto feed = [&](uint64_t t, uint64_t stamp, double period, const matrix::Vector3d &r) {
+			return bank.update(0, t, stamp, true, false, period, .00125, .5, v, r);
+		};
+		auto &slot = bank.slots[0];
+		assert(feed(100, 100, .02, v));
+		assert(feed(200, 100, .02, rotated));
+		assert((slot.filtered - v).norm() == 0. && slot.td.third.norm() > 0.);
+		assert(!feed(10000101, 100, .02, rotated));
+		assert(feed(10000102, 10000102, .1, rotated));
+		assert((slot.td.value - rotated).norm() == 0. && slot.td.third.norm() == 0.);
+		assert(!feed(10000103, 10000103, NAN, rotated));
+		assert(!bank.roles.stamp[0]);
+		assert(!bank.update(3, 10, 10, true, false, .02, .00125, .5, v, rotated));
+	}
 	{
 		HeadingFrames h{};
 		HeadingFrames::MagneticRoles roles{};
