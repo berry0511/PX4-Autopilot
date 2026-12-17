@@ -581,3 +581,15 @@ in the same replay. Peer delays come from GlobalPvtGate. The Z acceleration
 term changes velocity-rate bounds, not the previously captured offset.
 Requires finite, preweighted inputs, valid poles and matching IMU phase.
 No upstream weighting, bias rotation, reset branch or live authority here.
+
+VerticalFeedback (offline normal Z branch, MS_Position +0x56d2..5944,
++0x6d90..6fb6) takes an already selected, initialized Z source, valid
+MS_OFFSET gains, positive dt, the signed timer-read gap in seconds, and
+the MAX attitude quaternion at that source's delay. Call prepare once,
+then apply GlobalFeedback to history and peers. Weight from position-rate
+span is independent of the velocity-rate span gate for bias. A null
+quaternion models a lookup leaving its identity destination untouched;
+it is NOT authorization to accept missing attitude in flight. The
+body-frame bias is separate from the ENU history acceleration correction.
+Does not implement source arbitration, secondary Z transfer, reset or
+the attitude history lookup itself. No runtime registration.

@@ -1,4 +1,4 @@
-#include "../../kty_estimator/GlobalFeedback.hpp"
+#include "../../kty_estimator/VerticalFeedback.hpp"
 #include "../../kty_estimator/GlobalPvtGate.hpp"
 #include <initializer_list>
 #include "../HomeReference.hpp"
@@ -10,6 +10,37 @@ int main()
 	using namespace kty;
 	using G = GlobalSelection;
 	G::Slot slots[G::count]{};
+	{
+		NavigationErrors nav{};
+		InertialPrediction state{};
+		GlobalErrorObserver source{};
+		VerticalFeedback z{};
+		source.channel.group = 3;
+		source.channel.delay = .2;
+		source.channel.velocity.value(2) = 4.;
+		source.channel.velocity.rate(2) = 30.;
+		auto &axis = source.stability.axis[2];
+		axis.present = true;
+		axis.range[1] = {15., -15.};
+		axis.range[2] = {12., -12.};
+		nav.accumulated(2) = 900.;
+		const matrix::Quatd roll90{sqrt(.5), sqrt(.5), 0., 0.};
+		const auto f = z.prepare(nav, source, .0025, 0., &roll90);
+		assert(fabs(f.acceleration_z + .004) < 1.e-14);
+		assert(fabs(z.body_bias(1) + .004) < 1.e-14 && z.body_bias(2) == 0.);
+		assert(fabs(f.velocity(2) - .0033) < 1.e-14);
+		f.apply(state, nav, .0025);
+		f.applyPeer(source);
+		assert(fabs(state.position(2) - .07492) < 1.e-12);
+		assert(fabs(source.channel.velocity.rate(2) - 29.996) < 1.e-12);
+
+		axis.range[2] = {13., -12.};
+		assert(z.prepare(nav, source, .0025, 0., nullptr).acceleration_z == 0.);
+		axis.range[2] = {12., -12.};
+		axis.range[1] = {3., 2.};
+		assert(fabs(z.prepare(nav, source, .0025, 2., nullptr).acceleration_z + .016) < 1.e-14);
+		assert(z.positive && fabs(z.body_bias(2) + .016) < 1.e-14);
+	}
 	{
 		NavigationErrors nav{};
 		InertialPrediction state{};
