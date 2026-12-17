@@ -386,3 +386,18 @@ request needs at least +10 cm/s. Both require nonnegative acceleration.
 If eligible, advance the tracker before applying the launch ramp; otherwise
 reset to measured height and idle. This does not admit live commands.
 The independent horizontal and vertical branches are not OffBoard3D.
+
+OffboardTimeout is an offline numerical mode step, not a subscriber or
+flight-mode authority. PX4 commander offboardCheck checks aggregate message
+freshness, not MAX's separate Z/yaw/XY clocks. Reference: M32_PosCtrl.cpp
+148–149,1318 (50 Hz), FlightMode_OffBoard.cpp 35–38,178–211. Start on mode
+entry; exercise only the enabled, non-manual, no-nav-command branch. The
+RC manual window (including startup), message decoding and mode arbitration
+are outside this step. Supply monotonic microseconds and which axis groups
+the decoded message would refresh. Evaluate lock requests before setters,
+repeating every mode tick strictly after 1 s. Use fresh Continue events
+between mode ticks. Repeating ZLock also reseeds tracker position during
+hold (ctrl_Position.cpp:506ff). Without RC, both Z and XY older than 2 s
+request RTL before handling any new message; discard that message. RTL
+is only a result, not a maneuver. Re-enter after this result or clock
+rollback. No tuning, arming, flight task or actuator changes.
