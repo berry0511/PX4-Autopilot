@@ -439,12 +439,12 @@ private:
 				p.num_sv = g.satellites_used;
 				p.latitude_e7 = lround(g.latitude_deg * 1.e7);
 				p.longitude_e7 = lround(g.longitude_deg * 1.e7);
-				p.altitude_msl_mm = lround(g.altitude_msl_m * 1000.);
-				p.velocity_ned_mm_s[0] = lround(g.vel_n_m_s * 1000.);
-				p.velocity_ned_mm_s[1] = lround(g.vel_e_m_s * 1000.);
-				p.velocity_ned_mm_s[2] = lround(g.vel_d_m_s * 1000.);
-				p.h_acc_mm = lround(g.eph * 1000.);
-				p.v_acc_mm = lround(g.epv * 1000.);
+				p.altitude_msl_mm = lround(static_cast<double>(g.altitude_msl_m) * 1000.);
+				p.velocity_ned_mm_s[0] = lround(static_cast<double>(g.vel_n_m_s) * 1000.);
+				p.velocity_ned_mm_s[1] = lround(static_cast<double>(g.vel_e_m_s) * 1000.);
+				p.velocity_ned_mm_s[2] = lround(static_cast<double>(g.vel_d_m_s) * 1000.);
+				p.h_acc_mm = lround(static_cast<double>(g.eph) * 1000.);
+				p.v_acc_mm = lround(static_cast<double>(g.epv) * 1000.);
 				slot.observe(p, now, _epoch, false, false);
 			}
 		}
