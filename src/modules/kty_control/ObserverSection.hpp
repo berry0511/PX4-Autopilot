@@ -26,6 +26,13 @@ public:
 	bool notch(double hz, double center, double width)
 	{
 		*this = {};
+		return retune(hz, center, width);
+	}
+
+	// A moving band changes coefficients, not the input/output delays.
+	bool retune(double hz, double center, double width)
+	{
+		_b = 0.;
 
 		if (fabs(center) <= 0. && fabs(width) <= 0.) {
 			return true;
@@ -41,6 +48,14 @@ public:
 		_a1 = _mid * _b;
 		_a2 = (1. - w) * _b;
 		return true;
+	}
+
+	void copyCoefficients(const ObserverSection &from)
+	{
+		_b = from._b;
+		_mid = from._mid;
+		_a1 = from._a1;
+		_a2 = from._a2;
 	}
 
 	double apply(double x)

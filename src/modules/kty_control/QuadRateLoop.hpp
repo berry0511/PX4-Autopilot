@@ -40,6 +40,7 @@ public:
 		HeightControl::Output height{};
 		AngleTracker::Output tracking{};
 		RateObserver::Estimate axes[3]{};
+		double notch_hz[3][2]{}; // tracked centers; high bands may be bypassed
 		VerticalObserver::Estimate vertical{};
 		matrix::Vector3d request{}, filtered_acceleration{};
 		QuadAllocation allocation{};
@@ -49,6 +50,10 @@ public:
 	bool reset(bool angle_mode = false, bool height_mode = false, bool horizontal_mode = false, bool detect = false,
 		   QuadAllocation::Spin spin = QuadAllocation::Spin::Reference)
 	{
+		for (auto &spectrum : _spectra) {
+			spectrum.reset();
+		}
+
 		_spin = spin;
 		_detect = detect;
 		_flight = {};
@@ -125,8 +130,12 @@ private:
 		matrix::Vector3d acceleration{};
 
 		for (int i = 0; i < 3; ++i) {
-			if (!_axes[i].correct(s.gyro(i), airborne, frame.axes[i])) {
+			if (!_axes[i].correctAdaptive(s.gyro(i), airborne, frame.axes[i], _spectra[i], _basis)) {
 				return invalidate();
+			}
+
+			for (unsigned j = 0; j < 2; ++j) {
+				frame.notch_hz[i][j] = _spectra[i].band(j).center;
 			}
 
 			acceleration(i) = frame.axes[i].acceleration;
@@ -262,6 +271,8 @@ private:
 	AngleTracker _tracker{};
 	AngleTracker::Output _tracking{};
 	bool _angle_mode{};
+	RateSpectrum::Basis _basis{};
+	RateSpectrum _spectra[3]{};
 	RateObserver _axes[3]{};
 	VerticalObserver _vertical{};
 	QuadAllocation _held{};

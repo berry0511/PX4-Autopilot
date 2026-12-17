@@ -32,7 +32,7 @@ until reset. These guards are KTY policy. No timing/authorization adapter,
 automatic hover command, or claims of physical identification.
 
 RateObserver.hpp: one ordinary multirotor rate axis, second-order filters,
-fixed zero/one/two notch snapshot. Use Profile{} for roll or pitch and
+fixed zero/one/two notch snapshot via correct(), or adaptive via correctAdaptive(). Use Profile{} for roll or pitch and
 Profile::yaw(hz) for yaw (MultiRotor_Init uses one tick, not T2). Rate
 in rad/s. Return the completed axis allocation in MAX model units and
 the effective battery/density scale together after correction; repeat the
@@ -40,8 +40,7 @@ held pair on divider ticks. The rate prediction uses previous power,
 then the new scaled input changes power. Zero the disturbance derivative
 on ground, not the residual or filtered state. Never use normalized PX4
 torque directly. Caller still owes the scale calculation, freshness,
-flight state and allocation identity. Neither the FFT selector nor
-in-flight notch changes, other orders or helicopter dynamics are covered.
+flight state and allocation identity. Other orders, helicopter dynamics and flight qualification are not covered.
 ObserverSection shares double direct-form histories with VerticalObserver.
 PX4 NotchFilter and LowPassFilter2p use float coefficients and do not
 expose the four-delay residual shift. No observer is linked into flight.
@@ -263,3 +262,26 @@ Independent latest-only topics cannot preserve this input set atomically.
 The history queue is for suppressed estimator ticks and must not accept
 live samples. The receipt queue is diagnostic only: no feedback into the
 loop, retry, arming permission, or proof that the ESC consumed a command.
+
+## Ordinary multirotor adaptive rate notches
+
+QuadRateLoop uses a separate RateSpectrum per axis at 800 Hz. Share the
+80-entry trigonometric basis, never the window or tracking state. Reset
+clears windows, peaks, counters and filters. No runtime allocation.
+Input is the acceleration LP result before either notch, not raw gyro.
+PX4 gyro_fft operates on gyro data with a different window and transform;
+it cannot supply this 80-slot, every-tick normalized complex spectrum.
+The reference computes float sine/cosine of a float phase, then accumulates
+in double. Use bins 0..39, power 4 times squared magnitude, search above
+5 Hz. The first band excludes the second with a half-bin inset; the
+second excludes the full updated first band. Thresholds use 0.1 times
+the last effective axis gain b, scaled by 1.3 to acquire or 0.7 to retain.
+Tracking slews both center and width with 0.3/Hz and bounded differences.
+Clear only after more than 0.7 seconds of misses. Band 2 accepts the
+reference manual override in (5, Hz/3 - 5); all three default to zero.
+No new tuning parameters. A tracked center is not proof of an active
+filter: bypass if Hz <= 2.2*(center+width/2). Coefficient changes retain
+both paths' independent shifted residual histories, effective next tick.
+Reference: ESO_AngularRate.hpp:16,63–99,140–178; Ctrl_Attitude.cpp:
+1615–1618,1749–1751,4964–4988; ordinary ARM init_ft and run. Only 400
+and 800 Hz were compared. This path is numerical SITL, not motor authority.

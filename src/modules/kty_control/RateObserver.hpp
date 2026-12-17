@@ -1,10 +1,11 @@
 #pragma once
 
 #include "ObserverSection.hpp"
+#include "RateSpectrum.hpp"
 
 namespace kty
 {
-// Ordinary multicopter only, second-order LPs, fixed notch snapshot.
+// Ordinary multicopter only, second-order LPs, fixed or adaptive notches.
 class RateObserver
 {
 public:
@@ -66,7 +67,7 @@ public:
 
 		const double error = measured - _rate;
 		const double dr = correction(_paths[0], error);
-		const double dd = correction(_paths[1], (error - _residual) * _hz);
+		const double dd = correction(_paths[1], (error - _residual) * _hz, &_spectral_input);
 		_residual = error - dr;
 		_rate += dr;
 		_disturbance += dd;
@@ -85,6 +86,25 @@ public:
 		return true;
 	}
 
+	// Retune after this correction, before the next tick, using the last allocation gain.
+	bool correctAdaptive(double measured, bool airborne, Estimate &out, RateSpectrum &spectrum,
+			     const RateSpectrum::Basis &basis, double manual = 0.)
+	{
+		if (!correct(measured, airborne, out) || !spectrum.update(basis, _spectral_input, _hz, _gain * _scale, manual)) {
+			return invalidate();
+		}
+
+		for (unsigned i = 0; i < 2; ++i) {
+			const auto &b = spectrum.band(i);
+			auto &stage = _paths[1][i + 1];
+			// A band beyond the filter guard is bypassed but remains tracked.
+			stage.retune(_hz, b.center, b.width);
+			_paths[0][i + 1].copyCoefficients(stage);
+		}
+
+		return true;
+	}
+
 	// MAX model-domain allocation result, not a motor command or a PWM value.
 	bool feedback(double realized, double gain_scale)
 	{
@@ -92,6 +112,7 @@ public:
 			return invalidate();
 		}
 
+		_scale = gain_scale;
 		_rate += _dt * (_power + _disturbance);
 		_power += _alpha * (_gain * gain_scale * realized - _power);
 		_pending = false;
@@ -104,11 +125,15 @@ public:
 	}
 
 private:
-	static double correction(ObserverSection (&path)[3], double x)
+	static double correction(ObserverSection (&path)[3], double x, double *low = nullptr)
 	{
-		for (auto &stage : path) {
-			x = stage.apply(x);
+		x = path[0].apply(x);
+
+		if (low) {
+			*low = x;
 		}
+
+		x = path[2].apply(path[1].apply(x));
 
 		for (auto &stage : path) {
 			stage.subtract(x);
@@ -124,6 +149,7 @@ private:
 	}
 
 	ObserverSection _paths[2][3]{}, _disturbance_filter{};
+	double _spectral_input{}, _scale{1.};
 	double _hz{}, _dt{}, _alpha{}, _gain{};
 	double _rate{}, _power{}, _residual{}, _disturbance{}, _last_filtered{};
 	bool _ready{}, _pending{};
