@@ -1,6 +1,7 @@
 #pragma once
 
 #include "VerticalFeedback.hpp"
+#include "GyroHistory.hpp"
 
 namespace kty
 {
@@ -210,6 +211,18 @@ struct VerticalSelection {
 		}
 
 		return decision;
+	}
+
+	// Separate gyro and navigation rates. The owner's ring is read synchronously.
+	Decision correctWithHistory(const Bank &slots, NavigationErrors &nav, InertialPrediction &state,
+				    double dt, double hz, double timer_gap, const GyroHistory &history,
+				    double gyro_hz, const matrix::Quatd &heading, const matrix::Quatd &correction)
+	{
+		matrix::Quatd attitude{};
+		auto resolve = [&](double delay) -> const matrix::Quatd * {
+			return history.attitude(delay, gyro_hz, heading, correction, attitude) ? &attitude : nullptr;
+		};
+		return correctBank(slots, nav, state, dt, hz, timer_gap, resolve);
 	}
 };
 }

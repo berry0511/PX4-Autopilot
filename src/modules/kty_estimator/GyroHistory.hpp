@@ -60,6 +60,38 @@ public:
 		return &_entries[index];
 	}
 
+	// MAX get_history_AttitudeQuat: current factors, delayed integral. Caller supplies
+	// both factors in the integral's basis. Never overwrite the fallback on failure.
+	bool attitude(double delay_s, double gyro_hz, const matrix::Quatd &heading,
+		      const matrix::Quatd &correction, matrix::Quatd &result) const
+	{
+		const auto *entry = lookup(delay_s, gyro_hz);
+
+		if (!entry) {
+			return false;
+		}
+
+		auto frame = heading * correction;
+		const double norm = frame.norm();
+
+		if (!(norm > 0.) || !std::isfinite(norm)) {
+			return false;
+		}
+
+		frame /= norm;
+		const auto &q = entry->rotation;
+		auto rotated = frame * matrix::Quatd{q(0), q(1), q(2), q(3)};
+		const double length = rotated.norm();
+
+		if (!(length > 0.) || !std::isfinite(length)) {
+			return false;
+		}
+
+		rotated /= length;
+		result = rotated;
+		return true;
+	}
+
 	// Find the last sample not later than
 	// receipt minus receiver delay. Never extrapolate across ring boundaries.
 	const Entry *atReceipt(uint64_t receipt, double delay_s) const

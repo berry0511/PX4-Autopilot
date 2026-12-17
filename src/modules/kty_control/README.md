@@ -650,3 +650,12 @@ apply to state and history, then update every valid Z peer once, including
 the source. Supply distinct peers and a non-mutating attitude resolver.
 Run XY separately and call nav.store once after both axes, not per sensor.
 This is offline only; no estimator output or sensor authorization.
+
+VerticalSelection::correctWithHistory reuses the owner’s GyroHistory
+offline. MS_Attitude get_history_AttitudeQuat uses current heading times
+current correction (normalized), then the delayed gyro integral, normalized
+again. Provide MAX-frame factors, not raw PX4 heading; alignment and frame
+conversion remain caller responsibilities. KTY stores float integrals and
+rejects missing or overrange history instead of clamping to the oldest.
+A failed lookup leaves the Z pass with its identity fallback. No live
+sensor registration or additional ring allocation.

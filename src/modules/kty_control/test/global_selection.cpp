@@ -14,6 +14,22 @@ int main()
 	using G = GlobalSelection;
 	G::Slot slots[G::count]{};
 	{
+		static GyroHistory history;
+		matrix::Quatd result{1., 0., 0., 0.};
+		const matrix::Quatd heading{.8, 0., 0., .6}, tilt{.8, 0., .6, 0.};
+		auto read = [&](double delay) { return history.attitude(delay, 400., heading, tilt, result); };
+		history.push(1, {});
+		assert(!read(0.));
+		history.push(2, {.8f, .6f, 0.f, 0.f});
+		assert(read(0.) && fabs(result(0) - .728) < 1.e-7 && fabs(result(1) - .096) < 1.e-7);
+		assert(fabs(result(2) - .672) < 1.e-7 && fabs(result(3) - .096) < 1.e-7);
+		const auto saved = result;
+		assert(!read(.005) && !read(NAN));
+		assert(!history.attitude(0., 400., heading, {0., 0., 0., 0.}, result));
+		history.reset();
+		assert(!read(0.) && (result - saved).norm() == 0.);
+	}
+	{
 		GlobalPvtGate gate{};
 		GlobalPvtGate::Packet p{};
 		p.readable = p.available = true;
