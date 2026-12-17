@@ -1,3 +1,4 @@
+#include "../../kty_estimator/VerticalSelection.hpp"
 #include "../../kty_estimator/HorizontalSelection.hpp"
 #include "../../kty_estimator/HorizontalFeedback.hpp"
 #include "../../kty_estimator/VerticalFeedback.hpp"
@@ -12,6 +13,49 @@ int main()
 	using namespace kty;
 	using G = GlobalSelection;
 	G::Slot slots[G::count]{};
+	{
+		VerticalSelection rank{};
+		VerticalSelection::Bank bank{};
+		GlobalErrorObserver a{}, b{};
+		NavigationErrors nav{};
+		InertialPrediction state{};
+		nav.history.push({1, {1., 2., 3.}, {4., 5., 6.}});
+
+		for (auto *s : {&a, &b}) {
+			s->channel.group = 3;
+			s->stability.axis[2].present = true;
+		}
+
+		a.stability.axis[2].range[1] = {4., -2.};
+		b.stability.axis[2].range[1] = {16., -4.};
+		a.channel.position.rate(2) = 1.;
+		b.channel.position.rate(2) = 41.;
+		b.channel.delay = .2;
+		bank[3] = {&a, true, 0., 200.};
+		bank[7] = {&b, true, 30., 10.};
+		auto step = [&]() { return rank.step(bank, nav, state, .0025, 400.); };
+
+		for (int i = 1; i < 400; ++i) {
+			auto waiting = step();
+			assert(!waiting.correct && !rank.acquired);
+		}
+
+		auto ready = step();
+		assert(ready.captured && ready.correct && rank.primary == 3 && rank.auxiliary == 7);
+		const auto &entry = nav.history[nav.history.get_newest_index()];
+		assert(entry.position(2) == 0. && entry.velocity(2) == 7. && entry.position(0) == 1.);
+		assert(b.channel.previous(2) == .2 && b.channel.position.rate(2) == 40.);
+		assert(rank.residual == 0. && fabs(nav.accumulated(2) - .000001875) < 1.e-12);
+		auto held = step();
+		assert(held.correct && rank.residual > .099);
+		a.channel.group = b.channel.group = 0;
+		auto lost = step();
+		assert(lost.guarded && !lost.correct && !rank.acquired && rank.primary == -1);
+		assert(rank.auxiliary == -1 && rank.residual == 0.);
+		b.channel.group = 3;
+		auto restarting = step();
+		assert(!restarting.correct && rank.ticks == 1);
+	}
 	{
 		HorizontalSelection rank{};
 		HorizontalSelection::Bank slots_xy{};

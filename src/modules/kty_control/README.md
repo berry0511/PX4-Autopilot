@@ -614,3 +614,14 @@ acquired flag alone persists up to 3 s. Never treat acquired as permission.
 step handles initial history/peer reset. For a valid selected index call
 feedback.prepare with Decision::correct (even disabled rates integrate).
 This does not enable runtime switching or relax PVT revocation.
+
+VerticalSelection replays MS_Position +0x50f8..56d2 and the +0x5ccc
+acquisition reset offline. Supply 16 distinct, initialized observer slots;
+trust and long_trust are z_trustD and z_LTtrustD, wide is flag +88.
+The main source minimizes short-term cost with incumbent hysteresis.
+Auxiliary challengers must have span <50 and improve on the running
+long-term score by more than max(25, 30%). The transfer uses the old
+residual before clearing it on a change. Call feedback.prepare once
+with the selected peer only on Decision::correct. A missing main
+candidate while acquired is a KTY fail-closed guard, not an ARM parity
+claim. No live arbitration, hardware authority or flight qualification.
