@@ -134,6 +134,41 @@ int main()
 		imu = {};
 		assert(!imu.initialized && imu.bias.norm() == 0. && imu.pending_dt == 0.);
 
+		static PositionReplay position{};
+		PositionReplay::Input empty[2]{};
+		for (bool fixed : {false, true}) {
+			HeadingReplay heading{};
+			double yaw = 0.;
+			if (fixed) {
+				position.resetTransfer();
+				assert(!heading.referenceStep(position, {}, dt, grid, 1, true, yaw));
+				replay::Q correction{};
+				for (int i = 0; i <= 1500; ++i) {
+					assert(position.transferStep(true, 1, 6, .8, {}, {}, correction) == (i == 1500));
+				}
+			} else {
+				position.resetReference();
+			}
+			heading.magnetic.roles.stamp[0] = 1;
+			heading.magnetic.slots[0].td.value = {.3, .4, .1};
+			assert(heading.referenceStep(position, {}, dt, grid, 10, true, yaw));
+			assert(heading.frames.initial == 0 && heading.frames.magnetic_seeded);
+			assert(fabs(yaw - (fixed ? 0. : atan2(.3, .4))) < 1.e-12);
+			assert(!heading.referenceStep(position, {}, dt, grid, 10, true, yaw));
+			assert(position.update(10, dt, .5, {0., 0., 980.665}, empty));
+			auto &dao = heading.tracks[0];
+			dao.device = 1;
+			dao.score = .8;
+			dao.angle = .25;
+			assert(heading.referenceStep(position, {}, dt, grid, 4010, true, yaw));
+			assert(heading.frames.dao_connected && heading.frames.initial == 3 && yaw == 0.);
+			assert(fabs(heading.absolute_enu(3) - (fixed ? 0. : sin(.125))) < 1.e-8);
+			assert(position.update(4010, dt, .5, {0., 0., 980.665}, empty));
+			dao.angle = .35;
+			assert(heading.referenceStep(position, {}, dt, grid, 8010, true, yaw));
+			assert(fabs(yaw - .1 * 1.5 * dt * .8) < 1.e-15);
+		}
+
 		static HeadingReplay chain{};
 		static GyroHistory gyro{};
 		MagneticReplay::Mount mount{};

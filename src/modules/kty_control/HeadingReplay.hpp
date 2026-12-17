@@ -2,6 +2,7 @@
 #include "../kty_estimator/DaoTrack.hpp"
 
 #include "MagneticReplay.hpp"
+#include "PositionReplay.hpp"
 
 namespace kty
 {
@@ -156,6 +157,47 @@ struct HeadingReplay {
 		if (!(dt > 0.) || !std::isfinite(dt) || !joint.isAllFinite()) {
 			return 0.;
 		}
+		return track(joint, dt, grid, false, 0, false);
+	}
+
+	// Run before PositionReplay::update. The aligned tick scans once;
+	// it does not arbitrate, rotate DAO values or learn magnetic offsets.
+	bool referenceStep(const PositionReplay &position, const Q &joint, double dt, const replay::Grid &grid,
+			   uint64_t boot_us, bool ground_confirmed, double &delta)
+	{
+		using Phase = PositionReplay::Phase;
+		if (!position.reference_clock || !(dt > 0.) || !std::isfinite(dt) || !joint.isAllFinite()
+		    || position.phase == Phase::transfer || position.phase == Phase::inactive) {
+			return false;
+		}
+
+		if (position.phase == Phase::aligned) {
+			if (frames.initial_scan_done) {
+				return false;
+			}
+
+			Vec ned[3]{};
+			for (int j = 0; j < 3; ++j) {
+				const auto v = replay::transform(joint, magnetic.slots[j].td.value);
+				ned[j] = {v(1), -v(0), -v(2)};
+			}
+			const int id = frames.scanMagnetic(magnetic.roles, ned, position.ins_fixed);
+			delta = id < 0 || position.ins_fixed ? 0. : atan2(-ned[id](1), ned[id](0));
+			return true;
+		}
+
+		if (!frames.initial_scan_done) {
+			return false;
+		}
+
+		delta = track(joint, dt, grid, position.ins_fixed, boot_us, ground_confirmed);
+		return true;
+	}
+
+private:
+	double track(const Q &joint, double dt, const replay::Grid &grid, bool fixed, uint64_t boot_us,
+		     bool ground_confirmed)
+	{
 		unsigned mask = 0;
 		double last[3]{};
 		for (int j = 0; j < 3; j++) {
@@ -178,10 +220,16 @@ struct HeadingReplay {
 		}
 		const bool slam[2]{};
 		TrackingDifferentiator *unused[2]{};
+		const unsigned writes = frames.earlyMagnetic(sources, boot_us, ground_confirmed,
+							    magnetic.roles.excluded, fixed);
+		if (writes) {
+			// Early alignment consumes the previous offset, before arbitration.
+			absolute_enu = replay::increment(Vec{0., 0., fixed ? 0. : frames.selection.offset}, grid);
+		}
 		const bool connected = frames.dao_connected;
-		const double delta = frames.step(sources, dt, false, slam, last, unused, mask);
+		const double delta = frames.step(sources, dt, fixed, slam, last, unused, mask);
 		if (!connected && frames.dao_connected) {
-			absolute_enu = replay::increment(Vec{0., 0., frames.selection.offset}, grid);
+			absolute_enu = replay::increment(Vec{0., 0., fixed ? 0. : frames.selection.offset}, grid);
 		}
 
 		for (int j = 0; j < 3; j++) {

@@ -865,3 +865,14 @@ common increment. The first eligible entry at or above 4500 writes the
 normalized correction, sets ins_fixed and allows aligned tracking that tick.
 Only consume the correction on success. Invalid quaternion protection is local.
 No external INS is registered here; ordinary GNSS is not a transfer source.
+
+For aligned MAX reference runs, use a fresh HeadingReplay per session and
+call referenceStep instead of step before PositionReplay::update. Supply
+boot microseconds and confirmed ground state explicitly. On the aligned
+tick it scans the three fields only. Apply the returned yaw increment once
+to the prior joint. On subsequent ticks it uses the previous offset for
+early magnetic alignment before normal arbitration. INS_FIXED comes only
+from the completed transfer: it suppresses the seed rotation and makes
+early or first non-SLAM DAO absolute resets identity. It does not suppress
+source selection, the stored residual offset or subsequent delta feedback.
+This path still assumes non-SLAM DAO. No flight output uses this status.
