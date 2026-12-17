@@ -417,3 +417,16 @@ they are not raw IMU or filtered control inputs. First samples and
 reacquisitions have no derivative. MAX arbitration costs, residual
 envelopes and receiver accuracy are not state error standard deviations;
 eph/epv/evh/evv remain unknown.
+
+SITL only: start -g instead of -n for the stock gz_x500 NavSat sensor.
+Leave PVT and DAO IDs and the standard arm zero. Reads sensor_gps instance
+0 with the gz_bridge simulation device ID, after the bridge noise model.
+This identifies a simulated device, not cryptographic publisher identity;
+run only the native bridge. No raw PVT/DAO fallback or synthetic uORB UBX.
+Convert metres and NED m/s to integer mm and mm/s, degrees to E7. Only
+ordinary autonomous 3D is representable here; use eph/epv as simulated
+receiver accuracies, not state covariance. Use IMU epoch as the session
+boundary (no driver epoch); reject malformed samples and expire silence.
+Reuse the standard ground Receiver, including five satellites and >3 s
+acquisition. No flight-state substitution, RTK, true north guarantee or
+vehicle publication. The native bridge remains unmodified.

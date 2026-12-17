@@ -9,6 +9,9 @@
 #include "NavigationErrors.hpp"
 #if defined(CONFIG_ARCH_BOARD_PX4_SITL)
 #include "NavigationOutput.hpp"
+#include <lib/drivers/device/Device.hpp>
+#include <drivers/drv_sensor.h>
+#include <uORB/topics/sensor_gps.h>
 #endif
 #include "PositionSelection.hpp"
 #include <uORB/topics/kty_gnss_pvt.h>
@@ -50,7 +53,8 @@ public:
 	static int spawn(int argc, char **argv)
 	{
 #if defined(CONFIG_ARCH_BOARD_PX4_SITL)
-		const bool output = argc == 2 && strcmp(argv[1], "-n") == 0;
+		const bool gazebo = argc == 2 && strcmp(argv[1], "-g") == 0;
+		const bool output = gazebo || (argc == 2 && strcmp(argv[1], "-n") == 0);
 #else
 		constexpr bool output = false;
 #endif
@@ -102,6 +106,25 @@ public:
 					return PX4_ERROR;
 				}
 
+#if defined(CONFIG_ARCH_BOARD_PX4_SITL)
+				if (gazebo) {
+					if (instance->_positions[0].device || instance->_positions[1].device ||
+					    instance->_dao[0].device || instance->_dao[1].device || instance->_arms[0].configured()) {
+						PX4_ERR("Gazebo requires unbound receivers and zero standard lever arm");
+						delete instance;
+						return PX4_ERROR;
+					}
+
+					device::Device::DeviceId id{};
+					id.devid_s.bus_type = device::Device::DeviceBusType_SIMULATION;
+					id.devid_s.devtype = DRV_GPS_DEVTYPE_SIM;
+					id.devid_s.bus = 1;
+					id.devid_s.address = 1;
+					instance->_positions[0].device = id.devid;
+					instance->_gazebo = true;
+				}
+
+#endif
 				if (instance->_positions[0].device || instance->_positions[1].device) {
 					instance->_mid = new kty::AccMidHistory;
 
@@ -183,7 +206,10 @@ public:
 
 	int print_status() override
 	{
-		PX4_INFO("input shadow only; no navigation output");
+#if defined(CONFIG_ARCH_BOARD_PX4_SITL)
+		PX4_INFO("Gazebo GPS: %s; estimator aliases: %s", _gazebo ? "on" : "off", _output ? "on" : "off");
+#endif
+		PX4_INFO("diagnostic only; no vehicle output");
 		PX4_INFO("TD4 base %.3f", (double)_gain);
 		PX4_INFO("gyro history: %s", _history ? "enabled" : "off");
 
@@ -207,6 +233,7 @@ public:
 		PRINT_MODULE_USAGE_PARAM_FLAG('d', "Probe PVT, DAO and gyro history", true);
 		PRINT_MODULE_USAGE_PARAM_FLAG('f', "Ground diagnostics with continuous PVT feedback, no publication", true);
 #if defined(CONFIG_ARCH_BOARD_PX4_SITL)
+		PRINT_MODULE_USAGE_PARAM_FLAG('g', "SITL estimator aliases using only native simulated GPS for PVT", true);
 		PRINT_MODULE_USAGE_PARAM_FLAG('n', "SITL navigation probe on estimator aliases only", true);
 #endif
 		PRINT_MODULE_USAGE_DEFAULT_COMMANDS();
@@ -378,8 +405,66 @@ private:
 		return ok;
 	}
 
+#if defined(CONFIG_ARCH_BOARD_PX4_SITL)
+	bool _gazebo{};
+	uORB::Subscription _sim_gps{ORB_ID(sensor_gps)};
+
+	// GZBridge::navSatCallback after addGpsNoise. Never advertise simulated UBX.
+	void updateGazeboGps()
+	{
+		auto &slot = _positions[0];
+		sensor_gps_s g{};
+		const bool updated = _sim_gps.update(&g);
+		const auto now = hrt_absolute_time();
+		slot.expire(now);
+
+		if (updated) {
+			if (g.device_id != static_cast<uint32_t>(slot.device) || g.timestamp_sample != g.timestamp ||
+			    g.timestamp < _epoch || g.timestamp > now || now - g.timestamp > 2000000ULL ||
+			    g.timestamp <= slot.receipt || g.fix_type != 3 || !g.vel_ned_valid ||
+			    !(fabs(g.latitude_deg) <= 90. && fabs(g.longitude_deg) <= 180. &&
+			      fabsf(g.altitude_msl_m) <= 2.e6f && fabsf(g.vel_n_m_s) <= 2.e6f &&
+			      fabsf(g.vel_e_m_s) <= 2.e6f && fabsf(g.vel_d_m_s) <= 2.e6f &&
+			      g.eph > 0.f && g.eph <= 2.e6f && g.epv > 0.f && g.epv <= 2.e6f)) {
+				slot.resetTracking();
+
+			} else {
+				kty_gnss_pvt_s p{};
+				p.device_id = g.device_id;
+				p.receiver_epoch = _epoch;
+				p.timestamp = g.timestamp;
+				p.has_pvt = true;
+				p.fix_type = 3;
+				p.flags = 1; // valid autonomous fix only
+				p.num_sv = g.satellites_used;
+				p.latitude_e7 = lround(g.latitude_deg * 1.e7);
+				p.longitude_e7 = lround(g.longitude_deg * 1.e7);
+				p.altitude_msl_mm = lround(g.altitude_msl_m * 1000.);
+				p.velocity_ned_mm_s[0] = lround(g.vel_n_m_s * 1000.);
+				p.velocity_ned_mm_s[1] = lround(g.vel_e_m_s * 1000.);
+				p.velocity_ned_mm_s[2] = lround(g.vel_d_m_s * 1000.);
+				p.h_acc_mm = lround(g.eph * 1000.);
+				p.v_acc_mm = lround(g.epv * 1000.);
+				slot.observe(p, now, _epoch, false, false);
+			}
+		}
+
+		if (!slot.result.available || (_position_tracks[0].epoch && _position_tracks[0].xyz != slot.result.xyz)) {
+			_position_tracks[0] = {};
+		}
+	}
+
+#endif
+
 	void updatePvt()
 	{
+#if defined(CONFIG_ARCH_BOARD_PX4_SITL)
+		if (_gazebo) {
+			updateGazeboGps();
+			return;
+		}
+
+#endif
 		for (auto &sub : _pvt) {
 			kty_gnss_pvt_s packet{};
 
