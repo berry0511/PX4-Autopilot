@@ -38,7 +38,13 @@ struct HeadingReplay {
 		}
 	};
 	Field fields[3]{};
-	DaoTrack tracks[2]{};
+	// DaoTrack::reject clears only the observation. MAX keeps the role
+	// byte across loss and overwrites it on the next acquisition.
+	struct Receiver : DaoTrack {
+		bool slam{}, reported{};
+	};
+	Receiver tracks[2]{};
+	bool dao_fixed{}; // isDAOSensorFixed(), not the first-connection latch.
 	HeadingSelection::Source sources[5]{};
 
 	static bool mount(MagneticReplay::Mount &out, float roll, float pitch, const matrix::Quatf &level,
@@ -87,9 +93,10 @@ struct HeadingReplay {
 		return quotient;
 	}
 
-	static bool observeDao(DaoTrack &s, const DaoInput &rx, const GyroHistory &history, const Q &joint, double dt,
-			       double hz, double gain, uint64_t epoch, const replay::Grid &grid)
+	static bool observeDao(Receiver &s, const DaoInput &rx, const GyroHistory &history, const Q &joint, double dt,
+			       double hz, double gain, uint64_t epoch, const replay::Grid &grid, bool slam = false)
 	{
+		s.reported = rx.available;
 		const auto *past = history.lookup(rx.delay, hz);
 		if (!past || !rx.available || !rx.configured() || !rx.epoch || rx.stamp < epoch ||
 		    past->time_us < epoch || !(dt > 0. && gain > 0. && dt * gain < 1.)) {
@@ -114,6 +121,7 @@ struct HeadingReplay {
 			return s.reject();
 		}
 		if (!s.device) {
+			s.slam = slam;
 			s.td.value = s.input;
 		} else if (!replay::advance(s.td, s.input, dt, gain)) {
 			return s.reject();
@@ -218,7 +226,15 @@ private:
 			sources[3 + j] =
 			    s.device ? HeadingSelection::Source{s.score, s.angle} : HeadingSelection::Source{};
 		}
-		const bool slam[2]{};
+		// +140e clears only when neither getter reported availability.
+		// +28c8 sets on a positive DAO candidate, including SLAM.
+		if (!tracks[0].reported && !tracks[1].reported) {
+			dao_fixed = false;
+		}
+		if (sources[3].score > 0. || sources[4].score > 0.) {
+			dao_fixed = true;
+		}
+		const bool slam[2]{tracks[0].slam, tracks[1].slam};
 		TrackingDifferentiator *unused[2]{};
 		const unsigned writes = frames.earlyMagnetic(sources, boot_us, ground_confirmed,
 							    magnetic.roles.excluded, fixed);

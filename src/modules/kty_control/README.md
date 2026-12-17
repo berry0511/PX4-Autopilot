@@ -796,7 +796,7 @@ It performs tracking arbitration, returns the yaw increment in radians,
 rotates the horizontal DAO values and completes offset learning. Apply
 replay::increment({0., 0., delta}, grid, joint) once before tilt feedback.
 Use absolute_enu for the first DAO connection, not the native NED factor.
-This adapter assumes tracking has started, non-SLAM DAO and no fixed yaw;
+The basic step assumes tracking has started and no fixed yaw;
 it does not replace startup alignment, calibration or sensor validation.
 
 ### Ground attitude feedback replay
@@ -875,4 +875,15 @@ early magnetic alignment before normal arbitration. INS_FIXED comes only
 from the completed transfer: it suppresses the seed rotation and makes
 early or first non-SLAM DAO absolute resets identity. It does not suppress
 source selection, the stored residual offset or subsequent delta feedback.
-This path still assumes non-SLAM DAO. No flight output uses this status.
+No flight output uses this status.
+
+Pass the DAO registration role as the final observeDao argument; the
+default false matches the eight audited MAX GPS registrations. Call for
+both slots on every tick, supplying unavailable on getter failure. A valid
+acquisition captures the role once. Loss clears tracking but retains the
+role byte until reacquisition. A changed device or epoch also forces a
+fresh acquisition in KTY. A SLAM baseline can win and correct residual
+heading, but does not consume the first non-SLAM alignment opportunity.
+dao_fixed sets on a positive DAO candidate and clears when neither slot
+reports availability. In contrast, frames.dao_connected survives complete
+loss and reacquisition until the replay session is reset.

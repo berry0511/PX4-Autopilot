@@ -169,6 +169,31 @@ int main()
 			assert(fabs(yaw - .1 * 1.5 * dt * .8) < 1.e-15);
 		}
 
+		HeadingReplay roles{};
+		auto &first_dao = roles.tracks[0];
+		first_dao.slam = true;
+		first_dao.device = 1;
+		first_dao.score = .8;
+		first_dao.angle = .25;
+		assert(roles.step({}, dt, grid) == 0.);
+		assert(roles.frames.selection.selected == 3 && roles.dao_fixed && !roles.frames.dao_connected);
+		first_dao.angle = .35;
+		assert(roles.step({}, dt, grid) > 0. && !roles.frames.dao_connected);
+		first_dao.reject();
+		assert(roles.step({}, dt, grid) == 0. && roles.frames.selection.selected == -1);
+		auto &second_dao = roles.tracks[1];
+		second_dao.device = 2;
+		second_dao.score = .7;
+		second_dao.angle = -.5;
+		assert(roles.step({}, dt, grid) == 0. && roles.dao_fixed && roles.frames.dao_connected);
+		const auto absolute = roles.absolute_enu;
+		second_dao.reject();
+		assert(roles.step({}, dt, grid) == 0. && !roles.dao_fixed && roles.frames.dao_connected);
+		second_dao.device = 3;
+		second_dao.score = .9;
+		second_dao.angle = .5;
+		assert(roles.step({}, dt, grid) == 0. && roles.absolute_enu(3) == absolute(3));
+
 		static HeadingReplay chain{};
 		static GyroHistory gyro{};
 		MagneticReplay::Mount mount{};
@@ -201,6 +226,12 @@ int main()
 		rx.available = false;
 		assert(!observe() && !s.device && s.score == -1000.);
 		rx.available = true;
+		assert(chain.observeDao(s, rx, gyro, {}, .004, 250., .5, 10, grid, true));
+		assert(s.slam && observe() && s.slam);
+		rx.available = false;
+		assert(!observe() && s.slam && !s.device);
+		rx.available = true;
+		assert(observe() && !s.slam);
 		rx.forward = 0.f;
 		rx.up = 100.f;
 		assert(!observe());
