@@ -872,7 +872,15 @@ The scan ends at 30000. A subsequent tick that enters with IErr set promotes
 only this latched MAX status. It proves neither heading quality nor current
 aid availability and must not authorize outputs, arming or control.
 
-For the optional registered INS branch only, use resetTransfer() at the
+For continuous registered INS replay use resetAcquisition and acquire for
+the first 3000 accepted samples, then acquireTransfer on every decision.
+Keep sampling the magnetic field. Wait for pending_dt before referenceStep,
+update and correct. The history and nominal TD4 derivatives survive transfer;
+the accepted completion tick advances force twice but gyro only once.
+TransferInput uses a native INS quaternion and an externally supplied slot
+and score. This is not a live device registration or a PX4 flight input.
+
+For isolated registered INS decision tests only, use resetTransfer() at the
 3000-count decision point instead of resetReference(). While waiting, call
 transferStep once per decision with the INS snapshot, the selected position
 slot and its score, and the native MAX integral quaternion. The stamp is a

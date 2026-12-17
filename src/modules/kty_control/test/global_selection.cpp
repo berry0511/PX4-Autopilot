@@ -153,6 +153,23 @@ int main()
 		assert(!span && !aligned.last && !aligned.epoch);
 		assert(!aligned.acquire(startup, 12009000, {}, down, .004, .5f, true, grid));
 
+		AttitudeReplay transfer{};
+		const PositionReplay::TransferInput ins{true, 1, 6, .8, {.8, 0., 0., .6}};
+		assert(!aligned.acquireTransfer(transfer, 1, {}, down, .004, .5f, ins, grid));
+		for (unsigned i = 0; i < 3000; ++i) {
+			assert(aligned.acquire(transfer, i + 1, {}, down, .004, .5f, true, grid));
+		}
+		for (unsigned i = 3000; i < 4500; ++i) {
+			assert(aligned.acquireTransfer(transfer, i + 1, {}, down, .004, .5f, ins, grid));
+			assert(!transfer.pending_dt && !aligned.ins_fixed);
+		}
+		transfer.force.rate(0) = 1.;
+		assert(aligned.acquireTransfer(transfer, 4501, {}, down, .004, .5f, ins, grid));
+		assert(aligned.ins_fixed && transfer.pending_dt == .004 && transfer.force.value(0) == .008);
+		assert(aligned.history.read(1499., 1., span)(2) > 980. && span);
+		assert(aligned.update(4501, .004, .5, transfer.flu(transfer.force.value), absent));
+		assert(aligned.history.read(0., 1., span)(0) == .008 && span);
+
 		AttitudeReplay imu{};
 		const AttitudeReplay::Gains gains{.45, .1, 2., .01};
 		const matrix::Vector3d force{50., 20., -980.665};

@@ -239,6 +239,11 @@ struct PositionReplay {
 		transfer_count = 3000;
 	}
 
+	static bool transferValid(bool readable, uint64_t stamp, int slot, double score)
+	{
+		return readable && stamp && slot >= 0 && score > .6;
+	}
+
 	// MS_Attitude +53a8. Use the selected position slot and score, not
 	// the INS registration index. Quaternions are in the MAX native basis.
 	bool transferStep(bool readable, uint64_t stamp, int slot, double score, const replay::Q &ins,
@@ -248,7 +253,7 @@ struct PositionReplay {
 			return false;
 		}
 
-		if (!readable || !stamp || slot < 0 || !(score > .6)) {
+		if (!transferValid(readable, stamp, slot, score)) {
 			// +53ba writes 3000 before the common increment at +2548.
 			transfer_count = 3001;
 			return false;
@@ -273,6 +278,60 @@ struct PositionReplay {
 		correction = next;
 		ins_fixed = true;
 		phase = Phase::aligned;
+		return true;
+	}
+
+	struct TransferInput {
+		bool readable{};
+		uint64_t stamp{};
+		int slot{-1};
+		double score{};
+		replay::Q ins{};
+	};
+
+	// Registered INS only. Continue the existing acquisition at count 3000.
+	// True means an accepted IMU tick; pending_dt distinguishes alignment.
+	bool acquireTransfer(AttitudeReplay &imu, uint64_t now, const Vec &gyro_frd, const Vec &specific_frd,
+			     double dt, float gain, const TransferInput &input, const replay::Grid &grid)
+	{
+		if ((phase != Phase::warming && phase != Phase::transfer) || !epoch || imu.phase != 3000 ||
+		    !imu.initialized || now <= last || now < last_error) {
+			return false;
+		}
+
+		auto next = imu;
+		if (!next.startDefault(gyro_frd, specific_frd, dt, gain, false, grid)) {
+			return false;
+		}
+
+		const bool finish = transfer_count >= 4500 && transferValid(input.readable, input.stamp, input.slot, input.score);
+		if (finish) {
+			// +5430 goes straight to +4b04, skipping the default derivative
+			// reset. Re-enter +460 without integrating the gyro twice.
+			const Vec derivative = (next.previous - imu.previous) * (1. / dt);
+			if (!replay::advance(next.force, next.previous, dt, gain) ||
+			    !replay::advance(next.change, derivative, dt, gain)) {
+				return false;
+			}
+		}
+
+		if (phase == Phase::warming) {
+			phase = Phase::transfer;
+			transfer_count = 3000;
+		}
+		const auto &q = next.integral;
+		if (transferStep(input.readable, input.stamp, input.slot, input.score, input.ins,
+				 {q(0), q(1), -q(2), -q(3)}, next.joint)) {
+			alignment_tick = now;
+			next.phase = 20000;
+			next.pending_dt = dt;
+		} else if (finish) {
+			return false; // Degenerate quaternion: retry without consuming this tick.
+		} else {
+			last = now;
+			history.push(AttitudeReplay::flu(next.force.value));
+		}
+		imu = next;
 		return true;
 	}
 
