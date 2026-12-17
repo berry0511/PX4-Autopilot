@@ -798,3 +798,23 @@ replay::increment({0., 0., delta}, grid, joint) once before tilt feedback.
 Use absolute_enu for the first DAO connection, not the native NED factor.
 This adapter assumes tracking has started, non-SLAM DAO and no fixed yaw;
 it does not replace startup alignment, calibration or sensor validation.
+
+### Ground attitude feedback replay
+
+AttitudeReplay is an offline, post-initialization companion to HeadingReplay.
+Use a fresh instance per IMU epoch. Call predict once with FRD rad/s, FRD
+cm/s^2, seconds and the tracking gain. Feed the resulting integral to the
+heading and history paths. Pass the returned heading delta (radians),
+absolute_enu and selected weight to correct once. Do not pre-rotate joint.
+A null Aid selects the gravity-only path. A non-null Aid is a covered
+delayed FLU sample plus the selected ENU acceleration (both cm/s^2).
+Use the separately filtered gyro for the strict one-degree/s bias gate.
+A zero weight still applies heading. Bias changes the next gyro tick only.
+After a rejected correction retry that pending tick or discard the replay
+epoch; do not consume another observation on the same pending state.
+
+The matrix library supplies vectors and quaternions, not the fused
+operation order of GyroIntegral +44c or MS_Attitude +3cd0. The offline
+adapter reuses TiltCorrection for unaided steps and ReplayMath for fused sums. It
+does not select position sources, infer flight state, initialize alignment,
+publish attitude or replace the running estimator.

@@ -1,3 +1,4 @@
+#include "../AttitudeReplay.hpp"
 #include "../HeadingReplay.hpp"
 #include "../../kty_estimator/NavigationCycle.hpp"
 #include "../../kty_estimator/VerticalSelection.hpp"
@@ -19,6 +20,35 @@ int main()
 		for (unsigned i = 0; i < 512; ++i) {
 			grid[i] = sin(M_PI * i / 256.);
 		}
+
+		AttitudeReplay imu{};
+		const AttitudeReplay::Gains gains{.45, .1, 2., .01};
+		const matrix::Vector3d force{50., 20., -980.665};
+		constexpr double dt = .004;
+		assert(!imu.correct(0., {}, nullptr, {}, gains, 1., grid));
+		assert(!imu.predict({}, force, 0., .5));
+		assert(!imu.predict({}, {NAN, 0., 0.}, dt, .5));
+		assert(imu.predict({}, force, dt, .5));
+		assert(!imu.predict({}, force, dt, .5));
+		const auto first = imu.integral;
+		const AttitudeReplay::Aid bad{{NAN, 0., 0.}, {}};
+		assert(!imu.correct(0., {}, &bad, {}, gains, 1., grid));
+		assert(imu.pending_dt == dt && imu.bias.norm() == 0.);
+		auto gated = imu;
+		assert(gated.correct(0., {}, nullptr, {M_PI / 180., 0., 0.}, gains, 1., grid));
+		assert(gated.bias.norm() == 0.);
+		assert(imu.correct(0., {}, nullptr, {}, gains, 1., grid));
+		assert(imu.bias.norm() > 0. && (imu.integral - first).norm() == 0.);
+		const auto bias = imu.bias;
+		assert(imu.predict({}, force, dt, .5));
+		assert((imu.integral - first).norm() > 0.);
+		assert((imu.integral - AttitudeReplay::integrate(first, -bias * dt)).norm() == 0.);
+		const auto change = imu.change;
+		assert(imu.correct(.01, {}, nullptr, {}, gains, 0., grid));
+		assert((imu.bias - bias).norm() == 0. && (imu.change.value - change.value).norm() == 0.);
+		assert(!imu.correct(.01, {}, nullptr, {}, gains, 0., grid));
+		imu = {};
+		assert(!imu.initialized && imu.bias.norm() == 0. && imu.pending_dt == 0.);
 
 		static HeadingReplay chain{};
 		static GyroHistory gyro{};
