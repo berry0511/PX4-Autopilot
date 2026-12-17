@@ -987,3 +987,31 @@ This requires aligned sample times and empty integrators on entry, one
 sample per integral, and both streams pending to continue. The queue-length
 bound and native gap handling remain in effect. No sample is synthesized.
 This does not relax the control deadline or guarantee timely motor updates.
+
+### DirectLand (offline only)
+
+Host test: test/direct_land.cpp. No startup, mode change, disarm or
+actuator interface. Not used by the x500 flight experiment. PX4
+FlightTaskAuto::_prepareLandSetpoints uses MPC altitude thresholds,
+range crawl and triplet position, not MAX's home-relative sentinel,
+post-braking XY capture or parameter-dependent speed transition.
+
+Replay the ordinary direct branch of MAX FlightMode_RTL.cpp:64–78,
+100–137, 233–284, 1297–1355 and 1578–1646. No pilot override, precision
+sensor, alternate site or fallback flight. Enter only when airborne and
+position-ready. Pass NAV_LAND parameter 7 in metres (NavCmdProcess.cpp:
+1331); absent/nonfinite means slow descent, not a zero ground altitude.
+Use ENU centimetres, positive range above ground (+infinity if absent),
+and the MAX flight flag, never simulation truth. PC_maxAutoVelDn=350
+and PC_LandVel=50 cm/s (ctrl_Position.cpp:4474,4492). The velocity
+helper limits the replay domain to positive inputs up to 400 cm/s.
+
+Step at 50 Hz. Supply the XY/Z hold states after braking and the
+position-controller enable bit, not raw sensor availability. An enable
+failure during descent returns to entry. Failure at entry ends this
+slice (MAX step 1 is outside scope). Keep each applied decision until
+the next 400 Hz allocation, then use Continue on subsequent ticks.
+A RequestDisarm records terminal intent only. Its fields describe the
+last source commands; apply refuses it, WaitPosition and Invalid. Stop
+the replay on terminal intent or invalid data; never reuse old inputs.
+Contact, rebound, MAX confirmation and Commander auto-disarm are distinct.
