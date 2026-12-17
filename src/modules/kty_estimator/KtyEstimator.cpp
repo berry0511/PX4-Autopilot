@@ -743,7 +743,14 @@ private:
 	void observePrediction(uint64_t sample, double dt, int group)
 	{
 		if (_errors->active != group) {
+			// Keep the horizontal datum through an XY/XYZ transition.
+			const auto origin = _errors->origin;
 			_errors->reset();
+
+			if (group) {
+				_errors->origin = origin;
+			}
+
 			_errors->active = group;
 		}
 
@@ -754,13 +761,24 @@ private:
 		for (int i = 0; i < 2; ++i) {
 			const auto &track = _position_tracks[i];
 			const auto &slot = _positions[i];
-			const auto &local = slot.local;
 			const auto &arm = _arms[i];
-			const auto measurement = arm.configured() ? arm.position :
-						 matrix::Vector3d{local.east, local.north, local.up};
-			const auto *past = track.group && track.health.covered && track.health.mature
-					     && track.health.score > 0. ? _errors->lookup(track.delay, 1. / dt) : nullptr;
-			_errors->channels[i].observe(track.epoch, group & track.group, past, measurement, dt);
+			auto &channel = _errors->channels[i];
+
+			if (!track.group || !track.health.covered || !track.health.mature || !(track.health.score > 0.)
+			    || !slot.result.available || (arm.configured() && (!arm.ready || arm.stamp != slot.state.last))) {
+				channel = {};
+				continue;
+			}
+
+			const auto measurement = _errors->project(slot.result, arm.configured() ? arm.offset : matrix::Vector3d{});
+			const auto *past = _errors->lookup(track.delay, 1. / dt);
+			channel.observe(track.epoch, group & track.group, past, measurement, dt);
+			channel.delay = track.delay;
+		}
+
+		if (!_errors->correct(_prediction, _position_selection.selected.id - first_gps_slot, dt)) {
+			resetPrediction();
+			return;
 		}
 
 		_errors->store(sample, _prediction);
@@ -910,6 +928,7 @@ private:
 							 e.previous.norm(), e.position.value.norm(), e.velocity.value.norm());
 					}
 
+					PX4_INFO("INS writes %llu %u", (unsigned long long)sample, (unsigned)_errors->corrections);
 					const auto &p = _prediction.position;
 					const auto &v = _prediction.velocity;
 					PX4_INFO("INS preview %llu %d cm %.6f %.6f %.6f vel %.6f %.6f %.6f",

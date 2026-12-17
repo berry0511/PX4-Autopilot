@@ -342,7 +342,7 @@ and bias norm (rad/s). This is not a position/velocity estimate. No uORB
 navigation output. High-rate heading equivalence remains unresolved.
 
 INS preview (-f only) reports sample us, group, ENU position cm and velocity
-cm/s from zero, without observation correction. MS_Position 0x17fa–18ae
+cm/s from zero, with diagnostic feedback. MS_Position 0x17fa–18ae
 uses current acceleration for displacement and trapezoidal velocity.
 No PX4 platform helper implements that mixed rule with independent XY/Z
 resets. Use calibrated vehicle_imu and matrix; assume zero extra MAX
@@ -358,6 +358,17 @@ only at diagnostic startup. MS_Position reads before writing every tenth
 tick, adds one older sample for phases 0..4, and differences sensor minus
 historical position at IMU rate. Use MS_Main defaults 7 for all four
 filter poles. Refuse uncovered history rather than reuse stale data.
-Each receiver uses its own local map and lever correction; do not blend
-these residuals across origins. Tilt-track coverage is a temporary gate,
-not MAX navigation health. No error feedback into prediction yet.
+Both receivers project into the first eligible fix's local XY and first
+eligible XYZ height datum before lever correction. Total loss discards
+the datum; XY/XYZ changes retain only the horizontal origin. This is
+not a persistent global reference.
+
+INS writes counts corrections since the last dimension reset. In -f only,
+use the tilt winner as a temporary navigation source, MS_Main slots
+12–15 defaults and the full-weight small-error branch. Integrate the
+selected position TD4 rate, correct current state, backfill the ten-tick
+history, and adjust both channels before storing. The 100 cm envelope
+is the minimum branch, not adaptive stabilization. Separate MAX XY/Z
+health, initial acquisition, gain scheduling, vertical bias learning
+and runtime parameter binding are not yet reproduced. No navigation
+publication or control authority.

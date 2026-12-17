@@ -1,6 +1,7 @@
 #pragma once
 
 #include "InertialPrediction.hpp"
+#include "PvtInput.hpp"
 #include "TrackingDifferentiator.hpp"
 #include <lib/ringbuffer/TimestampedRingBuffer.hpp>
 
@@ -18,6 +19,7 @@ struct NavigationErrors {
 		matrix::Vector3d previous{};
 		uint64_t epoch{}, history_time{};
 		int group{};
+		double delay{};
 
 		void observe(uint64_t session, int dimensions, const Sample *past, const matrix::Vector3d &measurement,
 			     double dt)
@@ -56,12 +58,39 @@ struct NavigationErrors {
 	Channel channels[2]{};
 	unsigned phase{};
 	int active{};
+	PvtInput::Local origin{};
+	double altitude{};
+	bool vertical_origin{};
+	matrix::Vector3d accumulated{};
+	uint32_t corrections{};
+
+	matrix::Vector3d project(const PvtInput::Result &fix, const matrix::Vector3d &offset)
+	{
+		// Reuse the MAX dateline-aware projection, without altering the receiver's own map.
+		if (!origin.initialized) {
+			origin.update(fix, 0, 0, false);
+		}
+
+		auto local = origin;
+		local.update(fix, 0, 0, true);
+
+		if (fix.xyz && !vertical_origin) {
+			altitude = fix.alt;
+			vertical_origin = true;
+		}
+
+		return matrix::Vector3d{local.east, local.north, fix.xyz ? local.up - altitude : 0.} - offset;
+	}
 
 	void reset()
 	{
 		history.reset();
 		phase = 0;
 		active = 0;
+		origin = {};
+		vertical_origin = false;
+		accumulated.zero();
+		corrections = 0;
 		channels[0] = {};
 		channels[1] = {};
 	}
@@ -82,6 +111,72 @@ struct NavigationErrors {
 
 		auto &entry = history[(history.get_newest_index() + capacity - lag) % capacity];
 		return entry.time_us ? &entry : nullptr;
+	}
+
+	// Full-weight, small-error branch only. No additional vertical acceleration offset.
+	bool correct(InertialPrediction &state, int selected, double dt)
+	{
+		if (selected < 0 || selected >= 2 || !channels[selected].group) {
+			return true;
+		}
+
+		const auto &source = channels[selected];
+		const int axes = source.group == 3 ? 3 : 2;
+		matrix::Vector3d dp{}, dv{};
+
+		for (int i = 0; i < axes; ++i) {
+			const bool z = i == 2;
+			accumulated(i) += source.position.rate(i) * dt;
+			// Conservative minimum MAX envelope, pending stabilization extrema.
+			const double limited = fmax(-100., fmin(100., accumulated(i)));
+			dp(i) = (z ? .5 : 1.5) * dt * limited;
+			dv(i) = (z ? .5 : 3.) * dt * source.velocity.value(i);
+		}
+
+		if (!accumulated.isAllFinite() || !dp.isAllFinite() || !dv.isAllFinite()) {
+			return false;
+		}
+
+		state.position += dp;
+		state.velocity += dv;
+		// MS_Position 0x6404, 0x6ff2: vertical starts at the delayed epoch.
+		const matrix::Vector3d shift{dp(0), dp(1), dp(2) + dv(2) * source.delay};
+		unsigned index = history.get_newest_index();
+
+		for (unsigned n = 1; n <= capacity; ++n) {
+			auto &entry = history[index];
+
+			if (!entry.time_us) {
+				break;
+			}
+
+			const double age = (n + (phase >= 5 ? 1u : 0u)) * (10. * dt);
+			entry.position += shift - dv * age;
+			entry.velocity += dv;
+			index = history.prev(index);
+		}
+
+		// Remove the state correction from every peer, not just the selected receiver.
+		const auto filtered = shift - dv * static_cast<double>(2.f / 7.f);
+		accumulated -= filtered;
+
+		for (auto &peer : channels) {
+			if (!peer.group) {
+				continue;
+			}
+
+			const int count = peer.group == 3 ? 3 : 2;
+
+			for (int i = 0; i < count; ++i) {
+				peer.previous(i) -= shift(i) - dv(i) * peer.delay;
+				peer.position.value(i) -= filtered(i);
+				peer.position.rate(i) -= dv(i);
+				peer.velocity.value(i) -= dv(i);
+			}
+		}
+
+		++corrections;
+		return state.position.isAllFinite() && state.velocity.isAllFinite();
 	}
 
 	void store(uint64_t now, const InertialPrediction &state)
