@@ -944,3 +944,11 @@ floats without testing the ReadParamGroup result at +0xd12.
 Compare squared horizontal projection strictly against (length/2)^2,
 rounding each product before addition. On rejection clear the active
 tracker; reacquisition seeds its value with zero derivatives.
+
+Offline velocity frames: call the matching PositionReplay::Track::resolve
+immediately before dispatching the tick. For new velocity packets, frames
+1 and 5 use yaw only from the current joint and the delayed FRD gyro ring
+(previous smoothed delay); frame 4 uses the supplied SLAM angle. Rotate XY
+before differencing, preserve Z, and do not reset on a frame-only switch.
+The local coverage guard rejects missing history rather than treating a
+saturated ring index as valid. No live velocity provider is enabled here.

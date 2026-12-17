@@ -2,6 +2,7 @@
 #include "../kty_estimator/PositionSelection.hpp"
 #include "../kty_estimator/PositionTrack.hpp"
 #include "AttitudeReplay.hpp"
+#include "../kty_estimator/GyroHistory.hpp"
 
 namespace kty
 {
@@ -80,6 +81,50 @@ struct PositionReplay {
 	};
 	struct Track : PositionTrack {
 		uint8_t type{};
+		// Resolve immediately before advance(), using this slot's pre-tick state.
+		// Compose the current FLU correction with the integral at the previous smoothed delay.
+		// Only covered samples are eligible; never substitute the latest attitude.
+		Input resolve(uint64_t now, double dt, uint64_t session, uint64_t receipt, int code, int frame,
+			      double latency, double period, const Vec &velocity, double slam_yaw,
+			      const replay::Grid &grid, const GyroHistory &ring, const replay::Q &joint) const
+		{
+			if (frame != 0 && frame != 1 && frame != 4 && frame != 5) {
+				return {};
+			}
+			auto r = Input::fromEnu(session, receipt, code, 0, latency, period, velocity);
+			if (!r.session || !receipt || receipt < session || receipt > now || !velocity.isAllFinite() ||
+			    !(dt > 0.) || !std::isfinite(dt) || !(r.delay >= 0.) || !std::isfinite(r.delay)) {
+				return {};
+			}
+			if (!frame) {
+				return r;
+			}
+			// Registration and held packets never consume a velocity sample.
+			if (epoch != session || code != type || receipt <= stamp || now < started) {
+				r.velocity_enu.zero();
+				return r;
+			}
+			double angle = slam_yaw;
+			if (frame != 4) {
+				const auto *past = ring.lookup(delay, 1. / dt);
+				if (!past || !joint.isAllFinite() || !(joint.norm_squared() > 0.)) {
+					return {};
+				}
+				const auto &v = past->rotation;
+				const auto q = replay::product(joint, {v(0), v(1), -v(2), -v(3)});
+				if (!q.isAllFinite()) {
+					return {};
+				}
+				const double xy = ::fma(q(0), q(3), q(1) * q(2));
+				angle = atan2(xy + xy, 1. - 2. * ::fma(q(2), q(2), q(3) * q(3)));
+			}
+			double sn, cs;
+			replay::circle(angle, grid, sn, cs);
+			r.velocity_enu(0) = ::fma(velocity(0), cs, -velocity(1) * sn);
+			r.velocity_enu(1) = ::fma(velocity(0), sn, velocity(1) * cs);
+			return r.velocity_enu.isAllFinite() ? r : Input{};
+		}
+
 		// Two rounded divisions, not a multiplication by a folded reciprocal.
 		static double divide(double a, double b)
 		{

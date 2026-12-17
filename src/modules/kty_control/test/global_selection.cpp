@@ -16,6 +16,30 @@ int main()
 {
 	using namespace kty;
 	{
+		PositionReplay::Track track{};
+		GyroHistory ring{};
+		static replay::Grid grid{};
+		grid[128] = 1.;
+		grid[384] = -1.;
+		const auto packet = [&](int frame, uint64_t stamp) {
+			return track.resolve(10, .004, 1, stamp, 18, frame, .2, 0., {2., 3., 4.}, 0.,
+					     grid, ring, {1., 0., 0., 0.});
+		};
+		track.advance(1, .004, .5, 1, 1, 18, 0., {});
+		assert(packet(1, 1).session && !packet(1, 2).session);
+		assert(!packet(5, 2).session && !packet(2, 2).session);
+		assert(packet(4, 2).velocity_enu(0) == 2.);
+		ring.push(2, {1.f, 0.f, 0.f, 0.f});
+		ring.push(3, {1.f, 0.f, 0.f, -1.f});
+		for (int frame : {1, 5}) {
+			const auto r = packet(frame, 4);
+			assert(r.session && fabs(r.velocity_enu(0) + 3.) < 1e-12);
+			assert(fabs(r.velocity_enu(1) - 2.) < 1e-12 && r.velocity_enu(2) == 4.);
+		}
+		ring.reset();
+		assert(!packet(5, 4).session);
+	}
+	{
 		using Input = PositionReplay::Input;
 		for (int code : {8, 9, 10, 16, 17, 18}) {
 			static PositionReplay typed{};
