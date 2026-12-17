@@ -560,6 +560,12 @@ XY uses position span for the narrow gate. Loss preserves offsets within
 a receiver session; a different session clears them (KTY isolation rule).
 No Z-only input, gate derivation, history lookup or correction is implied.
 
+GlobalPvtGate::updateZ handles fixed ENU s_z bindings only (type 1 data).
+MS_Position +21b0 reads Z directly; +3e88..3f30 marks global and relative
+sources wide but only global as global. Range sensors are neither.
+Use a fresh gate on binding changes. The PVT observe adapter remains
+XY/XYZ only; do not infer a Z-only observer from a packet flag.
+
 GlobalPvtGate (offline only) models global ENU sv_xy and sv_xyz, Sensors.hpp
 types 16/18. MS_Position +0x1aee..1cf6 accepts a readable available packet
 with positive sample_time; repeated timestamps skip integration and age

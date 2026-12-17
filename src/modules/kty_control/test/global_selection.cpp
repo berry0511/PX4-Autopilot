@@ -14,6 +14,29 @@ int main()
 	using G = GlobalSelection;
 	G::Slot slots[G::count]{};
 	{
+		using S = GlobalPvtGate::Source;
+		GlobalPvtGate::Packet p{};
+		p.available = p.readable = true;
+		p.interval = .05;
+		p.stamp = 100;
+		p.position = {12., 34., -50.};
+		p.velocity = {1., 2., 100.};
+		p.map.initialized = true;
+
+		for (auto type : {S::Global, S::Relative, S::Range}) {
+			GlobalPvtGate gate{};
+			gate.updateZ(100, p, type);
+			assert(gate.outer && gate.changed && gate.z && !gate.xy);
+			assert(gate.global == (type == S::Global) && gate.wide == (type != S::Range));
+			assert(gate.map.initialized == gate.wide && gate.previous_velocity.norm() == 0.);
+			assert(gate.position(0) == 0. && gate.position(2) == -50.);
+			gate.updateZ(2000100, p, type);
+			assert(!gate.changed && gate.z);
+			gate.updateZ(2000101, p, type);
+			assert(gate.expired && !gate.z && !gate.wide && gate.position.norm() == 0.);
+		}
+	}
+	{
 		VerticalSelection rank{};
 		VerticalSelection::Bank bank{};
 		GlobalErrorObserver a{}, b{};

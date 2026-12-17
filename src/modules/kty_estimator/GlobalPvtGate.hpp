@@ -4,7 +4,7 @@
 
 namespace kty
 {
-// Offline MS_Position global ENU sv_xy / sv_xyz branches only.
+// Offline MS_Position ENU global sv_xy / sv_xyz and position-only s_z.
 // One instance per uninterrupted sensor binding. Never use MAX packet age for output authorization.
 struct GlobalPvtGate {
 	struct Packet {
@@ -21,7 +21,10 @@ struct GlobalPvtGate {
 	matrix::Vector3d position{}, previous_velocity{};
 	PvtInput::Local map{};
 
-	void update(uint64_t now, const Packet &p)
+	enum class Source : uint8_t { Global = 0, Relative = 1, Range = 2 };
+
+private:
+	bool accept(uint64_t now, const Packet &p)
 	{
 		changed = expired = false;
 		outer = p.readable && p.available && p.interval > 0.;
@@ -38,11 +41,11 @@ struct GlobalPvtGate {
 		if (!outer) {
 			xy = z = wide = false;
 			position.zero();
-			return;
+			return false;
 		}
 
 		if (p.stamp == stamp) {
-			return;
+			return false;
 		}
 
 		stamp = p.stamp;
@@ -51,6 +54,34 @@ struct GlobalPvtGate {
 		xy_trust = p.xy_trust;
 		z_trust = p.z_trust;
 		z_lt_trust = p.z_lt_trust;
+		return true;
+	}
+
+public:
+	// +21b0 loads Z directly. No horizontal or velocity observation is implied.
+	void updateZ(uint64_t now, const Packet &p, Source type)
+	{
+		if (!accept(now, p)) {
+			return;
+		}
+
+		position(2) = p.position(2);
+		z = true;
+		xy = false;
+		global = type == Source::Global;
+		wide = global || type == Source::Relative;
+
+		if (wide) {
+			map = p.map;
+		}
+	}
+
+	void update(uint64_t now, const Packet &p)
+	{
+		if (!accept(now, p)) {
+			return;
+		}
+
 		map = p.map;
 
 		for (int i = 0; i < (p.xyz ? 3 : 2); ++i) {
