@@ -1,3 +1,4 @@
+#include "../../kty_estimator/GlobalStability.hpp"
 #include <initializer_list>
 #include "../HomeReference.hpp"
 #include "GlobalTarget.hpp"
@@ -8,6 +9,42 @@ int main()
 	using namespace kty;
 	using G = GlobalSelection;
 	G::Slot slots[G::count]{};
+	GlobalStability producer{};
+
+	for (int i = 0; i < 3; ++i) {
+		auto &a = producer.axis[i];
+
+		for (unsigned tick = 1; tick <= 1500; ++tick) {
+			a.update(.0025, tick, true, false, i == 2, 50. + i, 0., 0., 0.);
+		}
+
+		assert(a.stable && a.time == 1500 && fabs(a.offset - 50. - i) < 1.e-10);
+		a.update(.0025, 1501, true, false, i == 2, 999., 0., 0., 0.);
+		assert(!a.stable && a.time == 1500);
+		a.update(.0025, 1502, false, false, i == 2, 0., 0., 0., 0.);
+		assert(!a.present && a.time == 1500);
+		a.update(.0025, 1503, true, false, i == 2, 999., 0., 0., 0.);
+		assert(a.present && !a.stable && a.time == 1500 && a.health > 199.);
+
+		for (bool wide : {false, true}) {
+			for (double width : {4.99, 5., 9., 9.01, 14.99, 15., 27., 27.01}) {
+				a.stable = width == 9. || width == 27. || width == 9.01 || width == 27.01;
+				a.range[0] = a.range[1] = {width, -width * .0075 / .9925};
+				a.update(.0025, 1504, true, wide, i == 2, width, width, width, 0.);
+				const double limit = wide ? 27. : 9.;
+				assert(a.stable == (width < (wide ? 15. : 5.) || (width == limit && i == 2)));
+			}
+		}
+	}
+
+	producer.copyTo(slots[0]);
+	assert(GlobalSelection::select(slots).xyz.index == -1);
+	slots[0].global = slots[0].xy = slots[0].z = true;
+	slots[0].xy_trust = slots[0].z_trust = 1.;
+	auto result = G::select(slots);
+	assert(result.xyz.index == 0 && result.xyz_offset(0) == producer.axis[0].offset);
+	assert(result.z_offset == producer.axis[2].offset);
+	slots[0] = {};
 	for (unsigned i : {1U, 6U, 7U, 8U}) {
 		auto &s = slots[i];
 		s.global = i != 1;

@@ -539,3 +539,14 @@ filter position for stored offsets. MAX MeasurementSystem.lib ms_position.o
 XYZ +0x4e–e8; Ctrl_Attitude.cpp 444–448, ctrl_Position.cpp 942–957,
 1134–1145. Numerical consumers only: no live LT_health or offset producer
 is assumed here and no estimator selection or actuator authority changes.
+
+GlobalStability (offline only) reconstructs MS_Position +0x475c..0x50f6.
+Each enabled axis starts with health 200 and three decaying envelopes.
+The second envelope uses VelocityErrorFilters +8 on XY but
+PositionErrorFilters +16 on Z; both use absolute velocity error +8
+in the health target. Stable axes refresh Position_Infs midpoint/time;
+loss destroys the check, not the stored offset. On reacquisition the
+envelopes and LT_health restart. copyTo supplies numeric fields only,
+never validity, flags or authority. The caller supplies finite filter
+states, timestep, clock and gates; upstream filter/gate derivation and
+runtime freshness remain unverified. No live connection.
