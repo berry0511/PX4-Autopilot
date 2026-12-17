@@ -294,16 +294,76 @@ struct PositionReplay {
 	bool acquireTransfer(AttitudeReplay &imu, uint64_t now, const Vec &gyro_frd, const Vec &specific_frd,
 			     double dt, float gain, const TransferInput &input, const replay::Grid &grid)
 	{
-		if ((phase != Phase::warming && phase != Phase::transfer) || !epoch || imu.phase != 3000 ||
-		    !imu.initialized || now <= last || now < last_error) {
-			return false;
-		}
-
 		auto next = imu;
-		if (!next.startDefault(gyro_frd, specific_frd, dt, gain, false, grid)) {
+		return prepareTransfer(next, now, gyro_frd, specific_frd, dt, gain, grid) &&
+		       finishTransfer(imu, next, now, dt, gain, input);
+	}
+
+	// MAX +4a64..538c: evaluate the candidates before the waiting
+	// history write. No externally selected ID or score in this path.
+	bool acquireTransferFromPvt(AttitudeReplay &imu, uint64_t now, const Vec &gyro_frd, const Vec &specific_frd,
+				    double dt, float gain, bool readable, uint64_t stamp, const replay::Q &ins,
+				    const Input (&inputs)[2], const replay::Grid &grid)
+	{
+		auto next = imu;
+		if (!prepareTransfer(next, now, gyro_frd, specific_frd, dt, gain, grid)) {
+			return false;
+		}
+		// Keep the ring in place; stage only the mutable scoring state.
+		Track bank[2]{tracks[0], tracks[1]};
+		auto g = gravity;
+		auto choice = selection;
+		const double score = assessInputs(now, dt, gain, AttitudeReplay::flu(next.force.value), inputs,
+						  g, bank, choice);
+		const TransferInput decision{readable, stamp, choice.selected.id, choice.selected.score, ins};
+		if (!finishTransfer(imu, next, now, dt, gain, decision)) {
+			return false;
+		}
+		gravity = g;
+		pure = score;
+		tracks[0] = bank[0];
+		tracks[1] = bank[1];
+		selection = choice;
+		return true;
+	}
+
+private:
+	double assessInputs(uint64_t now, double dt, double gain, const Vec &force_flu, const Input (&inputs)[2],
+			    Gravity &g, Track (&bank)[2], PositionSelection &choice) const
+	{
+		const Vec error = AttitudeReplay::direction(force_flu, {0., 0., 1.}, -force_flu, true);
+		const double score = g.update(error, sqrt(replay::dot(force_flu, force_flu)), dt, 1. / dt);
+		PositionSelection::Round round(choice.selected.id, score);
+		for (int j = 0; j < 2; j++) {
+			const auto &r = inputs[j];
+			auto &t = bank[j];
+			t.advance(now, dt, gain, r.session, r.receipt, r.xyz, r.delay, r.velocity_enu);
+			if (!t.epoch) {
+				continue;
+			}
+			t.assess(history, now, dt);
+			if (t.group && t.health.covered && t.health.mature) {
+				round.offer(first + j, t.group, t.health.score);
+			}
+		}
+		choice.update(round);
+		return score;
+	}
+
+	bool prepareTransfer(AttitudeReplay &next, uint64_t now, const Vec &gyro_frd, const Vec &specific_frd,
+			     double dt, float gain, const replay::Grid &grid) const
+	{
+		if ((phase != Phase::warming && phase != Phase::transfer) || !epoch || next.phase != 3000 ||
+		    !next.initialized || now <= last || now < last_error) {
 			return false;
 		}
 
+		return next.startDefault(gyro_frd, specific_frd, dt, gain, false, grid);
+	}
+
+	bool finishTransfer(AttitudeReplay &imu, AttitudeReplay &next, uint64_t now, double dt, float gain,
+			    const TransferInput &input)
+	{
 		const bool finish = transfer_count >= 4500 && transferValid(input.readable, input.stamp, input.slot, input.score);
 		if (finish) {
 			// +5430 goes straight to +4b04, skipping the default derivative
@@ -335,6 +395,7 @@ struct PositionReplay {
 		return true;
 	}
 
+public:
 	// Dispatch in time order before the corresponding attitude tick.
 	bool gyroReport(uint64_t time_us, unsigned index, bool data_error)
 	{
@@ -377,22 +438,7 @@ struct PositionReplay {
 		alignment_tick = 0;
 		last = now;
 		history.push(force_flu);
-		const Vec error = AttitudeReplay::direction(force_flu, {0., 0., 1.}, -force_flu, true);
-		pure = gravity.update(error, sqrt(replay::dot(force_flu, force_flu)), dt, 1. / dt);
-		PositionSelection::Round round(selection.selected.id, pure);
-		for (int j = 0; j < 2; j++) {
-			const auto &r = inputs[j];
-			auto &t = tracks[j];
-			t.advance(now, dt, gain, r.session, r.receipt, r.xyz, r.delay, r.velocity_enu);
-			if (!t.epoch) {
-				continue;
-			}
-			t.assess(history, now, dt);
-			if (t.group && t.health.covered && t.health.mature) {
-				round.offer(first + j, t.group, t.health.score);
-			}
-		}
-		selection.update(round);
+		pure = assessInputs(now, dt, gain, force_flu, inputs, gravity, tracks, selection);
 		// MS_Attitude +44c tests IErr before heading (+2cc4) and the
 		// current score gate (+3054). Even an empty scan finishes at
 		// Heading +3198. A later gyro error clears IErr, not Ready.

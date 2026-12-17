@@ -873,7 +873,13 @@ only this latched MAX status. It proves neither heading quality nor current
 aid availability and must not authorize outputs, arming or control.
 
 For continuous registered INS replay use resetAcquisition and acquire for
-the first 3000 accepted samples, then acquireTransfer on every decision.
+the first 3000 accepted samples, then acquireTransferFromPvt for slots
+6/7 on every decision. It consumes the two ENU velocity reports, not a
+caller-selected ID. It assesses prior history before writing this tick's
+force. A retained slot alone does not qualify: a readable, timestamped
+INS and a selected score strictly above 0.6 are required. A rejected IMU
+tick must not advance either track. Use acquireTransfer instead only for
+isolated tests with injected arbitration.
 Keep sampling the magnetic field. Wait for pending_dt before referenceStep,
 update and correct. The history and nominal TD4 derivatives survive transfer;
 the accepted completion tick advances force twice but gyro only once.

@@ -170,6 +170,25 @@ int main()
 		assert(aligned.update(4501, .004, .5, transfer.flu(transfer.force.value), absent));
 		assert(aligned.history.read(0., 1., span)(0) == .008 && span);
 
+		aligned.resetAcquisition();
+		AttitudeReplay dual{};
+		PositionReplay::Input receivers[2]{};
+		for (unsigned i = 0; i <= 6450; ++i) {
+			const uint64_t t = 1 + i * 4000ULL;
+			if (i < 3000) {
+				assert(aligned.acquire(dual, t, {}, down, .004, .5f, true, grid));
+				continue;
+			}
+			if (i % 25 == 0) {
+				receivers[0] = {1, t, false, .1, {}};
+				receivers[1] = {1, t, true, .1, {}};
+			}
+			assert(aligned.acquireTransferFromPvt(dual, t, {}, down, .004, .5f, true, 1, {}, receivers, grid));
+			assert(aligned.selection.selected.id == (i <= 4950 ? -1 : 7));
+			assert(aligned.ins_fixed == (i == 6450));
+		}
+		assert(dual.pending_dt == .004 && aligned.alignment_tick == 25800001);
+
 		AttitudeReplay imu{};
 		const AttitudeReplay::Gains gains{.45, .1, 2., .01};
 		const matrix::Vector3d force{50., 20., -980.665};
