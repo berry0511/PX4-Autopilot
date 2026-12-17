@@ -346,8 +346,8 @@ cm/s from zero, with diagnostic feedback. MS_Position 0x17fa–18ae
 uses current acceleration for displacement and trapezoidal velocity.
 No PX4 platform helper implements that mixed rule with independent XY/Z
 resets. Use calibrated vehicle_imu and matrix; assume zero extra MAX
-vertical body offset. Positive covered tilt aid plus heading seed is a
-temporary group proxy, not MAX position health. Disabled axes reset;
+vertical body offset. Group is input coverage from valid PVT and seeded heading,
+not MAX position health. Disabled axes reset;
 loss of tilt or IMU restart clears prediction. Drift is expected. Never
 use this preview for control or as a global fix.
 
@@ -363,13 +363,21 @@ eligible XYZ height datum before lever correction. Total loss discards
 the datum; XY/XYZ changes retain only the horizontal origin. This is
 not a persistent global reference.
 
-INS writes counts corrections since the last dimension reset. In -f only,
-use the tilt winner as a temporary navigation source, MS_Main slots
+INS sources (-f) reports time, XY and Z correction slots (6/7, -1 absent).
+PVT uses the scored branch (MS_Position 0x3e88–3f30). Each axis group
+acquires after one second below its spread limit. Competing sources
+must improve cost by more than max(25, 30% of current). The XY velocity
+filter and Z position derivative feed different decaying extrema. No
+tilt winner, tilt score or attitude-aid warmup gates navigation selection.
+A vertical-only loss preserves horizontal history. A missing source
+stops that correction; prediction coverage alone does not mean validity.
+
+INS writes counts corrected ticks since total reset. In -f only, use MS_Main slots
 12–15 startup values and the full-weight small-error branch. Integrate the
 selected position TD4 rate, correct current state, backfill the ten-tick
 history, and adjust both channels before storing. The 100 cm envelope
-is the minimum branch, not adaptive stabilization. Separate MAX XY/Z
-health, initial acquisition, gain scheduling, vertical bias learning
+is the minimum branch, not adaptive stabilization. Complete MAX health reporting,
+initial velocity alignment, gain scheduling, vertical bias learning
 and in-run parameter changes are not yet reproduced. No navigation
 publication or control authority.
 

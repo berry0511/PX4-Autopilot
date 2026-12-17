@@ -764,17 +764,39 @@ private:
 		}
 	}
 
+	bool usablePvt(int i) const
+	{
+		const auto &slot = _positions[i];
+		const auto &arm = _arms[i];
+		return slot.result.available && slot.state.last && (!arm.configured() || (arm.ready && arm.stamp == slot.state.last));
+	}
+
+	int predictionGroup() const
+	{
+		if (!_frames.magnetic_seeded && !_frames.dao_connected) {
+			return 0;
+		}
+
+		int group{};
+
+		for (int i = 0; i < 2; ++i) {
+			if (usablePvt(i)) {
+				group |= _positions[i].result.xyz ? 3 : 2;
+			}
+		}
+
+		return group;
+	}
+
 	void observePrediction(uint64_t sample, double dt, int group)
 	{
-		if (_errors->active != group) {
-			// Keep the horizontal datum through an XY/XYZ transition.
-			const auto origin = _errors->origin;
+		if (!group && _errors->active) {
 			_errors->reset();
+		}
 
-			if (group) {
-				_errors->origin = origin;
-			}
-
+		if (group != _errors->active) {
+			_errors->vertical_origin = false;
+			_errors->vertical_start = group == 3 ? sample : 0;
 			_errors->active = group;
 		}
 
@@ -788,19 +810,22 @@ private:
 			const auto &arm = _arms[i];
 			auto &channel = _errors->channels[i];
 
-			if (!track.group || !track.health.covered || !track.health.mature || !(track.health.score > 0.)
-			    || !slot.result.available || (arm.configured() && (!arm.ready || arm.stamp != slot.state.last))) {
+			if (!usablePvt(i)) {
 				channel = {};
 				continue;
 			}
 
 			const auto measurement = _errors->project(slot.result, arm.configured() ? arm.offset : matrix::Vector3d{});
-			const auto *past = _errors->lookup(track.delay, 1. / dt);
-			channel.observe(track.epoch, group & track.group, past, measurement, dt, _errors->gains);
-			channel.delay = track.delay;
+			const double delay = track.epoch == slot.epoch ? track.delay : slot.targetDelay();
+			const auto *past = _errors->lookup(delay, 1. / dt);
+			const bool xyz = slot.result.xyz && past && past->time_us >= _errors->vertical_start;
+			channel.observe(slot.epoch, xyz ? 3 : 2, past, measurement, dt, _errors->gains);
+			channel.delay = delay;
+			channel.xy_trust = slot.result.xy;
+			channel.z_trust = slot.result.z;
 		}
 
-		if (!_errors->correct(_prediction, _position_selection.selected.id - first_gps_slot, dt)) {
+		if (!_errors->correct(_prediction, dt)) {
 			resetPrediction();
 			return;
 		}
@@ -924,9 +949,8 @@ private:
 			}
 		}
 
-		// Diagnostic availability proxy, not MAX position health or a navigation validity flag.
-		const int group = position && covered && _position_selection.selected.score > 0.
-				  && (_frames.magnetic_seeded || _frames.dao_connected) ? _position_selection.selected.group : 0;
+		// Prediction coverage is separate from navigation selection and tilt aid.
+		const int group = _feedback ? predictionGroup() : 0;
 
 		if (_feedback) {
 			if (!_prediction.predict(_frames.attitude(_alignment * integral), specific_frd, dt, group)) {
@@ -952,6 +976,10 @@ private:
 							 e.previous.norm(), e.position.value.norm(), e.velocity.value.norm());
 					}
 
+					const int xy = _errors->xy.index;
+					const int z = _errors->z.index;
+					PX4_INFO("INS sources %llu %d %d", (unsigned long long)sample,
+						 xy < 0 ? -1 : first_gps_slot + xy, z < 0 ? -1 : first_gps_slot + z);
 					PX4_INFO("INS writes %llu %u", (unsigned long long)sample, (unsigned)_errors->corrections);
 					const auto &p = _prediction.position;
 					const auto &v = _prediction.velocity;

@@ -30,7 +30,23 @@ struct NavigationErrors {
 		matrix::Vector3d position{}, velocity{};
 	};
 
+	// MS_Position 0x4a40, 0x4f44. Only velocity envelope widths enter PVT arbitration.
+	struct Envelope {
+		double high{100.}, low{-100.};
+
+		void update(double x, double dt)
+		{
+			high = x > high ? x : high + 3. * dt * (x - high);
+			low = x < low ? x : low + 3. * dt * (x - low);
+		}
+
+		double span() const { return high - low; }
+	};
+
 	struct Channel {
+		Envelope bounds[3]{};
+		double xy_trust{}, z_trust{};
+
 		TrackingDifferentiator position{}, velocity{};
 		matrix::Vector3d previous{};
 		uint64_t epoch{}, history_time{};
@@ -51,11 +67,19 @@ struct NavigationErrors {
 				error(2) = 0.;
 			}
 
-			if (epoch != session || group != dimensions) {
+			if (epoch != session) {
 				*this = {};
 				epoch = session;
 				group = dimensions;
 				position.value = previous = error;
+
+			} else if (group != dimensions) {
+				// A vertical dropout must not reset the horizontal observer.
+				group = dimensions;
+				bounds[2] = {};
+				position.value(2) = previous(2) = error(2);
+				position.rate(2) = position.second(2) = position.third(2) = 0.;
+				velocity.value(2) = velocity.rate(2) = velocity.second(2) = velocity.third(2) = 0.;
 			}
 
 			// MS_Main.cpp slots 8–11 all default to 7. Difference at IMU rate, not PVT rate.
@@ -65,10 +89,84 @@ struct NavigationErrors {
 				return;
 			}
 
+			bounds[0].update(velocity.value(0), dt);
+			bounds[1].update(velocity.value(1), dt);
+
+			if (group == 3) {
+				bounds[2].update(position.rate(2), dt);
+			}
+
 			previous = error;
 			history_time = past->time_us;
 		}
 	};
+
+	struct Choice {
+		int index{-1};
+		unsigned samples{};
+
+		static double cost(const Channel &c, bool vertical)
+		{
+			if (vertical) {
+				return 5. * fmax(c.bounds[2].span(), fabs(c.velocity.value(2))) + .2 * c.z_trust;
+			}
+
+			double sum{};
+
+			for (int i = 0; i < 2; ++i) {
+				const double width = c.bounds[i].span();
+				const double term = 5. * width + 3.5 * fmax(0., fabs(c.velocity.value(i)) - width);
+				sum += term * term;
+			}
+
+			return sqrt(sum) + c.xy_trust;
+		}
+
+		void update(const Channel (&input)[2], bool vertical, double hz)
+		{
+			int best = -1;
+			double minimum = 1.e12, current = 1.e12, width = 1.e12;
+
+			for (int i = 0; i < 2; ++i) {
+				const auto &c = input[i];
+
+				if (!c.group || (vertical && c.group != 3)) {
+					continue;
+				}
+
+				const double score = cost(c, vertical);
+
+				if (i == index) {
+					current = score;
+				}
+
+				if (score < minimum) {
+					best = i;
+					minimum = score;
+					width = vertical ? c.bounds[2].span() : hypot(c.bounds[0].span(), c.bounds[1].span());
+				}
+			}
+
+			if (best < 0 || (!vertical && index >= 0 && width > 300.)) {
+				*this = {};
+				return;
+			}
+
+			if (index < 0) {
+				if (width >= (vertical ? 70. : 120.)) {
+					samples = 0;
+
+				} else if (++samples >= hz) {
+					index = best;
+				}
+
+			} else if (!std::isfinite(current) || minimum - current < -fmax(25., .3 * current)) {
+				index = best;
+			}
+		}
+	};
+
+	Choice xy{}, z{};
 
 	static constexpr unsigned capacity = 120;
 	TimestampedRingBuffer<Sample, capacity> history;
@@ -78,6 +176,7 @@ struct NavigationErrors {
 	PvtInput::Local origin{};
 	double altitude{};
 	bool vertical_origin{};
+	uint64_t vertical_start{};
 	matrix::Vector3d accumulated{};
 	uint32_t corrections{};
 
@@ -102,10 +201,13 @@ struct NavigationErrors {
 	void reset()
 	{
 		history.reset();
+		xy = {};
+		z = {};
 		phase = 0;
 		active = 0;
 		origin = {};
 		vertical_origin = false;
+		vertical_start = 0;
 		accumulated.zero();
 		corrections = 0;
 		channels[0] = {};
@@ -131,23 +233,33 @@ struct NavigationErrors {
 	}
 
 	// Full-weight, small-error branch only. No additional vertical acceleration offset.
-	bool correct(InertialPrediction &state, int selected, double dt)
+	bool correct(InertialPrediction &state, double dt)
 	{
-		if (selected < 0 || selected >= 2 || !channels[selected].group) {
+		xy.update(channels, false, 1. / dt);
+		z.update(channels, true, 1. / dt);
+
+		if (xy.index < 0 && z.index < 0) {
+			accumulated.zero();
 			return true;
 		}
 
-		const auto &source = channels[selected];
-		const int axes = source.group == 3 ? 3 : 2;
 		matrix::Vector3d dp{}, dv{};
 
-		for (int i = 0; i < axes; ++i) {
-			const bool z = i == 2;
+		for (int i = 0; i < 3; ++i) {
+			const bool vertical = i == 2;
+			const int selected = vertical ? z.index : xy.index;
+
+			if (selected < 0) {
+				accumulated(i) = 0.;
+				continue;
+			}
+
+			const auto &source = channels[selected];
 			accumulated(i) += source.position.rate(i) * dt;
 			// Conservative minimum MAX envelope, pending stabilization extrema.
 			const double limited = fmax(-100., fmin(100., accumulated(i)));
-			dp(i) = static_cast<double>(z ? gains.z_s : gains.xy_s) * dt * limited;
-			dv(i) = static_cast<double>(z ? gains.z_v : gains.xy_v) * dt * source.velocity.value(i);
+			dp(i) = static_cast<double>(vertical ? gains.z_s : gains.xy_s) * dt * limited;
+			dv(i) = static_cast<double>(vertical ? gains.z_v : gains.xy_v) * dt * source.velocity.value(i);
 		}
 
 		if (!accumulated.isAllFinite() || !dp.isAllFinite() || !dv.isAllFinite()) {
@@ -157,7 +269,7 @@ struct NavigationErrors {
 		state.position += dp;
 		state.velocity += dv;
 		// MS_Position 0x6404, 0x6ff2: vertical starts at the delayed epoch.
-		const matrix::Vector3d shift{dp(0), dp(1), dp(2) + dv(2) * source.delay};
+		const matrix::Vector3d shift{dp(0), dp(1), dp(2) + dv(2) * (z.index >= 0 ? channels[z.index].delay : 0.)};
 		unsigned index = history.get_newest_index();
 
 		for (unsigned n = 1; n <= capacity; ++n) {
@@ -195,6 +307,8 @@ struct NavigationErrors {
 				peer.position.value(i) -= filtered(i);
 				peer.position.rate(i) -= dv(i);
 				peer.velocity.value(i) -= dv(i);
+				peer.bounds[i].high -= dv(i);
+				peer.bounds[i].low -= dv(i);
 			}
 		}
 
