@@ -45,3 +45,27 @@ in-flight notch changes, other orders or helicopter dynamics are covered.
 ObserverSection shares double direct-form histories with VerticalObserver.
 PX4 NotchFilter and LowPassFilter2p use float coefficients and do not
 expose the four-delay residual shift. No observer is linked into flight.
+
+QuadRateLoop.hpp joins these kernels in an offline, synchronous 4X
+replay. No work queue, arming, uORB, actuator driver or flight access.
+Only the default ordinary 4X body-rate branch is covered, not FPV or
+angle mode. Supply tracker outputs (body rate, acceleration and jerk),
+yaw-removed unit tilt, ENU up acceleration, FLU gyro, tilt cosine, flight
+and independent pre-flight flags, thrust percent and allocation gain
+scale. These inputs are not generated here. Use the 800 Hz sample
+clock and 400 Hz target cadence from ctrl_Main; do not duplicate 250 Hz
+SITL samples. Replay starts cold: zero prior allocation and hover.
+A bad phase/time or invalid input invalidates the loop until reset.
+The first tick has no allocation; allocation_time holds on divider ticks.
+Each request uses the previous gain scale and previous hover estimate.
+The new allocation supplies updated effective gain and realized axis
+values to the observers, not the unrestricted request or rotor percentages.
+
+QuadAllocation.hpp returns MAX model units and diagnostic nonlinear
+rotor percentages in reference order only. PX4 sequential desaturation
+does not implement this hover-limited collective raise, lift-curve yaw
+ratio or synchronous observer feedback. The default curve and priority
+are fixed to the source baseline; no vehicle-specific tuning. Revisit
+configuration, actual tracker and mode logic, sensor timing, reset and
+authority boundaries before any live connection. Host assertions in
+test/quad_rate_loop.cpp exercise saturation, divider hold and rejection.
