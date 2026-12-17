@@ -391,9 +391,8 @@ OffboardTimeout is an offline numerical mode step, not a subscriber or
 flight-mode authority. PX4 commander offboardCheck checks aggregate message
 freshness, not MAX's separate Z/yaw/XY clocks. Reference: M32_PosCtrl.cpp
 148–149,1318 (50 Hz), FlightMode_OffBoard.cpp 35–38,178–211. Start on mode
-entry; exercise only the enabled, non-manual, no-nav-command branch. The
-RC manual window (including startup), message decoding and mode arbitration
-are outside this step. Supply monotonic microseconds and which axis groups
+entry. The basic step assumes the enabled, non-manual, no-nav-command
+branch; stepReceiver below adds the airborne manual window. Supply monotonic microseconds and which axis groups
 the decoded message would refresh. Evaluate lock requests before setters,
 repeating every mode tick strictly after 1 s. Use fresh Continue events
 between mode ticks. Repeating ZLock also reseeds tracker position during
@@ -419,3 +418,21 @@ also excluded. These are explicit test boundaries, not MAX equivalence.
 Stage inputs on copies, use refresh only for Ready results, evaluate the
 timeout before overlaying accepted groups, and discard on RTL. Caller
 provides measured/aligned yaw. No live routing, authority or clock changes.
+
+OffboardTimeout::stepReceiver (offline, airborne, no navigation command):
+use monotonic microseconds since boot, not time relative to mode entry.
+Use this entry point consistently when simulating RC. PX4 ManualControl.cpp
+140ff uses stick movement, not the MAX 45–55 inclusive neutral range and
+elapsed time since last deflection. The startup window is strictly under
+1.5 s even with takeover inhibited; inhibition prevents renewal only.
+During manual ticks discard messages, apply the decision and clear the
+three command clocks to zero. Loss of RC then tests age from boot, so an
+immediate RTL request is possible. This is not an RTL implementation.
+Input channels are finite 0–100; invalid available channels or invalid
+required motion inputs require re-entry. Supply measured FLU velocity
+(cm/s), tracker yaw and alignment (rad); no truth or native yaw fallback.
+Only MAX defaults: 5 deadband subtracted for translation but not yaw,
+500/400 cm/s vertical, 80 deg/s yaw, 1500 cm/s horizontal and 600 cm/s².
+References: FlightMode_OffBoard.cpp 35–38,117–212, TimeBase.hpp 71–74,
+119–138, Modes.cpp 946,958, ctrl_Position.cpp 766–811,4447–4462,
+Ctrl_Attitude.cpp 4980. No receiver subscription or authority.
