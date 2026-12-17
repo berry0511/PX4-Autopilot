@@ -874,6 +874,14 @@ normalized correction, sets ins_fixed and allows aligned tracking that tick.
 Only consume the correction on success. Invalid quaternion protection is local.
 No external INS is registered here; ordinary GNSS is not a transfer source.
 
+For single calibrated FRD logs, call HeadingReplay::sampleCalibrated after
+every accepted startDefault or predict, passing the latest consumed field
+and its publication time in microseconds (zero if absent). Do not skip the
+first 3000 ticks: MS_Attitude +253c calls Heading before alignment. Heading
++141c..142a returns after filtering without scanning at these counts. Keep
+that magnetic state for the first scan. Do not call sample a second time.
+A false return means the field is absent, not that the IMU must restart.
+
 For aligned MAX reference runs, use a fresh HeadingReplay per session and
 call referenceStep instead of step before PositionReplay::update. Supply
 boot microseconds and confirmed ground state explicitly. On the aligned

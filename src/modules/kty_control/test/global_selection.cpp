@@ -106,18 +106,35 @@ int main()
 		}
 
 		AttitudeReplay startup{};
+		HeadingReplay warming{};
+		const matrix::Vector3d field{.2, 0., .4};
 		const matrix::Vector3d down{0., 0., -980.665};
 		assert(!startup.startDefault({}, down, .004, 10.f, true, grid));
 		for (unsigned i = 0; i < 3000; ++i) {
 			assert(startup.startDefault({}, down, .004, .5f, true, grid));
 			assert(startup.phase == i + 1 && !startup.pending_dt);
+			const uint64_t now = 1000 + 4000ULL * i;
+			assert(warming.sampleCalibrated(now, now - (i % 5) * 4000, .02, .004, .5,
+							i < 1500 ? field : matrix::Vector3d{0., -.2, .4}, startup));
+			assert(!warming.frames.initial_scan_done);
 		}
+		const auto &warm = warming.magnetic.slots[0].td.value;
+		assert(warm(0) > 0. && warm(1) > 0. && warm(2) < 0.);
 		assert(!startup.predict({}, down, .004, .5));
 		assert(startup.startDefault({}, down, .004, .5f, false, grid));
 		assert(startup.phase == 3000 && !startup.pending_dt);
 		assert(startup.startDefault({}, down, .004, .5f, true, grid));
 		assert(startup.phase == 20000 && startup.pending_dt == .004 && startup.joint(0) == 1.);
 		assert(!startup.startDefault({}, down, .004, .5f, true, grid));
+
+		assert(warming.sampleCalibrated(12005000, 12001000, .02, .004, .5, {0., -.2, .4}, startup));
+		PositionReplay aligned{};
+		aligned.resetReference();
+		double seed{};
+		assert(warming.referenceStep(aligned, startup.joint, .004, grid, 12005000, false, seed));
+		assert(seed > 0. && seed < M_PI_2 && warming.frames.initial_scan_done);
+		assert(!warming.sampleCalibrated(12009000, 12010000, .02, .004, .5, field, startup));
+		assert(!warming.magnetic.roles.stamp[0]);
 
 		AttitudeReplay imu{};
 		const AttitudeReplay::Gains gains{.45, .1, 2., .01};

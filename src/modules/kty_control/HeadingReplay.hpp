@@ -73,6 +73,21 @@ struct HeadingReplay {
 					     replay::transform(q, raw - magnetic.slots[i].offset));
 	}
 
+	// Single calibrated PX4 field, no second installation rotation. Call once
+	// after each accepted IMU sample, including warm-up (+253c, not just +2cc4).
+	// A missing field invalidates the slot, not the accepted IMU prediction.
+	bool sampleCalibrated(uint64_t now_us, uint64_t stamp_us, double period, double dt, double gain,
+			      const Vec &field_frd, const AttitudeReplay &imu)
+	{
+		const auto &u = imu.integral;
+		const Q gyro_flu{u(0), u(1), -u(2), -u(3)};
+		MagneticReplay::Mount identity{};
+		identity.valid = true;
+		const bool valid = imu.initialized && stamp_us && stamp_us <= now_us && now_us <= UINT64_MAX / 10;
+		return sample(0, now_us * 10, stamp_us * 10, valid, false, period, dt, gain,
+			      AttitudeReplay::flu(field_frd), gyro_flu, identity);
+	}
+
 	// The delayed integral is FRD. Preserve both basis changes and the
 	// intervening normalization, even for a purely horizontal antenna.
 	static Q sensorFrame(const Q &joint, const matrix::Quatf &gyro)
