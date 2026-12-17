@@ -21,7 +21,7 @@ struct NavigationOutput {
 	vehicle_attitude_s a{};
 	vehicle_odometry_s o{};
 	uint64_t epoch{}, reference{};
-	bool had_xy{}, had_z{}, interrupted{};
+	bool had_xy{}, had_z{}, had_vxy{}, had_vz{}, interrupted{};
 
 	void update(uint64_t now, uint64_t sample, uint64_t session, const matrix::Quatd &q,
 		    const InertialPrediction &state, const NavigationErrors &nav, bool heading)
@@ -65,8 +65,12 @@ struct NavigationOutput {
 			reference = sample;
 		}
 
-		const bool xy = nav.xy.index >= 0 && reference;
-		const bool z = nav.z.index >= 0 && nav.vertical_origin;
+		const bool horizontal = nav.xy.index >= 0 && reference;
+		const bool vertical = nav.z.index >= 0 && nav.vertical_origin;
+		const bool xy = horizontal && nav.gains.xy_s > 0.f;
+		const bool z = vertical && nav.gains.z_s > 0.f;
+		const bool vxy = horizontal && nav.gains.xy_v > 0.f;
+		const bool vz = vertical && nav.gains.z_v > 0.f;
 		const auto &p = state.position;
 		const auto &v = state.velocity;
 		const float north = static_cast<float>(p(1) * .01);
@@ -76,20 +80,48 @@ struct NavigationOutput {
 		const float ve = static_cast<float>(v(0) * .01);
 		const float vd = static_cast<float>(-v(2) * .01);
 
+		// Derivatives of corrected outputs, never across an epoch or validity gap.
+		l.ax = l.ay = l.az = l.z_deriv = NAN;
+
+		if (!restart && l.timestamp_sample && sample > l.timestamp_sample) {
+			const float hz = 1.e6f / static_cast<float>(sample - l.timestamp_sample);
+
+			if (vxy && l.v_xy_valid) {
+				l.ax = (vn - l.vx) * hz;
+				l.ay = (ve - l.vy) * hz;
+			}
+
+			if (vz && l.v_z_valid) {
+				l.az = (vd - l.vz) * hz;
+			}
+
+			if (z && l.z_valid) {
+				l.z_deriv = (down - l.z) * hz;
+			}
+		}
+
 		if (xy && had_xy && (restart || !l.xy_valid)) {
 			l.delta_xy[0] = north - l.x;
 			l.delta_xy[1] = east - l.y;
+			++l.xy_reset_counter;
+			reset = true;
+		}
+
+		if (vxy && had_vxy && (restart || !l.v_xy_valid)) {
 			l.delta_vxy[0] = vn - l.vx;
 			l.delta_vxy[1] = ve - l.vy;
-			++l.xy_reset_counter;
 			++l.vxy_reset_counter;
 			reset = true;
 		}
 
 		if (z && had_z && (restart || !l.z_valid)) {
 			l.delta_z = down - l.z;
-			l.delta_vz = vd - l.vz;
 			++l.z_reset_counter;
+			reset = true;
+		}
+
+		if (vz && had_vz && (restart || !l.v_z_valid)) {
+			l.delta_vz = vd - l.vz;
 			++l.vz_reset_counter;
 			reset = true;
 		}
@@ -98,13 +130,22 @@ struct NavigationOutput {
 		if (xy) {
 			l.x = north;
 			l.y = east;
+		}
+
+		if (vxy) {
 			l.vx = vn;
 			l.vy = ve;
 		}
 
 		if (z) {
 			l.z = down;
+		}
+
+		if (vz) {
 			l.vz = vd;
+		}
+
+		if (z) {
 			const float alt = static_cast<float>((nav.altitude + p(2)) * .01);
 
 			if (had_z && (restart || !l.z_valid)) {
@@ -116,12 +157,15 @@ struct NavigationOutput {
 
 		had_xy |= xy;
 		had_z |= z;
-		l.xy_valid = l.v_xy_valid = xy;
-		l.z_valid = l.v_z_valid = z;
+		had_vxy |= vxy;
+		had_vz |= vz;
+		l.xy_valid = xy;
+		l.v_xy_valid = vxy;
+		l.z_valid = z;
+		l.v_z_valid = vz;
 		l.heading = static_cast<float>(matrix::Euler<double>(q).psi());
 		l.heading_var = l.tilt_var = l.unaided_heading = NAN;
 		l.heading_good_for_control = false;
-		l.ax = l.ay = l.az = l.z_deriv = NAN;
 		l.dist_bottom = l.dist_bottom_var = NAN;
 		l.vxy_max = l.vz_max = l.hagl_min = l.hagl_max_z = l.hagl_max_xy = NAN;
 		l.eph = l.epv = l.evh = l.evv = g.eph = g.epv = NAN;
@@ -146,9 +190,9 @@ struct NavigationOutput {
 		o.position[0] = xy ? north : NAN;
 		o.position[1] = xy ? east : NAN;
 		o.position[2] = z ? down : NAN;
-		o.velocity[0] = xy ? vn : NAN;
-		o.velocity[1] = xy ? ve : NAN;
-		o.velocity[2] = z ? vd : NAN;
+		o.velocity[0] = vxy ? vn : NAN;
+		o.velocity[1] = vxy ? ve : NAN;
+		o.velocity[2] = vz ? vd : NAN;
 
 		for (int i = 0; i < 3; ++i) {
 			o.angular_velocity[i] = o.position_variance[i] = o.orientation_variance[i] = o.velocity_variance[i] = NAN;

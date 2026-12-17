@@ -408,3 +408,12 @@ odometry axes and unavailable accuracies are NaN. Restored axes increment
 reset counters and report changes since the last valid output. The global
 projection inverts the KTY current-latitude map, not the PX4 map projection.
 Heading alignment to true north and global accuracy remain unqualified.
+
+The SITL probe independently withholds XY, Z, VXY and VZ if their
+respective startup gain is zero (open-loop ablation). This is a KTY
+transport guard, not a MAX threshold. ax/ay/az and z_deriv difference
+consecutive corrected outputs over IMU sample time, including feedback;
+they are not raw IMU or filtered control inputs. First samples and
+reacquisitions have no derivative. MAX arbitration costs, residual
+envelopes and receiver accuracy are not state error standard deviations;
+eph/epv/evh/evv remain unknown.
