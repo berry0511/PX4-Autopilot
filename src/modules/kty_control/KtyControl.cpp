@@ -30,6 +30,7 @@ public:
 		perf_free(_receipt_errors);
 		perf_free(_historical);
 		perf_free(_missed);
+		perf_free(_split);
 		perf_free(_mapped);
 		perf_free(_ticks);
 		perf_free(_allocations);
@@ -110,6 +111,7 @@ public:
 			perf_print_counter(_mapped);
 			perf_print_counter(_historical);
 			perf_print_counter(_missed);
+			perf_print_counter(_split);
 		}
 
 		if (_buffered) {
@@ -299,7 +301,31 @@ private:
 
 		vehicle_imu_s imu{};
 
-		if ((_nav && !_att.copy(&a)) || !_imu.copy(&imu) || !valid(a, l, imu)) {
+		if ((_nav && !_att.copy(&a)) || !_imu.copy(&imu)) {
+			interrupt();
+			return;
+		}
+
+		// The local callback can race the next attitude/IMU publication. Wait for
+		// its matching local callback, never drive or advance on a split tuple.
+		// recover() must still validate every skipped sample from the paired queue.
+		if (_buffered && _last.timestamp_sample && l.timestamp_sample == _last.timestamp_sample + 1250
+		    && hrt_elapsed_time(&l.timestamp_sample) <= 2500
+		    && (a.timestamp_sample > l.timestamp_sample || imu.timestamp_sample > l.timestamp_sample)
+		    && a.timestamp_sample >= l.timestamp_sample && imu.timestamp_sample >= a.timestamp_sample
+		    && imu.timestamp_sample - l.timestamp_sample <= 2500
+		    && (a.timestamp_sample - l.timestamp_sample) % 1250 == 0
+		    && (imu.timestamp_sample - l.timestamp_sample) % 1250 == 0) {
+			perf_count(_split);
+
+			if (_local.updated()) {
+				ScheduleNow();
+			}
+
+			return;
+		}
+
+		if (!valid(a, l, imu)) {
 			interrupt();
 			return;
 		}
@@ -595,6 +621,7 @@ private:
 	uint32_t _receipt_sequence{};
 	perf_counter_t _receipt_errors{perf_alloc(PC_COUNT, "shadow receipt errors")};
 	uORB::Subscription _history{ORB_ID(kty_control_history)};
+	perf_counter_t _split{perf_alloc(PC_COUNT, "shadow split reads")};
 	perf_counter_t _historical{perf_alloc(PC_COUNT, "shadow history")};
 	perf_counter_t _missed{perf_alloc(PC_COUNT, "shadow missed allocations")};
 	uORB::Subscription _imu{ORB_ID(vehicle_imu)};
