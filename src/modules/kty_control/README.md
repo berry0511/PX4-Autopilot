@@ -48,8 +48,8 @@ expose the four-delay residual shift. No observer is linked into flight.
 
 QuadRateLoop.hpp joins these kernels in an offline, synchronous 4X
 replay. No work queue, arming, uORB, actuator driver or flight access.
-Only the default ordinary 4X body-rate branch is covered, not FPV or
-angle mode. Supply tracker outputs (body rate, acceleration and jerk),
+The default step() method takes post-tracker 4X body-rate targets.
+For angle mode see below. FPV is not covered. Supply tracker outputs (body rate, acceleration and jerk),
 yaw-removed unit tilt, ENU up acceleration, FLU gyro, tilt cosine, flight
 and independent pre-flight flags, thrust percent and allocation gain
 scale. These inputs are not generated here. Use the 800 Hz sample
@@ -69,3 +69,22 @@ are fixed to the source baseline; no vehicle-specific tuning. Revisit
 configuration, actual tracker and mode logic, sensor timing, reset and
 authority boundaries before any live connection. Host assertions in
 test/quad_rate_loop.cpp exercise saturation, divider hold and rejection.
+
+Angle mode: reset(true) then stepAngles(), starting with ground samples
+to seed yaw. Supply roll/pitch tilt-vector components (not Euler angles)
+and the continuous yaw goal already unwrapped by the command layer. The
+measured yaw must be from the same yaw/twist decomposition as sample.tilt.
+On the ground the caller must follow measured yaw until a command replaces
+the held target. Mode mismatch or invalid input requires a reset.
+AngleTracker uses PX4 matrix vectors and quaternions; a generic slew or
+trajectory limiter lacks the coupled radial TD3 derivatives, yaw TD4
+and MAX feedforward contract. The 400 Hz step filters acceleration using
+the prior level-frame tracker state, then computes the new body-frame
+target and derivatives. Use the roll/pitch angle gain for yaw here, as
+in Ctrl_Attitude.cpp:4456,4553. The wrapped tilt correction is bounded
+by 4*pi, below the source's raw 350 limit. No new tuning parameters.
+
+Test angle_loop.cpp with assertions enabled. This is numeric replay, not
+a real-time task: no live sensors, automatic mode transitions, arming or
+motor interface. Store loop state off the task stack when integrating;
+compiler frame sizes alone are not runtime stack or timing evidence.

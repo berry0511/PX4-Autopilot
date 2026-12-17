@@ -1,6 +1,7 @@
 #pragma once
 
 #include <stdint.h>
+#include "AngleTracker.hpp"
 #include "QuadAllocation.hpp"
 #include "RateObserver.hpp"
 #include "VerticalObserver.hpp"
@@ -25,7 +26,14 @@ public:
 		bool pre_rp{}, pre_yaw{};
 	};
 
+	struct AngleTarget {
+		matrix::Vector3d angles{}; // tilt vector and continuous tracker-domain yaw
+		double yaw{}, throttle{}, gain_scale{};
+		bool pre_rp{}, pre_yaw{};
+	};
+
 	struct Trace {
+		AngleTracker::Output tracking{};
 		RateObserver::Estimate axes[3]{};
 		VerticalObserver::Estimate vertical{};
 		matrix::Vector3d request{}, filtered_acceleration{};
@@ -33,9 +41,20 @@ public:
 		uint64_t allocation_time{};
 	};
 
-	bool reset()
+	bool reset(bool angle_mode = false)
 	{
-		*this = {};
+		_tracker = {};
+		_tracking = {};
+		_held = {};
+		_previous.zero();
+		_delay.zero();
+		_filtered.zero();
+		_request.zero();
+		_last = _stamp = 0;
+		_scale = 1.;
+		_hover = 0.;
+		_due = false;
+		_angle_mode = angle_mode;
 		_ready = _vertical.reset(800.) && _axes[0].reset({}) && _axes[1].reset({})
 			 && _axes[2].reset(RateObserver::Profile::yaw(800.));
 		return _ready;
@@ -43,7 +62,28 @@ public:
 
 	bool step(const Sample &s, const Target &target, Trace &out)
 	{
+		return advance(s, target, nullptr, out);
+	}
+
+	bool stepAngles(const Sample &s, const AngleTarget &angles, Trace &out)
+	{
+		Target target{};
+		target.throttle = angles.throttle;
+		target.gain_scale = angles.gain_scale;
+		target.pre_rp = angles.pre_rp;
+		target.pre_yaw = angles.pre_yaw;
+		return advance(s, target, &angles, out);
+	}
+
+private:
+	bool advance(const Sample &s, Target target, const AngleTarget *angles, Trace &out)
+	{
 		out = {};
+
+		if (_angle_mode != (angles != nullptr) || (angles && (!angles->angles.isAllFinite() || !std::isfinite(angles->yaw)))) {
+			return invalidate();
+		}
+
 		if (!_ready || !s.time_us || (_last && (s.time_us <= _last || s.time_us - _last != 1250))
 		    || !(s.cosine > 0. && s.cosine <= 1.) || !s.tilt.isAllFinite()
 		    || fabs(s.tilt.norm_squared() - 1.) > 1.e-6 || !target.rate.isAllFinite()
@@ -72,8 +112,26 @@ public:
 			// Before tracker advance: use its previous acceleration in the tilt frame.
 			const auto error = _previous - s.tilt.rotateVector(acceleration);
 			_delay += (error - _delay) * (8. * 2. * M_PI / 400.);
-			_filtered = s.tilt.rotateVectorInverse(_previous - _delay);
-			_previous = target.acceleration;
+			const matrix::Vector3d level_acc = _previous - _delay;
+			_filtered = s.tilt.rotateVectorInverse(level_acc);
+
+			if (angles) {
+				const matrix::Vector3d rate{frame.axes[0].rate, frame.axes[1].rate, frame.axes[2].rate};
+
+				if (!_tracker.advance(angles->angles, angles->yaw, s.airborne, s.tilt, s.tilt.rotateVector(rate),
+						      level_acc, _tracking)) {
+					return invalidate();
+				}
+
+				target.rate = _tracking.rate;
+				target.acceleration = _tracking.acceleration;
+				target.jerk = _tracking.jerk;
+				_previous = _tracking.tracker_acceleration;
+
+			} else {
+				_previous = target.acceleration;
+			}
+
 			_request = demand(target, frame.axes, _filtered, _scale);
 
 			if (!QuadAllocation::solve(target.throttle, _hover, _request, _held)) {
@@ -95,6 +153,7 @@ public:
 			return invalidate();
 		}
 
+		frame.tracking = _tracking;
 		frame.allocation = _held;
 		frame.allocation_time = _stamp;
 		frame.request = _request;
@@ -105,6 +164,7 @@ public:
 		return true;
 	}
 
+public:
 	static matrix::Vector3d demand(const Target &t, const RateObserver::Estimate (&axes)[3],
 				     const matrix::Vector3d &acc, double scale)
 	{
@@ -126,10 +186,14 @@ public:
 private:
 	bool invalidate()
 	{
-		*this = {};
+		// No further outputs until reset reinitializes every observer and held value.
+		_ready = false;
 		return false;
 	}
 
+	AngleTracker _tracker{};
+	AngleTracker::Output _tracking{};
+	bool _angle_mode{};
 	RateObserver _axes[3]{};
 	VerticalObserver _vertical{};
 	QuadAllocation _held{};
