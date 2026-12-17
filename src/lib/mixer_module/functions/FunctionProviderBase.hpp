@@ -48,6 +48,9 @@ public:
 	struct Context {
 		px4::WorkItem &work_item;
 		const float &thrust_factor;
+#if defined(CONFIG_MODULES_KTY_CONTROL)
+		bool kty_stop{false};
+#endif
 	};
 
 	FunctionProviderBase() = default;

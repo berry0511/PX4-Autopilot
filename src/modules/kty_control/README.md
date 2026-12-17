@@ -205,3 +205,17 @@ NaN. The diagnostic linear ESC span maps 10–100 percent to 0–1 assuming
 THR_MDL_FAC=0 and nonreversible motors, not a calibrated thrust model.
 PX4 ESC limits, actual rotor speed, feedback and authorization still need
 validation before any output. Zero normalized control is NOT disarm.
+
+## Native ESC stop-only integration (SITL)
+
+PX4_KTY_X500_STOP=1 on gz_x500 selects -o instead of -x. The controller
+publishes only all-NaN stop frames on the actuator_motors schema alias
+kty_actuator_motors. Normal frames carry the matched IMU sample; input
+loss/stop invalidates that timestamp. The native GZ ESC mixer subscribes
+to the alias instead of actuator_motors and cannot return finite motor
+values in this profile. The final ESC boundary also forces zero velocity,
+including actuator-test and failsafe overrides. This is a stop-only
+transport test, not a positive thrust path. No platform arming changes.
+The shared uORB advertised bit cannot exclude another publisher; the
+separate topic excludes ordinary allocator traffic, not arbitrary writers
+to that alias or direct external Gazebo commands. No flight authorization.

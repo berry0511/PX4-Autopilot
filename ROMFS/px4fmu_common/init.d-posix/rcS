@@ -288,7 +288,7 @@ fi
 #
 # Configure vehicle type specific parameters.
 # Note: rc.vehicle_setup is the entry point for all vehicle type specific setup.
-if [ "$PX4_KTY_X500_SHADOW" = "1" ]
+if [ "$PX4_KTY_X500_SHADOW" = "1" ] || [ "$PX4_KTY_X500_STOP" = "1" ]
 then
 	# No native control stack or allocator in this non-actuating SITL profile.
 	if [ "$PX4_SIM_MODEL" != "gz_x500" ] || ! param compare -s SYS_AUTOSTART 4001
@@ -298,7 +298,12 @@ then
 	fi
 
 	land_detector start multicopter || exit 1
-	kty_control start -x || exit 1
+	if [ "$PX4_KTY_X500_STOP" = "1" ]
+	then
+		kty_control start -o || exit 1
+	else
+		kty_control start -x || exit 1
+	fi
 else
 	. ${R}etc/init.d/rc.vehicle_setup
 fi

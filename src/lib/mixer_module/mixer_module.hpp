@@ -189,6 +189,11 @@ public:
 	 */
 	float actualFailsafeValue(int index) const;
 
+#if defined(CONFIG_MODULES_KTY_CONTROL)
+	// Bind before the first subscription allocation; never switch a running provider.
+	void bindKtyStop() { _kty_stop = true; }
+#endif
+
 	void setIgnoreLockdown(bool ignore_lockdown) { _ignore_lockdown = ignore_lockdown; }
 
 	/**
@@ -269,6 +274,9 @@ private:
 	unsigned _max_topic_update_interval_us{0}; ///< max topic update interval (0=unlimited)
 
 	bool _throttle_armed{false};
+#if defined(CONFIG_MODULES_KTY_CONTROL)
+	bool _kty_stop{false};
+#endif
 	bool _ignore_lockdown{false}; ///< if true, ignore the _armed.lockdown flag (for HIL outputs)
 
 	const SchedulingPolicy _scheduling_policy;

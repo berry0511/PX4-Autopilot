@@ -135,6 +135,12 @@ void MixingOutput::initParamHandles(const uint8_t instance_start)
 void MixingOutput::printStatus() const
 {
 	PX4_INFO("Param prefix: %s", _param_prefix);
+#if defined(CONFIG_MODULES_KTY_CONTROL)
+	if (_kty_stop) {
+		PX4_INFO("Motor source: kty_actuator_motors (stop only)");
+	}
+
+#endif
 	perf_print_counter(_control_latency_perf);
 
 	if (_wq_switched) {
@@ -267,7 +273,10 @@ bool MixingOutput::updateSubscriptions(bool allow_wq_switch)
 
 	cleanupFunctions();
 
-	const FunctionProviderBase::Context context{_interface, _param_thr_mdl_fac.reference()};
+	FunctionProviderBase::Context context{_interface, _param_thr_mdl_fac.reference()};
+#if defined(CONFIG_MODULES_KTY_CONTROL)
+	context.kty_stop = _kty_stop;
+#endif
 	int provider_indexes[MAX_ACTUATORS] {};
 	int next_provider = 0;
 	int subscription_callback_provider_index = INT_MAX;

@@ -76,6 +76,9 @@ private:
 
 	gz::transport::Node &_node;
 	pthread_mutex_t _node_mutex;
+#if defined(CONFIG_MODULES_KTY_CONTROL)
+	bool _stop_only{};
+#endif
 
 	MixingOutput _mixing_output{"SIM_GZ_EC", MAX_ACTUATORS, *this, MixingOutput::SchedulingPolicy::Auto, false, false};
 

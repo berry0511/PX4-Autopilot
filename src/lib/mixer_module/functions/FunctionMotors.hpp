@@ -49,7 +49,12 @@ public:
 	static_assert(actuator_motors_s::ACTUATOR_FUNCTION_MOTOR1 == (int)OutputFunction::Motor1, "Unexpected motor idx");
 
 	FunctionMotors(const Context &context) :
+#if defined(CONFIG_MODULES_KTY_CONTROL)
+		_topic(&context.work_item, context.kty_stop ? ORB_ID(kty_actuator_motors) : ORB_ID(actuator_motors)),
+		_stop_only(context.kty_stop),
+#else
 		_topic(&context.work_item, ORB_ID(actuator_motors)),
+#endif
 		_thrust_factor(context.thrust_factor)
 	{
 		for (int i = 0; i < actuator_motors_s::NUM_CONTROLS; ++i) {
@@ -66,7 +71,16 @@ public:
 		}
 	}
 
-	float value(OutputFunction func) override { return _data.control[(int)func - (int)OutputFunction::Motor1]; }
+	float value(OutputFunction func) override
+	{
+#if defined(CONFIG_MODULES_KTY_CONTROL)
+		if (_stop_only) {
+			return NAN;
+		}
+
+#endif
+		return _data.control[(int)func - (int)OutputFunction::Motor1];
+	}
 
 #if defined(CONFIG_DRIVERS_UAVCANNODE)
 	bool allowPrearmControl() const override { return true; }
@@ -123,6 +137,9 @@ public:
 
 private:
 	uORB::SubscriptionCallbackWorkItem _topic;
+#if defined(CONFIG_MODULES_KTY_CONTROL)
+	const bool _stop_only;
+#endif
 	actuator_motors_s _data{};
 	const float &_thrust_factor;
 };

@@ -1,6 +1,7 @@
 #include "QuadRateLoop.hpp"
 #include "X500Shadow.hpp"
 #include <cstring>
+#include <uORB/Publication.hpp>
 #include <uORB/topics/vehicle_local_position.h>
 #include <drivers/drv_hrt.h>
 #include <lib/perf/perf_counter.h>
@@ -31,7 +32,8 @@ public:
 
 	static int spawn(int argc, char **argv)
 	{
-		const bool x500 = argc == 2 && strcmp(argv[1], "-x") == 0;
+		const bool stop = argc == 2 && strcmp(argv[1], "-o") == 0;
+		const bool x500 = stop || (argc == 2 && strcmp(argv[1], "-x") == 0);
 		const bool detect = x500 || (argc == 2 && strcmp(argv[1], "-s") == 0);
 		const bool nav = detect || (argc == 2 && strcmp(argv[1], "-n") == 0);
 
@@ -45,6 +47,7 @@ public:
 			desc.object.store(p);
 			desc.task_id = task_id_is_work_queue;
 
+			p->_stop = stop;
 			p->_x500 = x500;
 			p->_nav = nav;
 			p->_detect = detect;
@@ -64,7 +67,8 @@ public:
 
 	int print_status() override
 	{
-		PX4_INFO("ground shadow only; no actuator interface");
+		PX4_INFO("%s", _stop ? "KTY stop frames only" : "ground shadow only; no actuator interface");
+
 		if (_x500) {
 			perf_print_counter(_mapped);
 		}
@@ -93,6 +97,7 @@ public:
 		PRINT_MODULE_USAGE_PARAM_FLAG('n', "Synchronous navigation hold replay, no outputs", true);
 		PRINT_MODULE_USAGE_PARAM_FLAG('s', "Navigation shadow with MAX flight-state detection", true);
 		PRINT_MODULE_USAGE_PARAM_FLAG('x', "x500 state shadow with private motor frames, no outputs", true);
+		PRINT_MODULE_USAGE_PARAM_FLAG('o', "Publish only disarm frames on KTY motor alias", true);
 		PRINT_MODULE_USAGE_DEFAULT_COMMANDS();
 		return 0;
 	}
@@ -100,9 +105,26 @@ public:
 	static int unknown(int, char **) { usage(nullptr); return PX4_ERROR; }
 
 private:
+	bool publishStop(uint64_t sample)
+	{
+		actuator_motors_s stop{};
+		stop.timestamp = hrt_absolute_time();
+		stop.timestamp_sample = sample;
+
+		for (float &value : stop.control) {
+			value = NAN;
+		}
+
+		return _motors.publish(stop);
+	}
+
 	void interrupt()
 	{
 		if (_last.timestamp_sample) {
+			if (_stop && !publishStop(0)) {
+				perf_count(_rejects);
+			}
+
 			perf_count(_breaks);
 			_last = {};
 			_trace = {};
@@ -115,6 +137,7 @@ private:
 	{
 		if (should_exit()) {
 			(_nav ? _local : _att).unregisterCallback();
+			interrupt();
 			ScheduleClear();
 			exit_and_cleanup(desc);
 			return;
@@ -205,7 +228,7 @@ private:
 			t.angles(2) = _yaw_goal;
 
 			// Exercise the numerical airborne branch only after one ground allocation.
-			// Not a flight-state estimate: this module has no publishers.
+			// Not a flight-state estimate: no finite commands are published.
 			s.airborne = !_detect && _trace.allocation_time != 0;
 			t.pre_rp = t.pre_yaw = s.airborne;
 		}
@@ -233,6 +256,12 @@ private:
 					return;
 				}
 
+				if (_stop && !publishStop(frame.timestamp_sample)) {
+					interrupt();
+					perf_count(_rejects);
+					return;
+				}
+
 				perf_count(_mapped);
 			}
 
@@ -253,7 +282,8 @@ private:
 	uORB::SubscriptionCallbackWorkItem _local{this, ORB_ID(estimator_local_position)};
 	vehicle_local_position_s _anchor{};
 	double _yaw_goal{};
-	bool _nav{}, _detect{}, _x500{};
+	bool _nav{}, _detect{}, _x500{}, _stop{};
+	uORB::Publication<actuator_motors_s> _motors{ORB_ID(kty_actuator_motors)};
 	uORB::Subscription _imu{ORB_ID(vehicle_imu)};
 	vehicle_imu_s _last{};
 	uint8_t _epoch{};

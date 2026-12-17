@@ -32,10 +32,21 @@
  ****************************************************************************/
 
 #include "GZMixingInterfaceESC.hpp"
+#include <cstdlib>
+#include <cstring>
 
 bool GZMixingInterfaceESC::init(const std::string &model_name)
 {
 
+#if defined(CONFIG_MODULES_KTY_CONTROL)
+	const char *stop = std::getenv("PX4_KTY_X500_STOP");
+
+	if (stop && std::strcmp(stop, "1") == 0) {
+		_mixing_output.bindKtyStop();
+		_stop_only = true;
+	}
+
+#endif
 	// ESC feedback: /x500/command/motor_speed
 	std::string motor_speed_topic = "/" + model_name + "/command/motor_speed";
 
@@ -83,6 +94,14 @@ bool GZMixingInterfaceESC::updateOutputs(float outputs[MAX_ACTUATORS], unsigned 
 		vel->Reserve(active_output_count);
 
 		for (unsigned i = 0; i < active_output_count; ++i) {
+#if defined(CONFIG_MODULES_KTY_CONTROL)
+			// Also exclude actuator-test overrides and nonzero failsafe mappings.
+			if (_stop_only) {
+				vel->Add(0.);
+				continue;
+			}
+
+#endif
 			vel->Add(static_cast<double>(outputs[i]));
 		}
 
