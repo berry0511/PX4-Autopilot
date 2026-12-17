@@ -1,3 +1,4 @@
+#include "../../kty_estimator/HorizontalFeedback.hpp"
 #include "../../kty_estimator/VerticalFeedback.hpp"
 #include "../../kty_estimator/GlobalPvtGate.hpp"
 #include <initializer_list>
@@ -10,6 +11,44 @@ int main()
 	using namespace kty;
 	using G = GlobalSelection;
 	G::Slot slots[G::count]{};
+	{
+		NavigationErrors nav{};
+		InertialPrediction state{};
+		GlobalErrorObserver source{};
+		source.channel.group = 2;
+		source.channel.delay = .2;
+		source.channel.velocity.value = {10., 10., 0.};
+		auto &x = source.stability.axis[0];
+		auto &y = source.stability.axis[1];
+		x.present = y.present = true;
+		x.range[1] = {15., -15.};
+		y.range[1] = {0., 0.};
+		HorizontalFeedback h{};
+		h.peak = {60., 60.};
+		nav.accumulated = {500., 500., 4.};
+		const auto f = h.prepare(nav, source, .0025, true);
+		assert(fabs(f.shift(0) - .2994375) < 1.e-12 && fabs(f.shift(1) - .375) < 1.e-12);
+		assert(fabs(f.velocity(0) - .05) < 1.e-12 && f.velocity(0) == f.velocity(1));
+		assert(fabs(h.peak(0) - 59.8875) < 1.e-12 && fabs(h.peak(1) - 59.925) < 1.e-12);
+
+		HorizontalCapture capture{};
+		nav.history.push({1, {1., 2., 3.}, {4., 5., 6.}});
+		assert(!capture.step(h, nav, state, nullptr, &source, 400.));
+		x.range[1] = {70., -50.};
+		assert(!capture.step(h, nav, state, nullptr, &source, 400.) && capture.ticks == 0);
+		x.range[1] = {70., -49.};
+
+		for (int i = 1; i <= 400; ++i) {
+			const bool ready = capture.step(h, nav, state, nullptr, &source, 400.);
+			assert(ready == (i == 400));
+		}
+
+		capture.applyPeer(source);
+		const auto &entry = nav.history[nav.history.get_newest_index()];
+		assert(entry.position(0) == 0. && entry.position(2) == 3. && entry.velocity(0) == 14.5);
+		assert(state.velocity(0) == 10.5 && nav.accumulated(2) == 4.);
+		assert(source.channel.previous(0) == 2.1 && source.channel.velocity.value(0) == -.5);
+	}
 	{
 		NavigationErrors nav{};
 		InertialPrediction state{};

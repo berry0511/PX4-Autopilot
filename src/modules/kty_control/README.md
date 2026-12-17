@@ -593,3 +593,13 @@ it is NOT authorization to accept missing attitude in flight. The
 body-frame bias is separate from the ENU history acceleration correction.
 Does not implement source arbitration, secondary Z transfer, reset or
 the attitude history lookup itself. No runtime registration.
+
+HorizontalFeedback replays normal XY correction (+0x6128..63ec) offline.
+Each position gain uses its own velocity-error span. Velocity gain and
+quality use the norm of both spans. X and Y peak decay differ. Call
+prepare only with a selected source; rate integration precedes the gates.
+HorizontalCapture covers the unacquired branch (+0x5c00, +0x6a20..6d60)
+with caller-ranked stable local and wide candidates. On success applyPeer
+once per eligible slot and leave acquisition. Only populated history is
+changed. Reset capture on loss of acquisition. No ranking, live source
+switch, permission change or runtime activation is implied.
