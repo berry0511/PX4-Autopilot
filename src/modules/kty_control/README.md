@@ -558,7 +558,14 @@ the IMU-rate first difference using MS_OFFSET slots 8..11. Z stability
 tests position-rate span for both gates (+0x500c, +0x5052, +0x5074);
 XY uses position span for the narrow gate. Loss preserves offsets within
 a receiver session; a different session clears them (KTY isolation rule).
-No Z-only input, gate derivation, history lookup or correction is implied.
+GlobalPvtGate::observeDelayed uses NavigationErrors::lookup before store.
+MS_Position +3f7e..4110 tests the new-report flag (+384), not the outer
+availability flag (+400). A repeated report keeps the original delayed
+position snapshot even if feedback changes the ring. TD4 still advances.
+Call update or updateZ each tick first and reset the gate alongside the
+navigation session. Missing history, out-of-range delays and invalidated
+snapshots wait for a new report instead of using zero-filled or clamped
+history. These are KTY guards, not claims of startup parity.
 
 GlobalPvtGate::updateZ handles fixed ENU s_z bindings only (type 1 data).
 MS_Position +21b0 reads Z directly; +3e88..3f30 marks global and relative

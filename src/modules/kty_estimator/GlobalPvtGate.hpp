@@ -24,6 +24,10 @@ struct GlobalPvtGate {
 	enum class Source : uint8_t { Global = 0, Relative = 1, Range = 2 };
 
 private:
+	// Snapshot, not a ring pointer: feedback and wrap may change that entry between reports.
+	NavigationErrors::Sample delayed{};
+	uint64_t delayed_session{};
+
 	bool accept(uint64_t now, const Packet &p)
 	{
 		changed = expired = false;
@@ -97,6 +101,28 @@ public:
 
 		xy = global = wide = true;
 		z = p.xyz;
+	}
+
+	// Call immediately after update/updateZ, before correction and the decimated store.
+	void observeDelayed(GlobalErrorObserver &observer, GlobalSelection::Slot &slot, uint64_t session,
+			    NavigationErrors &nav, double hz, uint64_t now)
+	{
+		const bool usable = outer && session && hz > 0. && std::isfinite(hz) && nav.gains.valid();
+		const auto newest = nav.history.get_newest().time_us;
+
+		if (!usable || session != delayed_session || newest < delayed.time_us) {
+			delayed = {};
+			delayed_session = 0;
+		}
+
+		if (usable && changed) {
+			const auto *past = nav.lookup(delay, hz);
+			delayed = past && past->position.isAllFinite() ? *past : NavigationErrors::Sample{};
+			delayed_session = session;
+		}
+
+		observe(observer, slot, session, delayed.time_us ? &delayed : nullptr,
+			delayed.time_us ? 1. / hz : 0., nav.gains, now);
 	}
 
 	void observe(GlobalErrorObserver &observer, GlobalSelection::Slot &slot, uint64_t session,

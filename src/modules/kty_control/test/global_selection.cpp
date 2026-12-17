@@ -14,6 +14,38 @@ int main()
 	using G = GlobalSelection;
 	G::Slot slots[G::count]{};
 	{
+		GlobalPvtGate gate{};
+		GlobalPvtGate::Packet p{};
+		p.readable = p.available = true;
+		p.interval = .05;
+		p.position(2) = 50.;
+		GlobalErrorObserver peer{};
+		NavigationErrors nav{};
+		auto tick = [&](unsigned stamp, unsigned session) {
+			p.stamp = stamp;
+			gate.updateZ(1000, p, GlobalPvtGate::Source::Relative);
+			gate.observeDelayed(peer, slots[0], session, nav, 400., 1000);
+			return slots[0].z;
+		};
+		assert(!tick(1, 1));
+		nav.history.push({10, {0., 0., 10.}, {}});
+		nav.history.push({20, {0., 0., 20.}, {}});
+		assert(!tick(1, 1)); // Cold miss is not filled by a duplicate.
+		assert(tick(2, 1) && peer.channel.previous(2) == 40.);
+		nav.phase = 5;
+		nav.history[0].position(2) = 999.;
+		assert(tick(2, 1) && peer.channel.previous(2) == 40. && peer.channel.history_time == 10);
+		assert(tick(3, 1) && peer.channel.previous(2) == 30.);
+		assert(!tick(3, 2) && tick(4, 2));
+		p.delay = 3.;
+		assert(!tick(5, 2));
+		p.delay = 0.;
+		assert(tick(6, 2));
+		nav.reset();
+		assert(!tick(6, 2) && !peer.channel.group);
+		slots[0] = {};
+	}
+	for (bool delayed : {false, true}) {
 		NavigationErrors nav{};
 		InertialPrediction state{};
 		VerticalSelection rank{};
@@ -24,6 +56,10 @@ int main()
 		NavigationErrors::Channel live{};
 		live.observe(1, 1, &past, {}, .0025, nav.gains);
 		assert(!live.group);
+		for (unsigned i = 0; delayed && i < 120; ++i) {
+			nav.history.push(past);
+		}
+
 		unsigned captures = 0;
 
 		for (unsigned t = 1; t <= 3000; ++t) {
@@ -37,7 +73,13 @@ int main()
 				p.interval = p.delay = .05;
 				p.position = {NAN, NAN, 30.};
 				gate[i].updateZ(t * 2500, p, i ? GlobalPvtGate::Source::Range : GlobalPvtGate::Source::Relative);
-				gate[i].observe(peers[i], slots[i], 1, &past, .0025, nav.gains, t * 2500);
+				if (delayed) {
+					gate[i].observeDelayed(peers[i], slots[i], 1, nav, 400., t * 2500);
+
+				} else {
+					gate[i].observe(peers[i], slots[i], 1, &past, .0025, nav.gains, t * 2500);
+				}
+
 				bank[i] = {&peers[i], gate[i].wide, gate[i].z_trust, gate[i].z_lt_trust};
 				assert(!slots[i].xy && slots[i].z == p.available && !slots[i].global);
 				assert(!peers[i].stability.axis[0].present && !peers[i].stability.axis[1].present);
@@ -63,12 +105,18 @@ int main()
 					correction.applyPeer(peer);
 				}
 			}
+
+			if (delayed) {
+				nav.store(t * 2500, state);
+			}
 		}
 
 		assert(captures == 2 && rank.acquired);
+		const double previous = peers[1].channel.previous(2);
+		assert(delayed || previous == 25.);
 		GlobalFeedback change({1., 2., 3.}, {0., 0., 0.}, 0., 0., nav.gains);
 		change.applyPeer(peers[1]);
-		assert(peers[1].channel.previous(2) == 22. && peers[1].channel.previous(0) == 0.);
+		assert(peers[1].channel.previous(2) == previous - 3. && peers[1].channel.previous(0) == 0.);
 		slots[0] = slots[1] = {};
 	}
 	{
