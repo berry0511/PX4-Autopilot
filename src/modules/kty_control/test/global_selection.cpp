@@ -14,6 +14,64 @@ int main()
 	using G = GlobalSelection;
 	G::Slot slots[G::count]{};
 	{
+		NavigationErrors nav{};
+		InertialPrediction state{};
+		VerticalSelection rank{};
+		VerticalSelection::Bank bank{};
+		GlobalPvtGate gate[2]{};
+		GlobalErrorObserver peers[2]{};
+		NavigationErrors::Sample past{1, {100., 200., 5.}, {}};
+		NavigationErrors::Channel live{};
+		live.observe(1, 1, &past, {}, .0025, nav.gains);
+		assert(!live.group);
+		unsigned captures = 0;
+
+		for (unsigned t = 1; t <= 3000; ++t) {
+			const bool loss = t >= 1300 && t < 1400;
+
+			for (unsigned i = 0; i < 2; ++i) {
+				GlobalPvtGate::Packet p{};
+				p.readable = true;
+				p.available = i || !loss;
+				p.stamp = 1 + (t / 20) * 50000;
+				p.interval = p.delay = .05;
+				p.position = {NAN, NAN, 30.};
+				gate[i].updateZ(t * 2500, p, i ? GlobalPvtGate::Source::Range : GlobalPvtGate::Source::Relative);
+				gate[i].observe(peers[i], slots[i], 1, &past, .0025, nav.gains, t * 2500);
+				bank[i] = {&peers[i], gate[i].wide, gate[i].z_trust, gate[i].z_lt_trust};
+				assert(!slots[i].xy && slots[i].z == p.available && !slots[i].global);
+				assert(!peers[i].stability.axis[0].present && !peers[i].stability.axis[1].present);
+			}
+
+			const auto d = rank.step(bank, nav, state, .0025, 400.);
+			captures += d.captured;
+
+			if (t == 1300) {
+				assert(peers[1].stability.axis[2].stable && d.guarded && !rank.acquired);
+			}
+
+			if (loss) {
+				assert(!d.correct && !peers[0].channel.group);
+			}
+
+			if (d.correct) {
+				assert(rank.primary == 0);
+				auto correction = rank.feedback.prepare(nav, peers[0], .0025, 0., nullptr);
+				correction.apply(state, nav, .0025);
+
+				for (auto &peer : peers) {
+					correction.applyPeer(peer);
+				}
+			}
+		}
+
+		assert(captures == 2 && rank.acquired);
+		GlobalFeedback change({1., 2., 3.}, {0., 0., 0.}, 0., 0., nav.gains);
+		change.applyPeer(peers[1]);
+		assert(peers[1].channel.previous(2) == 22. && peers[1].channel.previous(0) == 0.);
+		slots[0] = slots[1] = {};
+	}
+	{
 		using S = GlobalPvtGate::Source;
 		GlobalPvtGate::Packet p{};
 		p.available = p.readable = true;

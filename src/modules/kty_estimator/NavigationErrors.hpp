@@ -53,21 +53,26 @@ struct NavigationErrors {
 		int group{};
 		double delay{};
 
+		// Only offline observers opt into Z-only slots. The live PVT bank stays XY/XYZ.
+		template<bool AllowZOnly = false>
 		void observe(uint64_t session, int dimensions, const Sample *past, const matrix::Vector3d &measurement,
 			     double dt, const Gains &cfg)
 		{
-			if (!session || !past || (dimensions != 2 && dimensions != 3) || !measurement.isAllFinite()) {
+			const bool z_only = AllowZOnly && dimensions == 1;
+
+			if (!session || !past || (!z_only && dimensions != 2 && dimensions != 3)
+			    || !(z_only ? std::isfinite(measurement(2)) : measurement.isAllFinite())) {
 				*this = {};
 				return;
 			}
 
-			auto error = measurement - past->position;
+			auto error = z_only ? matrix::Vector3d{0., 0., measurement(2) - past->position(2)} : measurement - past->position;
 
 			if (dimensions == 2) {
 				error(2) = 0.;
 			}
 
-			if (epoch != session) {
+			if (epoch != session || (AllowZOnly && (group == 1) != z_only)) {
 				*this = {};
 				epoch = session;
 				group = dimensions;
@@ -89,10 +94,12 @@ struct NavigationErrors {
 				return;
 			}
 
-			bounds[0].update(velocity.value(0), dt);
-			bounds[1].update(velocity.value(1), dt);
+			if (!z_only) {
+				bounds[0].update(velocity.value(0), dt);
+				bounds[1].update(velocity.value(1), dt);
+			}
 
-			if (group == 3) {
+			if (group == 3 || z_only) {
 				bounds[2].update(position.rate(2), dt);
 			}
 

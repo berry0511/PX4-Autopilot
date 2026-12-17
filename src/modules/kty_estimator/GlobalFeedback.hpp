@@ -56,7 +56,7 @@ struct GlobalFeedback {
 		for (int i = 0; i < 3; ++i) {
 			auto &axis = peer.stability.axis[i];
 
-			if (!axis.present || !c.group || (i == 2 && c.group != 3)) {
+			if (!axis.present || !peer.enabled(i)) {
 				continue;
 			}
 

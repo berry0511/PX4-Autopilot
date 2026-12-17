@@ -563,8 +563,11 @@ No Z-only input, gate derivation, history lookup or correction is implied.
 GlobalPvtGate::updateZ handles fixed ENU s_z bindings only (type 1 data).
 MS_Position +21b0 reads Z directly; +3e88..3f30 marks global and relative
 sources wide but only global as global. Range sensors are neither.
-Use a fresh gate on binding changes. The PVT observe adapter remains
-XY/XYZ only; do not infer a Z-only observer from a packet flag.
+Use a fresh gate on binding changes. The offline gate.observe adapter
+maps s_z to group 1 using delayed Z only. The same TD4 and stability
+logic as XYZ runs on Z; XY is ignored, including in peer feedback.
+The live two-receiver channel still rejects group 1. No range sensor
+driver, tilt conversion or new navigation publication is activated.
 
 GlobalPvtGate (offline only) models global ENU sv_xy and sv_xyz, Sensors.hpp
 types 16/18. MS_Position +0x1aee..1cf6 accepts a readable available packet

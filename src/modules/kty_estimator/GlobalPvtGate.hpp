@@ -102,11 +102,12 @@ public:
 	void observe(GlobalErrorObserver &observer, GlobalSelection::Slot &slot, uint64_t session,
 		     const NavigationErrors::Sample *past, double dt, const NavigationErrors::Gains &gains, uint64_t now) const
 	{
-		observer.observe(session, outer && xy ? (z ? 3 : 2) : 0, past, position, dt, gains, now, wide);
+		const int dimensions = (xy ? 2 : 0) + (z ? 1 : 0);
+		observer.observe(session, outer ? dimensions : 0, past, position, dt, gains, now, wide);
 		observer.channel.delay = observer.channel.group ? delay : 0.;
 		slot.global = global;
-		slot.xy = xy && observer.channel.group >= 2;
-		slot.z = z && observer.channel.group == 3;
+		slot.xy = xy && observer.enabled(0);
+		slot.z = z && observer.enabled(2);
 		slot.xy_trust = xy_trust;
 		slot.z_trust = z_trust;
 		slot.map = map;
