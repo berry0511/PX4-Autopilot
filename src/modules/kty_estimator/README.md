@@ -448,17 +448,16 @@ vehicle publication. The native bridge remains unmodified.
 In the gz_x500 PX4_KTY_X500_STOP=1 profile, manually start kty_estimator
 with -v instead of -g. It uses the same native simulated GNSS path and
 mirrors each estimator message to its vehicle counterpart with no retiming,
-selector or second estimator. Other modes do not advertise vehicle outputs.
-No heading authorization. For this stopped-rotor experiment only, report
+selector or second estimator. Only -v advertises vehicle outputs.
+STOP does not authorize heading. Both -v SITL profiles report
 horizontal error estimates in eph and evh. Add the measured horizontal
 disagreement to the noisy receiver accuracy. Extrapolate the selected fix at
 constant velocity to the IMU timestamp and include speed accuracy times the
 absolute time difference in eph. Reject ages over 250 ms, wrong epochs,
 nonzero lever arms and invalid sources. This is a diagnostic proxy, not a
-calibrated state standard deviation or a MAX gain. Do not use it to authorize
-flight. Vertical uncertainty stays unknown.
+calibrated state standard deviation or a MAX gain. It is not qualified for hardware flight. Vertical uncertainty stays unknown.
 Commander checks the actual messages; horizontal validity in KTY does not
-imply passing Commander accuracy checks. This profile forces all ESC outputs
+imply passing Commander accuracy checks. The STOP profile forces all ESC outputs
 to zero and is not for arming or flight. The heading propagation cap remains
 a diagnostic policy, not a verified flight timeout.
 
@@ -488,3 +487,12 @@ sample cadence. The suppressed ticks within 2500 us are available only
 on a private numerical history topic, never on public navigation or the
 live controller callback. See kty_control/README.md for the STOP-only
 history consumer. This does not restore any elapsed actuator deadline.
+
+
+The separate gz_x500 FLIGHT profile also uses -v. It additionally requires
+active slot 0 magnetic selection, magnetic initialization and a sample no
+older than 250 ms for heading_good_for_control. This indicates relative
+heading support in this simulation, not true north or a verified timeout.
+KTY control and ESC gates both require it. No ground truth enters either
+path. The horizontal accuracy proxy is exercised by SITL Commander; this
+is not a calibrated estimator covariance or evidence for real flight.

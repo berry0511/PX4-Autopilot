@@ -36,6 +36,7 @@ struct NavigationOutput {
 	vehicle_attitude_s a{};
 	vehicle_odometry_s o{};
 	uint64_t epoch{}, reference{};
+	bool heading_aided{};
 	bool had_xy{}, had_z{}, had_vxy{}, had_vz{}, interrupted{};
 
 	// KTY SITL instrumentation cap, not a MAX timeout or control authority.
@@ -55,7 +56,7 @@ struct NavigationOutput {
 		return last_heading_aid && sample - last_heading_aid <= 15000000ULL;
 	}
 
-	// gz_x500 STOP only. Receiver accuracy plus disagreement, not MAX trust
+	// gz_x500 SITL only. Receiver accuracy plus disagreement, not MAX trust
 	// or a covariance. Keep unknown if the selected zero-lever fix is stale.
 	float gps_eph{NAN}, gps_speed_accuracy{NAN};
 	const PvtInput *gps{};
@@ -225,7 +226,7 @@ struct NavigationOutput {
 		l.v_z_valid = vz;
 		l.heading = static_cast<float>(matrix::Euler<double>(q).psi());
 		l.heading_var = l.tilt_var = l.unaided_heading = NAN;
-		l.heading_good_for_control = false;
+		l.heading_good_for_control = heading_aided;
 		l.dist_bottom = l.dist_bottom_var = NAN;
 		l.vxy_max = l.vz_max = l.hagl_min = l.hagl_max_z = l.hagl_max_xy = NAN;
 		l.eph = l.epv = l.evh = l.evv = g.eph = g.epv = NAN;
@@ -285,7 +286,7 @@ struct NavigationOutput {
 		odometry.publish(o);
 
 		// Mirror the exact epoch, timestamps, reset counters and uncertainty semantics.
-		// Do not promote heading or fabricate an accuracy to pass Commander checks.
+		// Commander still evaluates the actual navigation report.
 		if (vehicle_enabled) {
 			vehicle_attitude.publish(a);
 			vehicle_local.publish(l);

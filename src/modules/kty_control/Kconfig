@@ -3,4 +3,4 @@ menuconfig MODULES_KTY_CONTROL
 	depends on MODULES_KTY_ESTIMATOR
 	default n
 	---help---
-		Manual SITL ground shadow, no output authority.
+		SITL shadow by default; opt-in native x500 takeoff and hold.

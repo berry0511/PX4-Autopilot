@@ -952,3 +952,25 @@ immediately before dispatching the tick. For new velocity packets, frames
 before differencing, preserve Z, and do not reset on a frame-only switch.
 The local coverage guard rejects missing history rather than treating a
 saturated ring index as valid. No live velocity provider is enabled here.
+
+### Native x500 takeoff and hold experiment (SITL only)
+
+PX4_KTY_X500_FLIGHT=1 with gz_x500 (4001) selects -f instead of the
+shadow profiles. STOP takes precedence. Do not combine profiles.
+Use the native bridge, 800 Hz IMU and IMU_INTEG_RATE=800, a local GCS
+heartbeat, kty_estimator start -v and normal Commander takeoff after
+preflight. No forced arming. Set MIS_TAKEOFF_ALT before startup (0.5 to
+5 m, tested at 2). Only default vertical takeoff and subsequent hover
+are supported, not arbitrary mission setpoints or landing.
+
+The ground detector and KTY controller run before arming. On Commander
+armed AUTO_TAKEOFF the first live allocation accepts relative Z once;
+Continue retains the Z profile, ground XY lock and yaw lock through
+AUTO_LOITER. KTY publishes allocated thrust for the native land detector
+and actuator_motors for the native mixer; no stock controller/allocator.
+The matching kty_actuator_motors message is a separate freshness gate.
+ESC polling independently vetoes stale (>10 ms) KTY input, lost navigation,
+mode/arming loss and test overrides. Revocation after launch latches off.
+This is a single-run simulator interlock, not an airborne recovery policy:
+loss of control or an unsupported mode can stop motors in midair. Use an
+isolated simulation only. No hardware controller, landing or safety claim.

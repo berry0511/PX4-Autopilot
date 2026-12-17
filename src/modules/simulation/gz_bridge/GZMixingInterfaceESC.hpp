@@ -42,6 +42,8 @@
 #include <uORB/topics/esc_status.h>
 #if defined(CONFIG_MODULES_KTY_CONTROL)
 #include <uORB/topics/vehicle_local_position.h>
+#include <uORB/topics/actuator_motors.h>
+#include <uORB/topics/vehicle_status.h>
 #endif
 
 
@@ -87,6 +89,10 @@ private:
 	bool _bench_blocked{};
 	bool _bench{};
 	bool _stop_only{};
+	bool _flight{}, _driving{}, _revoked{};
+	uORB::Subscription _motors{ORB_ID(kty_actuator_motors)};
+	uORB::Subscription _status{ORB_ID(vehicle_status)};
+	bool flightAllowed(const float *outputs, unsigned count);
 #endif
 
 	MixingOutput _mixing_output{"SIM_GZ_EC", MAX_ACTUATORS, *this, MixingOutput::SchedulingPolicy::Auto, false, false};

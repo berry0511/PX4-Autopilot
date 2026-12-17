@@ -65,8 +65,14 @@ public:
 			const char *stop = std::getenv("PX4_KTY_X500_STOP");
 			const char *model = std::getenv("PX4_SIM_MODEL");
 
-			if (!stop || strcmp(stop, "1") != 0 || !model || strcmp(model, "gz_x500") != 0) {
-				PX4_ERR("vehicle probe requires gz_x500 stop-only profile");
+			const char *flight = std::getenv("PX4_KTY_X500_FLIGHT");
+
+			if ((!stop || strcmp(stop, "1")) && (!flight || strcmp(flight, "1"))) {
+				return PX4_ERROR;
+			}
+
+			if (!model || strcmp(model, "gz_x500") != 0) {
+				PX4_ERR("vehicle probe requires gz_x500 profile");
 				return PX4_ERROR;
 			}
 		}
@@ -199,6 +205,9 @@ public:
 #if defined(CONFIG_ARCH_BOARD_PX4_SITL)
 				if (output) {
 					instance->_output = new kty::NavigationOutput(vehicle);
+					const char *flight = std::getenv("PX4_KTY_X500_FLIGHT");
+					const char *stop = std::getenv("PX4_KTY_X500_STOP");
+					instance->_flight_profile = vehicle && flight && !strcmp(flight, "1") && !(stop && !strcmp(stop, "1"));
 
 					if (!instance->_output) {
 						delete instance;
@@ -266,7 +275,7 @@ public:
 		PRINT_MODULE_USAGE_PARAM_FLAG('d', "Probe PVT, DAO and gyro history", true);
 		PRINT_MODULE_USAGE_PARAM_FLAG('f', "Ground diagnostics with continuous PVT feedback, no publication", true);
 #if defined(CONFIG_ARCH_BOARD_PX4_SITL)
-		PRINT_MODULE_USAGE_PARAM_FLAG('v', "x500 stop-only SITL: mirror KTY navigation to vehicle topics", true);
+		PRINT_MODULE_USAGE_PARAM_FLAG('v', "x500 STOP/FLIGHT SITL: mirror KTY navigation to vehicle topics", true);
 		PRINT_MODULE_USAGE_PARAM_FLAG('g', "SITL estimator aliases using only native simulated GPS for PVT", true);
 		PRINT_MODULE_USAGE_PARAM_FLAG('n', "SITL navigation probe on estimator aliases only", true);
 #endif
@@ -440,7 +449,7 @@ private:
 	}
 
 #if defined(CONFIG_ARCH_BOARD_PX4_SITL)
-	bool _gazebo{};
+	bool _gazebo{}, _flight_profile{};
 	uORB::Publication<kty_estimator_receipt_s> _input_receipts{ORB_ID(kty_estimator_receipt)};
 	kty_estimator_receipt_s _receipt{};
 	uint32_t _receipt_sequence{};
@@ -1256,6 +1265,10 @@ private:
 						     _frames.health);
 				const auto now = hrt_absolute_time();
 
+				// Never extend flight authority with the STOP heading propagation window.
+				const auto mag_stamp = _fields.slots[0].sample.timestamp_sample;
+				_output->heading_aided = _flight_profile && heading && _frames.magnetic_seeded
+						       && _frames.selection.selected == 0 && mag_stamp && now - mag_stamp <= 250000;
 				const bool historical = buffered() && (_backlog || _imu.updated() || now - sample > 2500);
 				_output->update(now, sample, _epoch, _frames.attitude(_alignment * integral),
 						_prediction, *_errors, heading, historical ? &imu : nullptr);

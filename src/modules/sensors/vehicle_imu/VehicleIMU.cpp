@@ -78,7 +78,9 @@ VehicleIMU::VehicleIMU(int instance, uint8_t accel_index, uint8_t gyro_index, co
 #if defined(CONFIG_ARCH_BOARD_PX4_SITL) && defined(CONFIG_MODULES_KTY_ESTIMATOR)
 	const char *stop = std::getenv("PX4_KTY_X500_STOP");
 	const char *model = std::getenv("PX4_SIM_MODEL");
-	_kty_buffer = _instance == 0 && stop && !strcmp(stop, "1") && model && !strcmp(model, "gz_x500");
+	const char *flight = std::getenv("PX4_KTY_X500_FLIGHT");
+	_kty_buffer = _instance == 0 && model && !strcmp(model, "gz_x500")
+		      && ((stop && !strcmp(stop, "1")) || (flight && !strcmp(flight, "1")));
 #endif
 	_vehicle_imu_status_pub.advertise();
 }

@@ -5,7 +5,7 @@
 
 namespace kty
 {
-// Private bench calculation only. No advertisement, publisher or arming logic.
+// Pure x500 mapping. Caller owns publication and arming gates.
 inline bool x500Shadow(const QuadAllocation &allocation, uint64_t sample, uint64_t now, actuator_motors_s &frame)
 {
 	frame = {};

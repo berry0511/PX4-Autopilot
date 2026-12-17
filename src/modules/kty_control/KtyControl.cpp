@@ -1,6 +1,11 @@
 #include "QuadRateLoop.hpp"
 #include "X500Shadow.hpp"
 #include <cstring>
+#include <cstdlib>
+#include <lib/parameters/param.h>
+#include <uORB/topics/vehicle_status.h>
+#include <uORB/topics/vehicle_thrust_setpoint.h>
+#include <uORB/topics/actuator_armed.h>
 #include <uORB/Publication.hpp>
 #include <uORB/topics/kty_control_history.h>
 #include <uORB/topics/sensor_gps.h>
@@ -39,8 +44,25 @@ public:
 
 	static int spawn(int argc, char **argv)
 	{
-		const bool stop = argc == 2 && strcmp(argv[1], "-o") == 0;
-		const bool x500 = stop || (argc == 2 && strcmp(argv[1], "-x") == 0);
+		const bool flight = argc == 2 && strcmp(argv[1], "-f") == 0;
+		float height{};
+
+		if (flight) {
+			const auto enabled = [](const char *key) {
+				const char *v = std::getenv(key);
+				return v && !strcmp(v, "1");
+			};
+			const char *model = std::getenv("PX4_SIM_MODEL");
+
+			if (!enabled("PX4_KTY_X500_FLIGHT") || enabled("PX4_KTY_X500_STOP") || enabled("PX4_KTY_X500_BENCH")
+			    || enabled("PX4_KTY_X500_SHADOW") || !model || strcmp(model, "gz_x500")
+			    || param_get(param_find("MIS_TAKEOFF_ALT"), &height) != PX4_OK || !(height >= .5f && height <= 5.f)) {
+				return PX4_ERROR;
+			}
+		}
+
+		const bool buffered = flight || (argc == 2 && strcmp(argv[1], "-o") == 0);
+		const bool x500 = buffered || (argc == 2 && strcmp(argv[1], "-x") == 0);
 		const bool detect = x500 || (argc == 2 && strcmp(argv[1], "-s") == 0);
 		const bool nav = detect || (argc == 2 && strcmp(argv[1], "-n") == 0);
 
@@ -54,12 +76,14 @@ public:
 			desc.object.store(p);
 			desc.task_id = task_id_is_work_queue;
 
-			p->_stop = stop;
+			p->_buffered = buffered;
+			p->_flight = flight;
+			p->_height_cm = double(height) * 100.;
 			p->_x500 = x500;
 			p->_nav = nav;
 			p->_detect = detect;
 
-			if (stop) {
+			if (buffered) {
 				p->_receipts.advertise();
 				p->_flight_state.advertise();
 			}
@@ -79,7 +103,8 @@ public:
 
 	int print_status() override
 	{
-		PX4_INFO("%s", _stop ? "KTY stop frames only" : "ground shadow only; no actuator interface");
+		PX4_INFO("%s", _flight ? "x500 takeoff/hold SITL" :
+			 _buffered ? "KTY stop frames only" : "ground shadow only; no actuator interface");
 
 		if (_x500) {
 			perf_print_counter(_mapped);
@@ -87,7 +112,7 @@ public:
 			perf_print_counter(_missed);
 		}
 
-		if (_stop) {
+		if (_buffered) {
 			perf_print_counter(_receipt_errors);
 		}
 
@@ -97,7 +122,7 @@ public:
 		perf_print_counter(_breaks);
 
 		if (_nav) {
-			PX4_INFO("%s; no flight authority", _detect ? "MAX state shadow" : "numerical hold fixture");
+			PX4_INFO("%s", _flight ? "Commander gated" : _detect ? "MAX state shadow" : "numerical hold fixture");
 			perf_print_counter(_ground);
 			perf_print_counter(_air);
 			perf_print_counter(_seeds);
@@ -116,6 +141,7 @@ public:
 		PRINT_MODULE_USAGE_PARAM_FLAG('s', "Navigation shadow with MAX flight-state detection", true);
 		PRINT_MODULE_USAGE_PARAM_FLAG('x', "x500 state shadow with private motor frames, no outputs", true);
 		PRINT_MODULE_USAGE_PARAM_FLAG('o', "Publish only disarm frames on KTY motor alias", true);
+		PRINT_MODULE_USAGE_PARAM_FLAG('f', "Native x500 flight SITL only", true);
 		PRINT_MODULE_USAGE_DEFAULT_COMMANDS();
 		return 0;
 	}
@@ -160,14 +186,77 @@ private:
 		}
 	}
 
+	bool permitted(const vehicle_local_position_s &l)
+	{
+		vehicle_status_s v{};
+		actuator_armed_s a{};
+		const auto now = hrt_absolute_time();
+
+		if (!_status.copy(&v) || !_armed.copy(&a) || !v.timestamp || now - v.timestamp > 750000
+		    || !a.timestamp || now - a.timestamp > 750000) {
+			return false;
+		}
+
+		if (!a.armed && v.arming_state == vehicle_status_s::ARMING_STATE_DISARMED) {
+			_disarmed_seen = v.pre_flight_checks_pass && !v.failsafe && !v.gcs_connection_lost;
+			return false;
+		}
+
+		const bool takeoff = v.nav_state == vehicle_status_s::NAVIGATION_STATE_AUTO_TAKEOFF;
+		const bool hold = v.nav_state == vehicle_status_s::NAVIGATION_STATE_AUTO_LOITER;
+
+		if (!_launched && v.arming_state == vehicle_status_s::ARMING_STATE_ARMED && !takeoff) {
+			_disarmed_seen = false;
+		}
+
+		return _disarmed_seen && !_blocked && a.armed && !a.kill && !a.lockdown && !a.termination
+		       && !a.in_esc_calibration_mode && v.arming_state == vehicle_status_s::ARMING_STATE_ARMED
+		       && !v.failsafe && !v.gcs_connection_lost && (takeoff || (_launched && hold))
+		       && l.heading_good_for_control && l.ref_timestamp && !_trace.flight.crash
+		       && PX4_ISFINITE(l.eph) && PX4_ISFINITE(l.evh) && l.eph > 0.f && l.evh > 0.f;
+	}
+
+	bool drive(const actuator_motors_s &frame)
+	{
+		vehicle_thrust_setpoint_s thrust{};
+		thrust.timestamp_sample = frame.timestamp_sample;
+		thrust.timestamp = frame.timestamp;
+		thrust.xyz[2] = -static_cast<float>(_trace.allocation.collective * .01);
+		// Independent, expiring KTY allocation marker for the Gazebo ESC gate.
+		return _motors.publish(frame) && _thrust.publish(thrust) && _drive.publish(frame);
+	}
+
+	void revoke()
+	{
+		if (_launched) {
+			_blocked = true;
+			_launched = false;
+			actuator_motors_s off{};
+			off.timestamp = hrt_absolute_time();
+
+			for (float &value : off.control) {
+				value = NAN;
+			}
+
+			_motors.publish(off);
+			_drive.publish(off);
+			vehicle_thrust_setpoint_s thrust{};
+			thrust.timestamp = off.timestamp;
+			_thrust.publish(thrust);
+			PX4_WARN("x500 output revoked");
+		}
+	}
+
 	void interrupt()
 	{
+		revoke();
+
 		if (_last.timestamp_sample) {
-			if (_stop && !publishStop(0)) {
+			if (_buffered && !publishStop(0)) {
 				perf_count(_rejects);
 			}
 
-			if (_stop) {
+			if (_buffered) {
 				publishFlight(0);
 			}
 
@@ -191,7 +280,7 @@ private:
 
 		ScheduleDelayed(10000);
 
-		if (_stop && !_history_ready) {
+		if (_buffered && !_history_ready) {
 			_history_ready = _history.advertised();
 		}
 
@@ -216,7 +305,7 @@ private:
 		}
 
 		if (_last.timestamp_sample && !continuous(a, l, imu)) {
-			if (!_stop || !recover(a, l, imu)) {
+			if (!_buffered || !recover(a, l, imu)) {
 				interrupt();
 			}
 		}
@@ -280,7 +369,7 @@ private:
 				     && l.vz_reset_counter == _anchor.vz_reset_counter && l.heading_reset_counter == _anchor.heading_reset_counter));
 	}
 
-	// STOP-only numerical state. No retroactive motor markers or live allocation credit.
+	// Numerical recovery only. No retroactive motor markers or live allocation credit.
 	bool recover(const vehicle_attitude_s &a, const vehicle_local_position_s &l, const vehicle_imu_s &imu)
 	{
 		const uint64_t gap = a.timestamp_sample - _last.timestamp_sample;
@@ -366,9 +455,21 @@ private:
 			}
 
 			// Exercise the numerical airborne branch only after one ground allocation.
-			// Not a flight-state estimate: no finite commands are published.
+			// Flight uses the MAX detector, never this synthetic state.
 			s.airborne = !_detect && _trace.allocation_time != 0;
 			t.pre_rp = t.pre_yaw = s.airborne;
+		}
+
+		const bool authorized = _flight && !history && permitted(l);
+
+		if (_launched && !history && !authorized) {
+			interrupt();
+			return;
+		}
+
+		if (authorized && !_launched) {
+			z.command = kty::HeightControl::Command::Takeoff;
+			z.goal = _height_cm;
 		}
 
 		using Spin = kty::QuadAllocation::Spin;
@@ -404,12 +505,12 @@ private:
 					return;
 				}
 
-				if (_stop) {
+				if (_buffered) {
 					uint64_t marker_time{};
 					kty_control_receipt_s receipt{};
 					snapshotGps(receipt, 0);
 
-					// STOP-only veto: navigation may still reflect the preceding GPS generation.
+					// Transport veto: navigation may still reflect the preceding GPS generation.
 					// A good report cannot establish validity. Never issue a live marker without a fix.
 					const auto gps_time = receipt.gps_timestamp[0];
 					const auto now = hrt_absolute_time();
@@ -422,7 +523,17 @@ private:
 						return;
 					}
 
-					if (!publishStop(frame.timestamp_sample, &marker_time)) {
+					if (authorized) {
+						_launched = true;
+
+						if (now - gps_time > 250000 || _trace.flight.crash || !drive(frame)) {
+							interrupt();
+							return;
+						}
+
+						marker_time = frame.timestamp;
+
+					} else if (!publishStop(frame.timestamp_sample, &marker_time)) {
 						interrupt();
 						perf_count(_rejects);
 						return;
@@ -463,8 +574,14 @@ private:
 	uORB::SubscriptionCallbackWorkItem _local{this, ORB_ID(estimator_local_position)};
 	vehicle_local_position_s _anchor{};
 	double _yaw_goal{};
+	bool _flight{}, _launched{}, _blocked{}, _disarmed_seen{};
+	double _height_cm{};
+	uORB::Subscription _status{ORB_ID(vehicle_status)};
+	uORB::Subscription _armed{ORB_ID(actuator_armed)};
+	uORB::Publication<actuator_motors_s> _drive{ORB_ID(actuator_motors)};
+	uORB::Publication<vehicle_thrust_setpoint_s> _thrust{ORB_ID(vehicle_thrust_setpoint)};
 	bool _history_ready{};
-	bool _nav{}, _detect{}, _x500{}, _stop{};
+	bool _nav{}, _detect{}, _x500{}, _buffered{};
 	uORB::Publication<actuator_motors_s> _motors{ORB_ID(kty_actuator_motors)};
 	uORB::Publication<kty_control_receipt_s> _receipts{ORB_ID(kty_control_receipt)};
 	uORB::Publication<kty_flight_state_s> _flight_state{ORB_ID(kty_flight_state)};
