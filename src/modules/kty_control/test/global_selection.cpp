@@ -49,6 +49,58 @@ int main()
 	}
 	using G = GlobalSelection;
 	{
+		static GyroHistory gyro;
+		NavigationCycle cycle{};
+		NavigationErrors nav{};
+		InertialPrediction state{};
+		GlobalPvtGate gates[2]{};
+		GlobalErrorObserver peers[2]{};
+		G::Slot bank[2]{};
+		PvtInput gps{};
+		gps.device = 7;
+		gps.epoch = 100;
+		gps.receipt = gps.state.last = 1000;
+		gps.local.initialized = gps.result.available = gps.result.xyz = true;
+		gps.local.interval = .05;
+		gps.delay = 0.;
+		nav.phase = 6;
+		nav.gains.xy_s = 2.f;
+		nav.altitude = 234.;
+		nav.history.push({500, {}, {}});
+		gyro.push(500, {});
+		gyro.push(1000, {});
+		state.velocity(0) = 12.;
+		cycle.horizontal.acquired = cycle.vertical.acquired = true;
+		cycle.vertical.feedback.body_bias(2) = 3.;
+		cycle.observeReceiver(0, gates[0], peers[0], bank[0], gps, {}, nav, 400., 1000);
+		assert(bank[0].z && peers[0].receiver);
+		gps.closed = true;
+		cycle.observeReceiver(1, gates[1], peers[1], bank[1], gps, {}, nav, 400., 1000);
+		cycle.resetImu(2000, nav, state, gyro, gates, peers, bank);
+		assert(!gyro.latest() && nav.history.empty() && !nav.phase && nav.gains.xy_s == 2.f && !nav.altitude);
+		assert(!cycle.horizontal.acquired && !cycle.vertical.acquired && !cycle.vertical.feedback.body_bias.norm());
+		assert(!state.velocity.norm() && !peers[0].receiver && !bank[0].global && !gates[0].stamp);
+		gps.closed = false;
+		assert(!gates[0].updateReceiver(gps, {}, peers[0], 2000));
+		gps.receipt = gps.state.last = 2000;
+		assert(!gates[1].updateReceiver(gps, {}, peers[1], 2000));
+		PvtLever arm{};
+		arm.forward = 10.f;
+		arm.device = gps.device;
+		arm.ready = true;
+		arm.epoch = gps.epoch;
+		arm.stamp = gps.receipt;
+		arm.gyro_stamp = 1999;
+		assert(!gates[0].updateReceiver(gps, arm, peers[0], 2000));
+		arm.gyro_stamp = 2000;
+		assert(gates[0].updateReceiver(gps, arm, peers[0], 2000) == 100);
+		gps.epoch = 1500;
+		gps.receipt = gps.state.last = 1999;
+		assert(!gates[1].updateReceiver(gps, {}, peers[1], 2000));
+		gps.receipt = gps.state.last = 2000;
+		assert(gates[1].updateReceiver(gps, {}, peers[1], 2000) == 1500);
+	}
+	{
 		static GyroHistory history;
 		history.push(1, {});
 		history.push(2, {});

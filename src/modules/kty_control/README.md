@@ -719,3 +719,14 @@ fix outage. End or epoch change discards the projected map, velocity,
 delayed sample and observer together. Keep the device and epoch watermark
 to reject late reports; a different device still needs a fresh bank.
 This extra KTY transport rule is not a MAX internal memory-layout claim.
+
+Offline IMU epoch boundary: call NavigationCycle::resetImu with the
+first accepted sample time before pushing a new gyro integral. Supply
+the complete owner-resident gate, peer and public slot arrays, not just
+currently eligible sensors. Do not reset once per receiver. The call
+clears navigation readiness, bias, pending votes and history validity,
+retaining configured gains and receiver identity/retirement. Packet
+stamps and gyro stamps use the same monotonic microsecond clock.
+Reset attitude, input trackers and lever pairs as in KtyEstimator's
+restart branch. A device change or clock restart needs a fresh owner.
+This is a KTY lifecycle guard, not a MAX receiver timeout.

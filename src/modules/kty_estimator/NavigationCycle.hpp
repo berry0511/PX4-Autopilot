@@ -18,6 +18,26 @@ struct NavigationCycle {
 	VerticalSelection vertical{};
 	HorizontalSelection horizontal{};
 
+	// At the first accepted IMU sample of a new epoch, before gyro push.
+	// Transport and attitude owners separately reset their input trackers.
+	template<unsigned N>
+	void resetImu(uint64_t sample, NavigationErrors &nav, InertialPrediction &state, GyroHistory &gyro,
+		      GlobalPvtGate (&gates)[N], GlobalErrorObserver (&peers)[N], GlobalSelection::Slot (&slots)[N])
+	{
+		static_assert(N <= GlobalSelection::count, "too many navigation slots");
+		*this = {};
+		state = {};
+		gyro.reset();
+		nav.reset();
+		nav.altitude = 0.;
+
+		for (unsigned i = 0; i < N; ++i) {
+			gates[i].resetImu(sample);
+			peers[i] = {};
+			slots[i] = {};
+		}
+	}
+
 	// Offline MS_Position +0xc4..1b6, before observation. Only the Up row
 	// uses bias-corrected specific force. The stored bias is FLU cm/s^2.
 	bool predictPx4(NavigationErrors &nav, InertialPrediction &state, const matrix::Quatd &attitude,

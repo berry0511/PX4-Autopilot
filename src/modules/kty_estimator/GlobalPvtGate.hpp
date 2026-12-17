@@ -29,13 +29,13 @@ private:
 	NavigationErrors::Sample delayed{};
 	uint64_t delayed_session{};
 	int32_t bound_device{};
-	uint64_t bound_epoch{};
+	uint64_t bound_epoch{}, imu_epoch{};
 	bool retired{};
 
 	bool accept(uint64_t now, const Packet &p)
 	{
 		changed = expired = false;
-		outer = p.readable && p.available && p.interval > 0.;
+		outer = p.readable && p.available && p.interval > 0. && p.stamp >= imu_epoch;
 
 		if (!outer) {
 			global = false;
@@ -66,6 +66,20 @@ private:
 	}
 
 public:
+	// IMU restart does not reopen an ended GPS session or change its owner.
+	void resetImu(uint64_t sample)
+	{
+		const int32_t device = bound_device;
+		const uint64_t epoch = bound_epoch;
+		const uint64_t floor_time = sample > imu_epoch ? sample : imu_epoch;
+		const bool closed = retired;
+		*this = {};
+		bound_device = device;
+		bound_epoch = epoch;
+		retired = closed;
+		imu_epoch = floor_time;
+	}
+
 	// +21b0 loads Z directly. No horizontal or velocity observation is implied.
 	void updateZ(uint64_t now, const Packet &p, Source type)
 	{
@@ -116,7 +130,7 @@ public:
 		// Retain only the identity watermark across a terminal close.
 		// A missed end marker is also covered by the next epoch.
 		if (binding && (input.epoch != bound_epoch || (input.closed && !retired))) {
-			*this = {};
+			resetImu(imu_epoch);
 			peer = {};
 			bound_device = input.device;
 			bound_epoch = input.epoch;
@@ -129,7 +143,7 @@ public:
 		const bool lever = arm.configured();
 		const bool paired = !lever || (arm.ready && arm.device == input.device && arm.epoch == input.epoch
 					      && arm.stamp == receipt
-					      && arm.gyro_stamp && arm.gyro_stamp <= receipt);
+					      && arm.gyro_stamp && arm.gyro_stamp >= imu_epoch && arm.gyro_stamp <= receipt);
 		Packet packet{};
 
 		if (binding && !retired && receipt >= bound_epoch && receipt == input.receipt && receipt >= stamp
