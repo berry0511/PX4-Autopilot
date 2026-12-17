@@ -9,6 +9,25 @@ namespace kty
 struct TrackingDifferentiator {
 	matrix::Vector3d value{}, rate{}, second{}, third{};
 
+	bool updateAxes(const matrix::Vector3d &input, double dt, double xy, double z)
+	{
+		if (!(dt > 0. && xy > 0. && z > 0. && dt * xy < 1. && dt * z < 1.) || !input.isAllFinite()) {
+			return false;
+		}
+
+		for (int i = 0; i < 3; ++i) {
+			const double p = i == 2 ? z : xy;
+			const double fourth = (((input(i) - value(i)) * p - rate(i) * 4.) * p - second(i) * 6.)
+					      * (p * p) - third(i) * (4. * p);
+			value(i) += rate(i) * dt;
+			rate(i) += second(i) * dt;
+			second(i) += third(i) * dt;
+			third(i) += fourth * dt;
+		}
+
+		return value.isAllFinite() && rate.isAllFinite() && second.isAllFinite() && third.isAllFinite();
+	}
+
 	bool update(const matrix::Vector3d &input, double dt, double p)
 	{
 		if (!(dt > 0. && p > 0. && dt * p < 1.) || !input.isAllFinite()) {

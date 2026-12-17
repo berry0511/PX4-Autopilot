@@ -214,3 +214,83 @@ parameters:
       type: float
       default: 0
       reboot_required: true
+    KTY_XY_POS_FIL:
+      description:
+        short: Horizontal position error TD4 pole
+        long: MS_XYPosFilP diagnostic reference for MAX profile comparison, not airframe tuning. Read at feedback startup.
+      type: float
+      default: 7.0
+      min: 0.1
+      max: 9.0
+      decimal: 2
+      reboot_required: true
+    KTY_Z_POS_FIL:
+      description:
+        short: Vertical position error TD4 pole
+        long: MS_ZPosFilP diagnostic reference for MAX profile comparison, not airframe tuning. Read at feedback startup.
+      type: float
+      default: 7.0
+      min: 0.1
+      max: 9.0
+      decimal: 2
+      reboot_required: true
+    KTY_XY_VEL_FIL:
+      description:
+        short: Horizontal velocity error TD4 pole
+        long: MS_XYVelFilP diagnostic reference for MAX profile comparison, not airframe tuning. Read at feedback startup.
+      type: float
+      default: 7.0
+      min: 0.1
+      max: 9.0
+      decimal: 2
+      reboot_required: true
+    KTY_Z_VEL_FIL:
+      description:
+        short: Vertical velocity error TD4 pole
+        long: MS_ZVelFilP diagnostic reference for MAX profile comparison, not airframe tuning. Read at feedback startup.
+      type: float
+      default: 7.0
+      min: 0.1
+      max: 9.0
+      decimal: 2
+      reboot_required: true
+    KTY_Z_S_KP:
+      description:
+        short: Vertical position correction gain
+        long: MS_ZSKp diagnostic reference for MAX profile comparison, not airframe tuning. Read at feedback startup.
+      type: float
+      default: 0.5
+      min: 0.0
+      max: 5.0
+      decimal: 2
+      reboot_required: true
+    KTY_Z_V_KP:
+      description:
+        short: Vertical velocity correction gain
+        long: MS_ZVKp diagnostic reference for MAX profile comparison, not airframe tuning. Read at feedback startup.
+      type: float
+      default: 0.5
+      min: 0.0
+      max: 5.0
+      decimal: 2
+      reboot_required: true
+    KTY_XY_S_KP:
+      description:
+        short: Horizontal position correction gain
+        long: MS_XYSKp diagnostic reference for MAX profile comparison, not airframe tuning. Read at feedback startup.
+      type: float
+      default: 1.5
+      min: 0.0
+      max: 5.0
+      decimal: 2
+      reboot_required: true
+    KTY_XY_V_KP:
+      description:
+        short: Horizontal velocity correction gain
+        long: MS_XYVKp diagnostic reference for MAX profile comparison, not airframe tuning. Read at feedback startup.
+      type: float
+      default: 3.0
+      min: 0.0
+      max: 5.0
+      decimal: 2
+      reboot_required: true

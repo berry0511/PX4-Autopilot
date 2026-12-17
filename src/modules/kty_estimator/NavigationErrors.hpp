@@ -9,6 +9,22 @@ namespace kty
 {
 // MS_Position 0x4030–4110, 0x65fc–6688: read before each tenth write.
 struct NavigationErrors {
+	// MS_OFFSET slots 8..15. Startup snapshot survives receiver and prediction resets.
+	struct Gains {
+		float xy_pos_fil{7.f}, z_pos_fil{7.f}, xy_vel_fil{7.f}, z_vel_fil{7.f};
+		float z_s{.5f}, z_v{.5f}, xy_s{1.5f}, xy_v{3.f};
+
+		bool valid() const
+		{
+			const auto pole = [](float p) { return p >= .1f && p <= 9.f; };
+			const auto gain = [](float p) { return p >= 0.f && p <= 5.f; };
+			return pole(xy_pos_fil) && pole(z_pos_fil) && pole(xy_vel_fil) && pole(z_vel_fil)
+			       && gain(z_s) && gain(z_v) && gain(xy_s) && gain(xy_v);
+		}
+	};
+
+	Gains gains{};
+
 	struct Sample {
 		uint64_t time_us{};
 		matrix::Vector3d position{}, velocity{};
@@ -22,7 +38,7 @@ struct NavigationErrors {
 		double delay{};
 
 		void observe(uint64_t session, int dimensions, const Sample *past, const matrix::Vector3d &measurement,
-			     double dt)
+			     double dt, const Gains &cfg)
 		{
 			if (!session || !past || (dimensions != 2 && dimensions != 3) || !measurement.isAllFinite()) {
 				*this = {};
@@ -43,7 +59,8 @@ struct NavigationErrors {
 			}
 
 			// MS_Main.cpp slots 8–11 all default to 7. Difference at IMU rate, not PVT rate.
-			if (!position.update(error, dt, 7.) || !velocity.update((error - previous) * (1. / dt), dt, 7.)) {
+			if (!position.updateAxes(error, dt, cfg.xy_pos_fil, cfg.z_pos_fil)
+			    || !velocity.updateAxes((error - previous) * (1. / dt), dt, cfg.xy_vel_fil, cfg.z_vel_fil)) {
 				*this = {};
 				return;
 			}
@@ -129,8 +146,8 @@ struct NavigationErrors {
 			accumulated(i) += source.position.rate(i) * dt;
 			// Conservative minimum MAX envelope, pending stabilization extrema.
 			const double limited = fmax(-100., fmin(100., accumulated(i)));
-			dp(i) = (z ? .5 : 1.5) * dt * limited;
-			dv(i) = (z ? .5 : 3.) * dt * source.velocity.value(i);
+			dp(i) = static_cast<double>(z ? gains.z_s : gains.xy_s) * dt * limited;
+			dv(i) = static_cast<double>(z ? gains.z_v : gains.xy_v) * dt * source.velocity.value(i);
 		}
 
 		if (!accumulated.isAllFinite() || !dp.isAllFinite() || !dv.isAllFinite()) {
@@ -157,7 +174,13 @@ struct NavigationErrors {
 		}
 
 		// Remove the state correction from every peer, not just the selected receiver.
-		const auto filtered = shift - dv * static_cast<double>(2.f / 7.f);
+		matrix::Vector3d filtered{};
+
+		for (int i = 0; i < 3; ++i) {
+			const float pole = i == 2 ? gains.z_pos_fil : gains.xy_pos_fil;
+			filtered(i) = shift(i) - dv(i) * static_cast<double>(2.f / pole);
+		}
+
 		accumulated -= filtered;
 
 		for (auto &peer : channels) {

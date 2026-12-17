@@ -115,6 +115,22 @@ public:
 						delete instance;
 						return PX4_ERROR;
 					}
+
+					auto &g = instance->_errors->gains;
+
+					if (param_get(param_find("KTY_XY_POS_FIL"), &g.xy_pos_fil) != PX4_OK
+					    || param_get(param_find("KTY_Z_POS_FIL"), &g.z_pos_fil) != PX4_OK
+					    || param_get(param_find("KTY_XY_VEL_FIL"), &g.xy_vel_fil) != PX4_OK
+					    || param_get(param_find("KTY_Z_VEL_FIL"), &g.z_vel_fil) != PX4_OK
+					    || param_get(param_find("KTY_Z_S_KP"), &g.z_s) != PX4_OK
+					    || param_get(param_find("KTY_Z_V_KP"), &g.z_v) != PX4_OK
+					    || param_get(param_find("KTY_XY_S_KP"), &g.xy_s) != PX4_OK
+					    || param_get(param_find("KTY_XY_V_KP"), &g.xy_v) != PX4_OK
+					    || !g.valid()) {
+						PX4_ERR("invalid KTY navigation parameters");
+						delete instance;
+						return PX4_ERROR;
+					}
 				}
 
 				instance->_feedback = feedback;
@@ -148,6 +164,14 @@ public:
 		PX4_INFO("input shadow only; no navigation output");
 		PX4_INFO("TD4 base %.3f", (double)_gain);
 		PX4_INFO("gyro history: %s", _history ? "enabled" : "off");
+
+		if (_errors) {
+			const auto &g = _errors->gains;
+			PX4_INFO("NAV poles %.3f %.3f %.3f %.3f", (double)g.xy_pos_fil, (double)g.z_pos_fil,
+				 (double)g.xy_vel_fil, (double)g.z_vel_fil);
+			PX4_INFO("NAV gains %.3f %.3f %.3f %.3f", (double)g.z_s, (double)g.z_v, (double)g.xy_s, (double)g.xy_v);
+		}
+
 		perf_print_counter(_tracking);
 		perf_print_counter(_accepted);
 		perf_print_counter(_invalid);
@@ -772,7 +796,7 @@ private:
 
 			const auto measurement = _errors->project(slot.result, arm.configured() ? arm.offset : matrix::Vector3d{});
 			const auto *past = _errors->lookup(track.delay, 1. / dt);
-			channel.observe(track.epoch, group & track.group, past, measurement, dt);
+			channel.observe(track.epoch, group & track.group, past, measurement, dt, _errors->gains);
 			channel.delay = track.delay;
 		}
 

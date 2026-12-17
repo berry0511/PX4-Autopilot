@@ -356,7 +356,7 @@ us and norms of raw position error (cm), TD4 position error (cm) and TD4
 velocity error (cm/s). Reuses PX4 static TimestampedRingBuffer, allocating
 only at diagnostic startup. MS_Position reads before writing every tenth
 tick, adds one older sample for phases 0..4, and differences sensor minus
-historical position at IMU rate. Use MS_Main defaults 7 for all four
+historical position at IMU rate. Use the startup snapshot (default 7) for all four
 filter poles. Refuse uncovered history rather than reuse stale data.
 Both receivers project into the first eligible fix's local XY and first
 eligible XYZ height datum before lever correction. Total loss discards
@@ -365,10 +365,20 @@ not a persistent global reference.
 
 INS writes counts corrections since the last dimension reset. In -f only,
 use the tilt winner as a temporary navigation source, MS_Main slots
-12–15 defaults and the full-weight small-error branch. Integrate the
+12–15 startup values and the full-weight small-error branch. Integrate the
 selected position TD4 rate, correct current state, backfill the ten-tick
 history, and adjust both channels before storing. The 100 cm envelope
 is the minimum branch, not adaptive stabilization. Separate MAX XY/Z
 health, initial acquisition, gain scheduling, vertical bias learning
-and runtime parameter binding are not yet reproduced. No navigation
+and in-run parameter changes are not yet reproduced. No navigation
 publication or control authority.
+
+Only -f reads the navigation profile, once at startup. Status prints
+MS_OFFSET order: KTY_XY_POS_FIL, KTY_Z_POS_FIL, KTY_XY_VEL_FIL,
+KTY_Z_VEL_FIL, KTY_Z_S_KP, KTY_Z_V_KP, KTY_XY_S_KP, KTY_XY_V_KP.
+These are algorithm reference values for comparing MAX configurations,
+not settings inferred from airframe geometry or required pilot tuning.
+KTY diagnostic guards (not MAX limits): poles 0.1..9 keep dt*p < 1
+through the 100 ms input ceiling; correction gains 0..5 bound the
+per-tick proportional factor to 0.5. Invalid profiles reject startup.
+The residual history compensation uses each axis's position pole.
