@@ -468,3 +468,9 @@ historical states to control. Only a drained sample at most 2500 us old
 may be published. This improves estimator continuity, not control timing:
 the controller still rejects skipped cycles, stale data or IMU mismatch.
 The 20 ms storage at 800 Hz is not a new actuator lease.
+
+During -v catch-up the navigation bookkeeping and derivatives run at
+sample cadence. The suppressed ticks within 2500 us are available only
+on a private numerical history topic, never on public navigation or the
+live controller callback. See kty_control/README.md for the STOP-only
+history consumer. This does not restore any elapsed actuator deadline.

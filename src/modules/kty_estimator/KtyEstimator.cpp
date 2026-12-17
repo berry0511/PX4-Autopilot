@@ -844,7 +844,7 @@ private:
 						trackPositions(imu.timestamp_sample, acc_dt);
 					}
 
-					updateTilt(imu.timestamp_sample, acc_dt, acceleration);
+					updateTilt(imu, acc_dt, acceleration);
 				}
 			}
 		}
@@ -1052,8 +1052,9 @@ private:
 	}
 
 	// Direct branch: transform the weighted P increment with the pre-update attitude.
-	void updateTilt(uint64_t sample, double dt, const matrix::Vector3d &specific_frd)
+	void updateTilt(const vehicle_imu_s &imu, double dt, const matrix::Vector3d &specific_frd)
 	{
+		const uint64_t sample = imu.timestamp_sample;
 		const double length = _acc.value.norm();
 		const double ratio = length / static_cast<double>(CONSTANTS_ONE_G);
 
@@ -1185,10 +1186,9 @@ private:
 						     _frames.health);
 				const auto now = hrt_absolute_time();
 
-				if (!buffered() || (!_backlog && !_imu.updated() && now - sample <= 2500)) {
-					_output->update(now, sample, _epoch, _frames.attitude(_alignment * integral),
-							_prediction, *_errors, heading);
-				}
+				const bool historical = buffered() && (_backlog || _imu.updated() || now - sample > 2500);
+				_output->update(now, sample, _epoch, _frames.attitude(_alignment * integral),
+						_prediction, *_errors, heading, historical ? &imu : nullptr);
 			}
 
 #endif

@@ -233,3 +233,19 @@ are bench limits only; no flight gains or commands. STOP takes precedence.
 The Gazebo command stream, not upstream actuator_outputs or echoed
 esc_status, is authoritative for this test. Joint sensors are external
 evaluation only. No protection against failure of the simulator itself.
+
+## Short backlog in the x500 STOP numerical loop
+
+MAX ctrl_Main.cpp:715–757 runs ESO correction, every-second-tick control,
+then ESO feedback. Only -v with -o can supply hidden samples from the
+native queue. A separate 4-deep kty_control_history pairs the exact IMU,
+attitude and local state; independent latest-only topics cannot reconstruct
+these triples. The live local publication remains the sole trigger.
+Only one or two missing 1250 us ticks, at most 2500 us old at consumption,
+can advance the existing shadow state. No interpolation, new epoch,
+invalid navigation, calibration/identity change or stale history is
+accepted for catch-up. Otherwise the existing interrupt/reseed path applies.
+Historical ticks and missed allocation slots are separate counters. They
+cannot publish a timestamped motor frame or count as live service. The
+stored feedback is the numerical plant's allocation, NOT applied thrust.
+This is not an actuator hold or a recovery policy for enabled outputs.

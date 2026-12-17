@@ -2,6 +2,7 @@
 
 #include "NavigationErrors.hpp"
 #include <uORB/Publication.hpp>
+#include <uORB/topics/kty_control_history.h>
 #include <uORB/topics/vehicle_attitude.h>
 #include <uORB/topics/vehicle_global_position.h>
 #include <uORB/topics/vehicle_local_position.h>
@@ -11,9 +12,15 @@ namespace kty
 {
 // Single KTY solution. No selector, competing estimator or feedback from vehicle topics.
 struct NavigationOutput {
-	explicit NavigationOutput(bool vehicle = false) : vehicle_enabled(vehicle) {}
+	explicit NavigationOutput(bool vehicle = false) : vehicle_enabled(vehicle)
+	{
+		if (vehicle) {
+			history.advertise();
+		}
+	}
 
 	const bool vehicle_enabled;
+	uORB::Publication<kty_control_history_s> history{ORB_ID(kty_control_history)};
 	uORB::Publication<vehicle_attitude_s> vehicle_attitude{ORB_ID(vehicle_attitude)};
 	uORB::Publication<vehicle_local_position_s> vehicle_local{ORB_ID(vehicle_local_position)};
 	uORB::Publication<vehicle_global_position_s> vehicle_global{ORB_ID(vehicle_global_position)};
@@ -49,7 +56,8 @@ struct NavigationOutput {
 	}
 
 	void update(uint64_t now, uint64_t sample, uint64_t session, const matrix::Quatd &q,
-		    const InertialPrediction &state, const NavigationErrors &nav, bool heading)
+		    const InertialPrediction &state, const NavigationErrors &nav, bool heading,
+		    const vehicle_imu_s *historical = nullptr)
 	{
 		if (!heading || !q.isAllFinite() || !state.position.isAllFinite() || !state.velocity.isAllFinite()) {
 			interrupted = true;
@@ -229,6 +237,20 @@ struct NavigationOutput {
 
 		a.timestamp_sample = l.timestamp_sample = g.timestamp_sample = o.timestamp_sample = sample;
 		a.timestamp = l.timestamp = g.timestamp = o.timestamp = now;
+		if (historical) {
+			// Never forward a catch-up sample to public navigation or the live control callback.
+			if (vehicle_enabled && historical->timestamp_sample == sample && now >= sample && now - sample <= 2500) {
+				kty_control_history_s packet{};
+				packet.timestamp = now;
+				packet.imu = *historical;
+				packet.attitude = a;
+				packet.local = l;
+				history.publish(packet);
+			}
+
+			return;
+		}
+
 		attitude.publish(a);
 		local.publish(l);
 		global.publish(g);

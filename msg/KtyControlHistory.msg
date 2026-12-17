@@ -1,0 +1,6 @@
+# SITL x500 STOP only. Synchronous historical inputs, never an actuator request.
+uint64 timestamp # [us] estimator processing time
+VehicleImu imu
+VehicleAttitude attitude
+VehicleLocalPosition local
+uint8 ORB_QUEUE_LENGTH = 4

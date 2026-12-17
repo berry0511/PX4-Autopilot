@@ -126,6 +126,7 @@ set(msg_files
 	InternalCombustionEngineStatus.msg
 	IridiumsbdStatus.msg
 	IrlockReport.msg
+	KtyControlHistory.msg
 	KtyGnssBaseline.msg
 	KtyGnssPvt.msg
 	KtyImu.msg
