@@ -13,6 +13,7 @@ class AngleTracker
 	using Q = matrix::Quatd;
 	static constexpr double dt = 1. / 400.;
 
+public:
 	struct Jet {
 		double value{}, first{}, second{}, third{};
 	};
@@ -29,6 +30,7 @@ class AngleTracker
 			slope * e.third + 3. * bend * e.first * e.second + cubic * e.first * e.first * e.first};
 	}
 
+private:
 	struct Pair {
 		V2 value{}, first{}, second{};
 	};

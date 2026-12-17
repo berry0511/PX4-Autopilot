@@ -104,3 +104,25 @@ gravity, not a claim of MAX sensor preprocessing equivalence. Lost
 cadence, IMU or attitude epochs and stale samples break continuity;
 the next accepted sample seeds a fresh observer and divider. Thresholds
 are diagnostic guards, not validated flight deadlines.
+
+## Vertical numerical loop
+
+Use reset(true, true) and supply a HeightControl::Input each observation.
+The 400 Hz branch runs before attitude demand using the current vertical
+ESO correction. Position and takeoff use different asymmetric TD4 limits;
+the default ZSenseOrder of 2 selects the three-state error filter, not a
+second-order low-pass. PX4 PositionControl lacks that translated filter,
+the signed duration boost and ESO force feedback. Reuse the angle tracker's
+smooth response and derivatives. No new user gains. See ctrl_Position.cpp
+4045–4378, 4413–4482 and TD4.hpp. Invalid input breaks the replay even
+on a held tick. A fresh ground allocation must precede airborne tracking.
+
+Inputs are post-mode-selection: provide an absolute goal, home height,
+resolved climb limit, idle and minimum percentages and external airborne
+and takeoff flags. The caller owns takeoff completion and goal latching.
+The reference duration persists across ground ticks; a KTY epoch reset
+clears all history. Acceleration here is the control navigation measurement,
+not the vertical ESO estimate. The test uses an ideal sensor for both
+measurement paths. test/height_loop.cpp uses a scalar lag plant, not a
+vehicle, mode machine, motor mapping or physical flight test. No height
+command is enabled in the live ground shadow.

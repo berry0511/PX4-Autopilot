@@ -1,7 +1,7 @@
 #pragma once
 
 #include <stdint.h>
-#include "AngleTracker.hpp"
+#include "HeightControl.hpp"
 #include "QuadAllocation.hpp"
 #include "RateObserver.hpp"
 #include "VerticalObserver.hpp"
@@ -33,6 +33,7 @@ public:
 	};
 
 	struct Trace {
+		HeightControl::Output height{};
 		AngleTracker::Output tracking{};
 		RateObserver::Estimate axes[3]{};
 		VerticalObserver::Estimate vertical{};
@@ -41,8 +42,11 @@ public:
 		uint64_t allocation_time{};
 	};
 
-	bool reset(bool angle_mode = false)
+	bool reset(bool angle_mode = false, bool height_mode = false)
 	{
+		_height = {};
+		_height_output = {};
+		_height_mode = height_mode;
 		_tracker = {};
 		_tracking = {};
 		_held = {};
@@ -55,7 +59,7 @@ public:
 		_hover = 0.;
 		_due = false;
 		_angle_mode = angle_mode;
-		_ready = _vertical.reset(800.) && _axes[0].reset({}) && _axes[1].reset({})
+		_ready = (!height_mode || angle_mode) && _vertical.reset(800.) && _axes[0].reset({}) && _axes[1].reset({})
 			 && _axes[2].reset(RateObserver::Profile::yaw(800.));
 		return _ready;
 	}
@@ -65,22 +69,24 @@ public:
 		return advance(s, target, nullptr, out);
 	}
 
-	bool stepAngles(const Sample &s, const AngleTarget &angles, Trace &out)
+	bool stepAngles(const Sample &s, const AngleTarget &angles, Trace &out, const HeightControl::Input *height = nullptr)
 	{
 		Target target{};
 		target.throttle = angles.throttle;
 		target.gain_scale = angles.gain_scale;
 		target.pre_rp = angles.pre_rp;
 		target.pre_yaw = angles.pre_yaw;
-		return advance(s, target, &angles, out);
+		return advance(s, target, &angles, out, height);
 	}
 
 private:
-	bool advance(const Sample &s, Target target, const AngleTarget *angles, Trace &out)
+	bool advance(const Sample &s, Target target, const AngleTarget *angles, Trace &out, const HeightControl::Input *height = nullptr)
 	{
 		out = {};
 
-		if (_angle_mode != (angles != nullptr) || (angles && (!angles->angles.isAllFinite() || !std::isfinite(angles->yaw)))) {
+		if (_height_mode != (height != nullptr) || (height && !height->valid())
+		    || _angle_mode != (angles != nullptr)
+		    || (angles && (!angles->angles.isAllFinite() || !std::isfinite(angles->yaw)))) {
 			return invalidate();
 		}
 
@@ -109,6 +115,14 @@ private:
 		}
 
 		if (_due) {
+			if (height) {
+				if (!_height.advance(*height, frame.vertical, s.cosine, s.airborne, _held.collective, _height_output)) {
+					return invalidate();
+				}
+
+				target.throttle = _height_output.throttle;
+			}
+
 			// Before tracker advance: use its previous acceleration in the tilt frame.
 			const auto error = _previous - s.tilt.rotateVector(acceleration);
 			_delay += (error - _delay) * (8. * 2. * M_PI / 400.);
@@ -153,6 +167,7 @@ private:
 			return invalidate();
 		}
 
+		frame.height = _height_output;
 		frame.tracking = _tracking;
 		frame.allocation = _held;
 		frame.allocation_time = _stamp;
@@ -191,6 +206,9 @@ private:
 		return false;
 	}
 
+	HeightControl _height{};
+	HeightControl::Output _height_output{};
+	bool _height_mode{};
 	AngleTracker _tracker{};
 	AngleTracker::Output _tracking{};
 	bool _angle_mode{};
