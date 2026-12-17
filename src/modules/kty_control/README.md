@@ -219,3 +219,17 @@ transport test, not a positive thrust path. No platform arming changes.
 The shared uORB advertised bit cannot exclude another publisher; the
 separate topic excludes ordinary allocator traffic, not arbitrary writers
 to that alias or direct external Gazebo commands. No flight authorization.
+
+## Disarmed Gazebo rotor response test
+
+PX4_KTY_X500_BENCH=1 with gz_x500 only: same private -x computations,
+normal motor values inhibited. Only PX4's explicit actuator_test override
+can move one simulated rotor. The GZ ESC sink checks motor mapping,
+Commander disarmed state, interlocks and fresh valid KTY navigation,
+rejects speeds above 250 rad/s and limits each continuous test session
+to 750 ms. Faults latch until native test mode ends. It checks every
+2.5 ms in simulation time independently of controller callbacks. These
+are bench limits only; no flight gains or commands. STOP takes precedence.
+The Gazebo command stream, not upstream actuator_outputs or echoed
+esc_status, is authoritative for this test. Joint sensors are external
+evaluation only. No protection against failure of the simulator itself.

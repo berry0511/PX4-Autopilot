@@ -40,6 +40,9 @@
 
 #include <uORB/PublicationMulti.hpp>
 #include <uORB/topics/esc_status.h>
+#if defined(CONFIG_MODULES_KTY_CONTROL)
+#include <uORB/topics/vehicle_local_position.h>
+#endif
 
 
 // GZBridge mixing class for ESCs.
@@ -77,6 +80,12 @@ private:
 	gz::transport::Node &_node;
 	pthread_mutex_t _node_mutex;
 #if defined(CONFIG_MODULES_KTY_CONTROL)
+	bool benchAllowed(const float *outputs, unsigned count);
+	uORB::Subscription _local{ORB_ID(estimator_local_position)};
+	hrt_abstime _bench_start{};
+	int _bench_motor{-1};
+	bool _bench_blocked{};
+	bool _bench{};
 	bool _stop_only{};
 #endif
 
