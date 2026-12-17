@@ -550,3 +550,12 @@ envelopes and LT_health restart. copyTo supplies numeric fields only,
 never validity, flags or authority. The caller supplies finite filter
 states, timestep, clock and gates; upstream filter/gate derivation and
 runtime freshness remain unverified. No live connection.
+
+GlobalErrorObserver connects NavigationErrors::Channel to GlobalStability
+before correction for offline XY/XYZ PVT replay. MS_Position +0x4110..475c
+initializes position from the error and velocity from zero, then filters
+the IMU-rate first difference using MS_OFFSET slots 8..11. Z stability
+tests position-rate span for both gates (+0x500c, +0x5052, +0x5074);
+XY uses position span for the narrow gate. Loss preserves offsets within
+a receiver session; a different session clears them (KTY isolation rule).
+No Z-only input, gate derivation, history lookup or correction is implied.

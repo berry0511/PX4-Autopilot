@@ -1,4 +1,4 @@
-#include "../../kty_estimator/GlobalStability.hpp"
+#include "../../kty_estimator/GlobalErrorObserver.hpp"
 #include <initializer_list>
 #include "../HomeReference.hpp"
 #include "GlobalTarget.hpp"
@@ -9,6 +9,24 @@ int main()
 	using namespace kty;
 	using G = GlobalSelection;
 	G::Slot slots[G::count]{};
+	GlobalErrorObserver observer{};
+	NavigationErrors::Sample past{};
+	NavigationErrors::Gains cfg{};
+
+	for (unsigned t = 1; t <= 1500; ++t) {
+		observer.observe(1, 3, &past, {1., 2., 3.}, .0025, cfg, t, false);
+	}
+
+	observer.observe(1, 2, &past, {1., 2., 0.}, .0025, cfg, 1501, false);
+	assert(observer.stability.axis[0].time == 1501 && !observer.stability.axis[2].present);
+	observer.observe(0, 0, nullptr, {}, .0025, cfg, 1502, false);
+	assert(observer.stability.axis[2].time == 1500);
+	observer.observe(2, 3, &past, {4., 5., 6.}, .0025, cfg, 1503, false);
+	assert(observer.stability.axis[2].time == 0 && observer.channel.previous(2) == 6.);
+	cfg.z_pos_fil = NAN;
+	observer.observe(2, 3, &past, {}, .0025, cfg, 1504, false);
+	assert(!observer.stability.axis[0].present && !observer.channel.group);
+
 	GlobalStability producer{};
 
 	for (int i = 0; i < 3; ++i) {
@@ -20,17 +38,21 @@ int main()
 
 		assert(a.stable && a.time == 1500 && fabs(a.offset - 50. - i) < 1.e-10);
 		a.update(.0025, 1501, true, false, i == 2, 999., 0., 0., 0.);
-		assert(!a.stable && a.time == 1500);
-		a.update(.0025, 1502, false, false, i == 2, 0., 0., 0., 0.);
-		assert(!a.present && a.time == 1500);
-		a.update(.0025, 1503, true, false, i == 2, 999., 0., 0., 0.);
-		assert(a.present && !a.stable && a.time == 1500 && a.health > 199.);
+		assert(a.stable == (i == 2));
+		const uint64_t last = i == 2 ? 1501 : 1500;
+		assert(a.time == last);
+		a.update(.0025, 1502, true, false, i == 2, 999., 40., 0., 0.);
+		assert(!a.stable && a.time == last);
+		a.update(.0025, 1503, false, false, i == 2, 0., 0., 0., 0.);
+		assert(!a.present && a.time == last);
+		a.update(.0025, 1504, true, false, i == 2, 999., 0., 0., 0.);
+		assert(a.present && !a.stable && a.time == last && a.health > 199.);
 
 		for (bool wide : {false, true}) {
 			for (double width : {4.99, 5., 9., 9.01, 14.99, 15., 27., 27.01}) {
 				a.stable = width == 9. || width == 27. || width == 9.01 || width == 27.01;
 				a.range[0] = a.range[1] = {width, -width * .0075 / .9925};
-				a.update(.0025, 1504, true, wide, i == 2, width, width, width, 0.);
+				a.update(.0025, 1505, true, wide, i == 2, width, width, width, 0.);
 				const double limit = wide ? 27. : 9.;
 				assert(a.stable == (width < (wide ? 15. : 5.) || (width == limit && i == 2)));
 			}

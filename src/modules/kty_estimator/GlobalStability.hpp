@@ -50,7 +50,8 @@ struct GlobalStability {
 			// XY uses literal-pool doubles; Z uses exact VFP immediates.
 			const double exit_width = vertical ? (wide ? 27. : 9.) :
 						  (wide ? 26.999999284744263 : 8.999999761581421);
-			const double width = wide ? spread : range[0].width();
+			// Z tests position-rate spread in both branches (+0x500c, +0x5074).
+			const double width = (vertical || wide) ? spread : range[0].width();
 
 			if (width < (wide ? 15. : 5.)) {
 				stable = true;
