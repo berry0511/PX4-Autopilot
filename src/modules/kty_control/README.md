@@ -401,3 +401,21 @@ hold (ctrl_Position.cpp:506ff). Without RC, both Z and XY older than 2 s
 request RTL before handling any new message; discard that message. RTL
 is only a result, not a maneuver. Re-enter after this result or clock
 rollback. No tuning, arming, flight task or actuator changes.
+
+Offline local-target probe (test/LocalTarget.hpp only): feed the generated
+MAVLink message 84 payload after routing. PX4 mavlink_receiver.cpp:1194–1207
+already replaces ignored NED fields with NaN; trajectory_setpoint cannot
+preserve the original mask or payload. MAX MavlinkRCProcess.cpp:2982–3006
+passes the raw fields through ModeMsg doubles. FlightMode_OffBoard.cpp:
+237–488 uses paired XY validity, velocity-gated acceleration, NED/ENU
+to ENU cm conversion and the same yaw mapping for both frames. Only local
+NED and local ENU numerical cases are covered (not offset, vision or body).
+The latter is a MAX extension, not a claim of MAVLink frame support.
+
+The source reads afy outside the paired guard at 354 and 428. With both
+velocities present, ignored nonzero/nonfinite afy is a MaskConflict, not
+a command. Force, unsupported frames and nonfinite consumed values are
+also excluded. These are explicit test boundaries, not MAX equivalence.
+Stage inputs on copies, use refresh only for Ready results, evaluate the
+timeout before overlaying accepted groups, and discard on RTL. Caller
+provides measured/aligned yaw. No live routing, authority or clock changes.
