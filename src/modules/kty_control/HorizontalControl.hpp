@@ -14,10 +14,11 @@ class HorizontalControl
 	static constexpr double g = 980.665;
 
 public:
-	enum class Command : uint8_t { Position, Velocity, Lock, LockFast, Continue };
+	enum class Command : uint8_t { Position, Velocity, Lock, LockFast, OffboardPosition, OffboardVelocity, Continue };
 
 	struct Input {
 		V position{}, velocity{}, goal{}, wind{}; // goal: cm or cm/s; wind: estimated cm/s²
+		V feed_velocity{}, feed_acceleration{}; // Offboard only, ENU cm/s and cm/s²
 		double roll_limit{-1.}, pitch_limit{-1.};
 		double brake_limit{-1.}; // optional MAX lock command argument, cm/s²
 		Command command{Command::Position};
@@ -25,6 +26,7 @@ public:
 		bool valid() const
 		{
 			return command <= Command::Continue && std::isfinite(brake_limit)
+			       && feed_velocity.isAllFinite() && feed_acceleration.isAllFinite()
 			       && position.isAllFinite() && velocity.isAllFinite() && goal.isAllFinite()
 			       && std::isfinite(wind.norm()) && std::isfinite(roll_limit) && std::isfinite(pitch_limit)
 			       && roll_limit < M_PI_2 && pitch_limit < M_PI_2;
@@ -81,12 +83,24 @@ public:
 
 			break;
 
+		case Command::OffboardPosition:
+			_position = in.goal;
+			[[fallthrough]];
+		case Command::OffboardVelocity:
+			_velocity = in.feed_velocity;
+			_feed = in.feed_acceleration;
+			_mode = in.command;
+			break;
+
 		case Command::Continue:
 			break;
 		}
 
 		if (!airborne) {
-			if (_mode != Command::Velocity) {
+			if (_mode == Command::OffboardVelocity || _mode == Command::OffboardPosition) {
+				_position = in.position;
+
+			} else if (_mode != Command::Velocity) {
 				if (_mode == Command::Lock) {
 					_wait = 0;
 				}
@@ -107,6 +121,10 @@ public:
 			const V &v = _velocity.norm_squared() > in.velocity.norm_squared() ? in.velocity : _velocity;
 			feed = V{-v(1), v(0)} * tracker_rate;
 
+		} else if (_mode == Command::OffboardVelocity) {
+			out.velocity = _velocity;
+			feed = _feed * .5;
+
 		} else if (_mode == Command::Lock) {
 			const double length = _expected.norm();
 
@@ -126,15 +144,25 @@ public:
 			}
 
 		} else {
+			// MAX uses half the radial derivative, but full acceleration for PVA.
+			const bool pva = _mode == Command::OffboardPosition;
+			const double cap = pva ? 1500. : 200.;
+
+			if (pva) {
+				out.velocity = _velocity;
+				feed = _feed;
+			}
+
 			const V error = _position - in.position;
 			const double r = error.norm();
 
 			if (r * r * r >= DBL_EPSILON) {
 				const V n = error / r;
-				const double dr = -n.dot(in.velocity);
-				const double f = tanh(r / 200.);
-				out.velocity = n * (200. * f);
-				feed = (n * ((1. - f * f) * dr) - (in.velocity + n * dr) * (200. * f / r)) * .5;
+				const V derivative = out.velocity - in.velocity;
+				const double dr = n.dot(derivative);
+				const double f = tanh(r / cap);
+				out.velocity += n * (cap * f);
+				feed += (n * ((1. - f * f) * dr) + (derivative - n * dr) * (cap * f / r)) * .5;
 			}
 		}
 
@@ -231,7 +259,7 @@ private:
 	}
 
 	static constexpr double dt = 1. / 400.;
-	V _position{}, _velocity{}, _expected{}, _filtered{}, _rate{}, _second{};
+	V _position{}, _velocity{}, _feed{}, _expected{}, _filtered{}, _rate{}, _second{};
 	double _roll{-1.}, _pitch{-1.}, _limit{600.}, _deceleration{}, _heading{};
 	unsigned _wait{};
 	Command _mode{Command::Lock};

@@ -361,3 +361,15 @@ at zero target, latch measured position plus 0.5 s of measured velocity.
 The transition tick still requests zero velocity. The reference wait
 counter survives intervening modes unless a lock branch resets it;
 the KTY epoch reset clears it. No new tuning parameters.
+
+Horizontal Offboard events here are numerical inputs at the same 400 Hz
+boundary, not PX4 Offboard admission. Both use explicit feed_velocity and
+feed_acceleration, ENU cm/s and cm/s². OffboardPosition adds the radial
+position correction (goal in cm, 1500 cm/s default correction cap), half
+its derivative and the full acceleration feed. OffboardVelocity ignores
+goal and applies half the supplied acceleration. Neither uses the manual
+velocity branch's turn compensation or angle clamps. Continue retains
+the event; on ground the position target follows the measurement and
+tilt remains zero. No timeout, authority or live subscriber is implied.
+Reference: ctrl_Position.cpp 918–931,997–1006,2899–2971,3828–3863,4447.
+The independent horizontal modes are not the OffBoard3D route branch.
