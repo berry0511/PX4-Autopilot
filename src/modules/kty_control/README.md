@@ -713,3 +713,9 @@ At prediction time MS_Position clears all 120 position and velocity
 history components of each unacquired group. This is not a ring reset:
 retain timestamps, write phase, other axes and the new acceleration.
 Use prior readiness, not report availability (XY can coast after loss).
+
+GlobalPvtGate treats an explicit receiver end differently from a temporary
+fix outage. End or epoch change discards the projected map, velocity,
+delayed sample and observer together. Keep the device and epoch watermark
+to reject late reports; a different device still needs a fresh bank.
+This extra KTY transport rule is not a MAX internal memory-layout claim.

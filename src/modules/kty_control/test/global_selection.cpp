@@ -121,17 +121,33 @@ int main()
 		assert(!read(input.receipt));
 		arm.gyro_stamp = input.receipt;
 		assert(read(input.receipt) && gate.previous_velocity(2) == 42.);
+		// Temporary loss keeps the map; terminal close retires the
+		// complete snapshot even if the last compensation was valid.
+		assert(slots[0].map.initialized && gate.map.initialized);
+		input.result.available = false;
+		assert(!read(input.receipt) && gate.map.initialized && !slots[0].global);
+		input.result.available = true;
 		input.closed = true;
 		assert(!read(input.receipt) && !peer.receiver);
+		assert(!slots[0].map.initialized && !gate.map.initialized && !gate.stamp);
+		assert(gate.previous_velocity.norm() == 0. && !gate.delay && !gate.z_trust);
 		input.closed = false;
 		input.receipt = input.state.last = 2300100;
 		arm = {};
 		assert(!read(input.receipt));
 		input.epoch = 2200200;
+		input.local.lat0 = .75;
 		assert(read(input.receipt) && peer.receiver == input.epoch);
+		assert(slots[0].map.lat0 == .75 && gate.previous_velocity(2) == -30.);
+		// New registration without seeing an end marker: never integrate across epochs.
+		input.receipt = input.state.last = 2400100;
+		input.epoch = 2300200;
+		input.local.up = 500.;
+		input.result.up = 0.;
+		assert(read(input.receipt) && peer.receiver == input.epoch && gate.position(2) == 500.);
 		input.epoch = 100;
 		assert(!read(input.receipt));
-		input.epoch = 2200200;
+		input.epoch = 2300200;
 		input.device = 18;
 		assert(!read(input.receipt));
 		slots[0] = {};

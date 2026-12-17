@@ -113,16 +113,14 @@ public:
 		const bool binding = input.device > 0 && (!bound_device || input.device == bound_device)
 				     && input.epoch && input.epoch >= bound_epoch && input.epoch <= now;
 
-		if (binding && input.epoch != bound_epoch) {
+		// Retain only the identity watermark across a terminal close.
+		// A missed end marker is also covered by the next epoch.
+		if (binding && (input.epoch != bound_epoch || (input.closed && !retired))) {
 			*this = {};
 			peer = {};
 			bound_device = input.device;
 			bound_epoch = input.epoch;
-		}
-
-		if (binding && input.closed) {
-			retired = true;
-			peer = {};
+			retired = input.closed;
 		}
 
 		const auto &r = input.result;
