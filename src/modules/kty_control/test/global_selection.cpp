@@ -1,3 +1,4 @@
+#include "../../kty_estimator/HorizontalSelection.hpp"
 #include "../../kty_estimator/HorizontalFeedback.hpp"
 #include "../../kty_estimator/VerticalFeedback.hpp"
 #include "../../kty_estimator/GlobalPvtGate.hpp"
@@ -11,6 +12,49 @@ int main()
 	using namespace kty;
 	using G = GlobalSelection;
 	G::Slot slots[G::count]{};
+	{
+		HorizontalSelection rank{};
+		HorizontalSelection::Bank slots_xy{};
+		GlobalErrorObserver local{}, wide{};
+		NavigationErrors nav{};
+		InertialPrediction state{};
+
+		for (auto *peer : {&local, &wide}) {
+			peer->channel.group = 2;
+
+			for (int i = 0; i < 2; ++i) {
+				peer->stability.axis[i].present = peer->stability.axis[i].stable = true;
+			}
+		}
+
+		local.stability.axis[0].range[1] = {10., 0.};
+		wide.stability.axis[0].range[1] = {6., 0.};
+		slots_xy[2] = {&local, false, 1.};
+		slots_xy[9] = {&wide, true, 1.};
+		auto step = [&](uint64_t now) { return rank.step(slots_xy, nav, state, now, .0025, 400.); };
+
+		for (unsigned i = 1; i < 400; ++i) {
+			auto waiting = step(i * 2500);
+			assert(!waiting.correct && !rank.acquired);
+		}
+
+		auto ready = step(1000000);
+		assert(ready.captured == 9 && ready.correct && rank.selected == 2);
+		assert(state.velocity(0) == 3. && local.channel.velocity.value(0) == -3.);
+		local.stability.axis[0].stable = false;
+		auto switched = step(1002500);
+		assert(switched.correct && rank.selected == 9);
+		wide.channel.group = 0;
+		auto lost = step(1005000);
+		assert(!lost.correct && rank.acquired && rank.selected == -1);
+		auto boundary = step(4005000);
+		assert(!boundary.correct && rank.acquired);
+		auto expired = step(4005001);
+		assert(!expired.correct && !rank.acquired);
+		wide.channel.group = 2;
+		auto recovering = step(4007500);
+		assert(!recovering.correct && rank.capture.ticks == 1);
+	}
 	{
 		NavigationErrors nav{};
 		InertialPrediction state{};

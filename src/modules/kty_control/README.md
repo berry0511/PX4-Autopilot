@@ -603,3 +603,14 @@ with caller-ranked stable local and wide candidates. On success applyPeer
 once per eligible slot and leave acquisition. Only populated history is
 changed. Reset capture on loss of acquisition. No ranking, live source
 switch, permission change or runtime activation is implied.
+
+HorizontalSelection (offline MS_Position +0x595a..6128, +0x6520..65fc,
++0x6d64 and +0x74d4) ranks 16 correction slots. Supply distinct initialized
+observers with current group/presence and the MAX +88 flag. This is not
+GlobalSelection. A stable local source has priority for correction, but
+a wide candidate below span 120 seeds initial velocity first. Loss above
+span 300 with no stable local clears the selected index immediately; the
+acquired flag alone persists up to 3 s. Never treat acquired as permission.
+step handles initial history/peer reset. For a valid selected index call
+feedback.prepare with Decision::correct (even disabled rates integrate).
+This does not enable runtime switching or relax PVT revocation.
