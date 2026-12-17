@@ -230,7 +230,7 @@ private:
 		compute(a, l, imu, false);
 	}
 
-	// Observe only: sensor_gps is single-slot, so copy returns the latest report and generation together.
+	// sensor_gps is single-slot, so copy returns the latest report and generation together.
 	void snapshotGps(kty_control_receipt_s &receipt, unsigned index)
 	{
 		if (_gps_probe.copy(&_gps_report)) {
@@ -406,6 +406,19 @@ private:
 					uint64_t marker_time{};
 					kty_control_receipt_s receipt{};
 					snapshotGps(receipt, 0);
+
+					// STOP-only veto: navigation may still reflect the preceding GPS generation.
+					// A good report cannot establish validity. Never issue a live marker without a fix.
+					const auto gps_time = receipt.gps_timestamp[0];
+					const auto now = hrt_absolute_time();
+
+					if (!gps_time || gps_time > now || now - gps_time > 2000000ULL
+					    || _gps_report.timestamp_sample != gps_time || _gps_report.fix_type != 3
+					    || !_gps_report.vel_ned_valid || _gps_report.satellites_used < 5) {
+						interrupt();
+						perf_count(_invalid_nav);
+						return;
+					}
 
 					if (!publishStop(frame.timestamp_sample, &marker_time)) {
 						interrupt();

@@ -292,8 +292,14 @@ returns the latest report and generation under the same node lock.
 Compare both against the independent GPS log: unchanged old generation
 after the marker means the next report was not yet visible, even on a
 shared simulation timestamp. A changed generation inside the bracket is
-ambiguous. Zero timestamps are unavailable. Neither snapshot is the
-estimator's consumed generation, a navigation input or an output permit.
+ambiguous. Zero timestamps are unavailable. Neither copy establishes the
+estimator's consumed generation or grants output permission. The first
+snapshot can only veto a STOP-mode live marker: missing, mismatched,
+future, expired, non-3D, fewer than five satellites or invalid velocity
+interrupts the loop before recording a successful allocation. Use the
+ordinary receiver and simulation input checks, not a new accuracy test.
+The second snapshot is diagnostic only. This is not atomic with a later
+GPS publication; an unobservable same-stamp loss remains possible.
 
 Yaw command at each 400 Hz angle update (Ctrl_Attitude.cpp:1385–1450,
 4435–4486,4517–4541,4553–4578; TD4_SL::track3): Angle supplies the
