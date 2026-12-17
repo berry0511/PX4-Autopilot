@@ -88,3 +88,19 @@ Test angle_loop.cpp with assertions enabled. This is numeric replay, not
 a real-time task: no live sensors, automatic mode transitions, arming or
 motor interface. Store loop state off the task stack when integrating;
 compiler frame sizes alone are not runtime stack or timing evidence.
+
+## Manual SITL scheduler
+kty_control start is a separate ground-only shadow on INS2, triggered
+by estimator_attitude. It requires a matching vehicle_imu sample at
+exactly 800 Hz. The stock 250 Hz x500 is deliberately rejected, not
+upsampled. Check counters with kty_control status. PX4 work queues and
+uORB provide scheduling and transport; native mc controllers do not
+implement the MAX ESO / tracker / allocation order. No startup change,
+advertisements, flight-mode logic, arming, actuator writes or board task.
+The zero collective, measured yaw hold, level goal and inactive precontrol
+are diagnostic inputs. Body rates use integrated FRD increments with FLU
+signs, vertical acceleration uses rotated delta velocity minus standard
+gravity, not a claim of MAX sensor preprocessing equivalence. Lost
+cadence, IMU or attitude epochs and stale samples break continuity;
+the next accepted sample seeds a fresh observer and divider. Thresholds
+are diagnostic guards, not validated flight deadlines.

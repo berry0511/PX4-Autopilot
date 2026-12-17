@@ -1,0 +1,6 @@
+menuconfig MODULES_KTY_CONTROL
+	bool "kty_control"
+	depends on MODULES_KTY_ESTIMATOR
+	default n
+	---help---
+		Manual SITL ground shadow, no output authority.
