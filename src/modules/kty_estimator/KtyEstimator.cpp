@@ -6,7 +6,7 @@
 #include "PvtInput.hpp"
 #include "PvtLever.hpp"
 #include "PositionTrack.hpp"
-#include "InertialPrediction.hpp"
+#include "NavigationErrors.hpp"
 #include "PositionSelection.hpp"
 #include <uORB/topics/kty_gnss_pvt.h>
 #include <uORB/topics/kty_gnss_baseline.h>
@@ -33,6 +33,7 @@ public:
 	KtyEstimator() : ScheduledWorkItem(MODULE_NAME, px4::wq_configurations::INS1) {}
 	~KtyEstimator() override
 	{
+		delete _errors;
 		delete _mid;
 		delete _history;
 		perf_free(_tracking);
@@ -104,6 +105,16 @@ public:
 					PX4_ERR("feedback requires a configured PVT receiver");
 					delete instance;
 					return PX4_ERROR;
+				}
+
+				if (feedback) {
+					instance->_errors = new kty::NavigationErrors;
+
+					if (!instance->_errors) {
+						PX4_ERR("navigation history allocation failed");
+						delete instance;
+						return PX4_ERROR;
+					}
 				}
 
 				instance->_feedback = feedback;
@@ -529,7 +540,7 @@ private:
 			_selected_latched = false;
 			_bias.zero();
 			_aided_updates = 0;
-			_prediction = {};
+			resetPrediction();
 			_epoch = imu.timestamp_sample;
 			_steps = 0;
 			_alignment = matrix::Quatd{};
@@ -720,6 +731,41 @@ private:
 
 	AccHealth _health{};
 
+	void resetPrediction()
+	{
+		_prediction = {};
+
+		if (_errors) {
+			_errors->reset();
+		}
+	}
+
+	void observePrediction(uint64_t sample, double dt, int group)
+	{
+		if (_errors->active != group) {
+			_errors->reset();
+			_errors->active = group;
+		}
+
+		if (!group) {
+			return;
+		}
+
+		for (int i = 0; i < 2; ++i) {
+			const auto &track = _position_tracks[i];
+			const auto &slot = _positions[i];
+			const auto &local = slot.local;
+			const auto &arm = _arms[i];
+			const auto measurement = arm.configured() ? arm.position :
+						 matrix::Vector3d{local.east, local.north, local.up};
+			const auto *past = track.group && track.health.covered && track.health.mature
+					     && track.health.score > 0. ? _errors->lookup(track.delay, 1. / dt) : nullptr;
+			_errors->channels[i].observe(track.epoch, group & track.group, past, measurement, dt);
+		}
+
+		_errors->store(sample, _prediction);
+	}
+
 	// Direct branch: transform the weighted P increment with the pre-update attitude.
 	void updateTilt(uint64_t sample, double dt, const matrix::Vector3d &specific_frd)
 	{
@@ -727,7 +773,7 @@ private:
 		const double ratio = length / static_cast<double>(CONSTANTS_ONE_G);
 
 		if (!(length > 0.)) {
-			_prediction = {};
+			resetPrediction();
 			return;
 		}
 
@@ -800,7 +846,7 @@ private:
 		const double weight = _health.weight(score, sample - _epoch);
 
 		if (!tilt_valid) {
-			_prediction = {};
+			resetPrediction();
 			return;
 		}
 
@@ -840,8 +886,13 @@ private:
 		const int group = position && covered && _position_selection.selected.score > 0.
 				  && (_frames.magnetic_seeded || _frames.dao_connected) ? _position_selection.selected.group : 0;
 
-		if (_feedback && !_prediction.predict(_frames.attitude(_alignment * integral), specific_frd, dt, group)) {
-			return;
+		if (_feedback) {
+			if (!_prediction.predict(_frames.attitude(_alignment * integral), specific_frd, dt, group)) {
+				resetPrediction();
+				return;
+			}
+
+			observePrediction(sample, dt, group);
 		}
 
 		if (++_steps == 250) {
@@ -852,6 +903,13 @@ private:
 			const int selected = _frames.selection.selected;
 			if (_mid) {
 				if (_feedback) {
+					for (int i = 0; i < 2; ++i) {
+						const auto &e = _errors->channels[i];
+						PX4_INFO("INS error %llu %d %d %llu %.8g %.8g %.8g", (unsigned long long)sample,
+							 first_gps_slot + i, e.group, (unsigned long long)e.history_time,
+							 e.previous.norm(), e.position.value.norm(), e.velocity.value.norm());
+					}
+
 					const auto &p = _prediction.position;
 					const auto &v = _prediction.velocity;
 					PX4_INFO("INS preview %llu %d cm %.6f %.6f %.6f vel %.6f %.6f %.6f",
@@ -995,6 +1053,7 @@ private:
 	matrix::Quatf _q{};
 	vehicle_imu_s _last{};
 	bool _feedback{};
+	kty::NavigationErrors *_errors{};
 	kty::InertialPrediction _prediction{};
 	uint32_t _aided_updates{};
 	bool _restart{true};

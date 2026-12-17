@@ -350,3 +350,14 @@ vertical body offset. Positive covered tilt aid plus heading seed is a
 temporary group proxy, not MAX position health. Disabled axes reset;
 loss of tilt or IMU restart clears prediction. Drift is expected. Never
 use this preview for control or as a global fix.
+
+INS error (-f) reports sample us, receiver slot, covered dimension, history
+us and norms of raw position error (cm), TD4 position error (cm) and TD4
+velocity error (cm/s). Reuses PX4 static TimestampedRingBuffer, allocating
+only at diagnostic startup. MS_Position reads before writing every tenth
+tick, adds one older sample for phases 0..4, and differences sensor minus
+historical position at IMU rate. Use MS_Main defaults 7 for all four
+filter poles. Refuse uncovered history rather than reuse stale data.
+Each receiver uses its own local map and lever correction; do not blend
+these residuals across origins. Tilt-track coverage is a temporary gate,
+not MAX navigation health. No error feedback into prediction yet.
