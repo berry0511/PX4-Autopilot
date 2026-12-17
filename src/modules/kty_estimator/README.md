@@ -390,3 +390,21 @@ KTY diagnostic guards (not MAX limits): poles 0.1..9 keep dt*p < 1
 through the 100 ms input ceiling; correction gains 0..5 bound the
 per-tick proportional factor to 0.5. Invalid profiles reject startup.
 The residual history compensation uses each axis's position pole.
+
+SITL only: start -n with the same bindings as -f to exercise the native
+estimator_attitude, estimator_local_position, estimator_global_position
+and estimator_odometry aliases without an estimator selector. No vehicle
+outputs, automatic launch, commander health or heading control approval.
+The native message schemas avoid a parallel KTY transport. No other mode
+publishes these aliases. H743 does not compile this probe.
+
+A selected positive-health heading is required; loss stops the stream
+(consumers must check age). One IMU sample time and one publish time per
+set. Positions and velocities use NED metres and m/s from MAX ENU cm.
+Axis flags require an acquired correction source and datum; they indicate
+diagnostic availability, not accuracy or flight readiness. Invalid local
+fields retain their last value for delta computation; check flags. Invalid
+odometry axes and unavailable accuracies are NaN. Restored axes increment
+reset counters and report changes since the last valid output. The global
+projection inverts the KTY current-latitude map, not the PX4 map projection.
+Heading alignment to true north and global accuracy remain unqualified.

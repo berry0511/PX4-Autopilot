@@ -7,6 +7,9 @@
 #include "PvtLever.hpp"
 #include "PositionTrack.hpp"
 #include "NavigationErrors.hpp"
+#if defined(CONFIG_ARCH_BOARD_PX4_SITL)
+#include "NavigationOutput.hpp"
+#endif
 #include "PositionSelection.hpp"
 #include <uORB/topics/kty_gnss_pvt.h>
 #include <uORB/topics/kty_gnss_baseline.h>
@@ -33,6 +36,9 @@ public:
 	KtyEstimator() : ScheduledWorkItem(MODULE_NAME, px4::wq_configurations::INS1) {}
 	~KtyEstimator() override
 	{
+#if defined(CONFIG_ARCH_BOARD_PX4_SITL)
+		delete _output;
+#endif
 		delete _errors;
 		delete _mid;
 		delete _history;
@@ -43,7 +49,12 @@ public:
 
 	static int spawn(int argc, char **argv)
 	{
-		const bool feedback = argc == 2 && strcmp(argv[1], "-f") == 0;
+#if defined(CONFIG_ARCH_BOARD_PX4_SITL)
+		const bool output = argc == 2 && strcmp(argv[1], "-n") == 0;
+#else
+		constexpr bool output = false;
+#endif
+		const bool feedback = output || (argc == 2 && strcmp(argv[1], "-f") == 0);
 		const bool history = feedback || (argc == 2 && strcmp(argv[1], "-d") == 0);
 
 		if (!history && argc != 1) {
@@ -133,6 +144,17 @@ public:
 					}
 				}
 
+#if defined(CONFIG_ARCH_BOARD_PX4_SITL)
+				if (output) {
+					instance->_output = new kty::NavigationOutput;
+
+					if (!instance->_output) {
+						delete instance;
+						return PX4_ERROR;
+					}
+				}
+
+#endif
 				instance->_feedback = feedback;
 				instance->_history = new kty::GyroHistory;
 
@@ -184,6 +206,9 @@ public:
 		PRINT_MODULE_USAGE_COMMAND("start");
 		PRINT_MODULE_USAGE_PARAM_FLAG('d', "Probe PVT, DAO and gyro history", true);
 		PRINT_MODULE_USAGE_PARAM_FLAG('f', "Ground diagnostics with continuous PVT feedback, no publication", true);
+#if defined(CONFIG_ARCH_BOARD_PX4_SITL)
+		PRINT_MODULE_USAGE_PARAM_FLAG('n', "SITL navigation probe on estimator aliases only", true);
+#endif
 		PRINT_MODULE_USAGE_DEFAULT_COMMANDS();
 		return 0;
 	}
@@ -757,6 +782,12 @@ private:
 
 	void resetPrediction()
 	{
+#if defined(CONFIG_ARCH_BOARD_PX4_SITL)
+		if (_output) {
+			_output->interrupted = true;
+		}
+
+#endif
 		_prediction = {};
 
 		if (_errors) {
@@ -959,6 +990,14 @@ private:
 			}
 
 			observePrediction(sample, dt, group);
+#if defined(CONFIG_ARCH_BOARD_PX4_SITL)
+
+			if (_output) {
+				_output->update(hrt_absolute_time(), sample, _epoch, _frames.attitude(_alignment * integral),
+						_prediction, *_errors, _frames.selection.selected >= 0 && _frames.health > 0.f);
+			}
+
+#endif
 		}
 
 		if (++_steps == 250) {
@@ -1124,6 +1163,9 @@ private:
 	matrix::Quatf _q{};
 	vehicle_imu_s _last{};
 	bool _feedback{};
+#if defined(CONFIG_ARCH_BOARD_PX4_SITL)
+	kty::NavigationOutput *_output{};
+#endif
 	kty::NavigationErrors *_errors{};
 	kty::InertialPrediction _prediction{};
 	uint32_t _aided_updates{};
