@@ -5,6 +5,7 @@
 #include <uORB/topics/kty_control_history.h>
 #include <uORB/topics/sensor_gps.h>
 #include <uORB/topics/kty_control_receipt.h>
+#include <uORB/topics/kty_flight_state.h>
 #include <uORB/topics/vehicle_local_position.h>
 #include <drivers/drv_hrt.h>
 #include <lib/perf/perf_counter.h>
@@ -60,6 +61,7 @@ public:
 
 			if (stop) {
 				p->_receipts.advertise();
+				p->_flight_state.advertise();
 			}
 
 			if ((nav ? p->_local : p->_att).registerCallback()) {
@@ -146,11 +148,27 @@ private:
 		return true;
 	}
 
+	void publishFlight(uint64_t sample)
+	{
+		kty_flight_state_s state{};
+		state.timestamp = hrt_absolute_time();
+		state.timestamp_sample = sample;
+		state.airborne = sample != 0 && _trace.flight.airborne;
+
+		if (!_flight_state.publish(state)) {
+			perf_count(_receipt_errors);
+		}
+	}
+
 	void interrupt()
 	{
 		if (_last.timestamp_sample) {
 			if (_stop && !publishStop(0)) {
 				perf_count(_rejects);
+			}
+
+			if (_stop) {
+				publishFlight(0);
 			}
 
 			perf_count(_breaks);
@@ -392,6 +410,7 @@ private:
 
 					// Capture the actual validated inputs, never a later topic read.
 					snapshotGps(receipt, 1);
+					publishFlight(stamp);
 					receipt.timestamp = hrt_absolute_time();
 					receipt.marker_timestamp = marker_time;
 					receipt.sequence = ++_receipt_sequence;
@@ -428,6 +447,7 @@ private:
 	bool _nav{}, _detect{}, _x500{}, _stop{};
 	uORB::Publication<actuator_motors_s> _motors{ORB_ID(kty_actuator_motors)};
 	uORB::Publication<kty_control_receipt_s> _receipts{ORB_ID(kty_control_receipt)};
+	uORB::Publication<kty_flight_state_s> _flight_state{ORB_ID(kty_flight_state)};
 	uORB::Subscription _gps_probe{ORB_ID(sensor_gps)};
 	sensor_gps_s _gps_report{};
 	uint32_t _receipt_sequence{};

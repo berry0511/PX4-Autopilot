@@ -4,6 +4,13 @@
 namespace kty
 {
 struct PvtInput {
+	// Transport guard only. A stale or unpaired allocation cannot relax the receiver threshold.
+	static bool freshFlight(uint64_t sample, uint64_t published, uint64_t epoch, uint64_t last_imu, uint64_t now)
+	{
+		return epoch && sample >= epoch && sample <= last_imu && last_imu <= now
+		       && sample <= published && published <= now && now - sample <= 2500;
+	}
+
 	struct Result {
 		bool available, xyz, precise;
 		uint8_t fix;

@@ -10,6 +10,7 @@
 #if defined(CONFIG_ARCH_BOARD_PX4_SITL)
 #include "NavigationOutput.hpp"
 #include <uORB/topics/kty_imu.h>
+#include <uORB/topics/kty_flight_state.h>
 #include <cstdlib>
 #include <lib/drivers/device/Device.hpp>
 #include <drivers/drv_sensor.h>
@@ -232,6 +233,7 @@ public:
 #if defined(CONFIG_ARCH_BOARD_PX4_SITL)
 		PX4_INFO("Gazebo GPS: %s; estimator aliases: %s", _gazebo ? "on" : "off", _output ? "on" : "off");
 		perf_print_counter(_caught);
+		PX4_INFO("PVT flight reports: %u fresh, %u airborne", _flight_reports.load(), _air_reports.load());
 		PX4_INFO("vehicle probe: %s", _output && _output->vehicle_enabled ? "on (stop only)" : "off");
 #else
 		PX4_INFO("diagnostic only; no vehicle output");
@@ -434,6 +436,8 @@ private:
 
 #if defined(CONFIG_ARCH_BOARD_PX4_SITL)
 	bool _gazebo{};
+	uORB::Subscription _flight_state{ORB_ID(kty_flight_state)};
+	px4::atomic<unsigned> _flight_reports{0}, _air_reports{0};
 	uORB::Subscription _sim_gps{ORB_ID(sensor_gps)};
 
 	// GZBridge::navSatCallback after addGpsNoise. Never advertise simulated UBX.
@@ -472,7 +476,14 @@ private:
 				p.velocity_ned_mm_s[2] = lround(static_cast<double>(g.vel_d_m_s) * 1000.);
 				p.h_acc_mm = lround(static_cast<double>(g.eph) * 1000.);
 				p.v_acc_mm = lround(static_cast<double>(g.epv) * 1000.);
-				slot.observe(p, now, _epoch, false, false);
+				kty_flight_state_s state{};
+				const bool fresh = buffered() && _flight_state.copy(&state)
+						   && kty::PvtInput::freshFlight(state.timestamp_sample, state.timestamp, _epoch,
+								   _last.timestamp_sample, now);
+				const bool flight = fresh && state.airborne;
+				_flight_reports.fetch_add(fresh);
+				_air_reports.fetch_add(flight);
+				slot.observe(p, now, _epoch, false, flight);
 			}
 		}
 

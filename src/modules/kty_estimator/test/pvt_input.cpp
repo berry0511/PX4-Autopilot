@@ -12,6 +12,28 @@ struct Packet {
 
 int main()
 {
+	using P = kty::PvtInput;
+	assert(P::freshFlight(100, 101, 100, 100, 2600));
+	assert(!P::freshFlight(100, 101, 100, 100, 2601));
+	assert(!P::freshFlight(0, 101, 100, 100, 101));
+	assert(!P::freshFlight(100, 101, 101, 101, 102));
+	assert(!P::freshFlight(100, 101, 1, 99, 102));
+	assert(!P::freshFlight(100, 103, 1, 101, 102));
+	assert(!P::freshFlight(100, 99, 1, 101, 102));
+	assert(!P::freshFlight(100, 101, 1, 103, 102));
+
+	// Only retention of an ordinary receiver changes with MAX flight state.
+	auto retain = [](unsigned mm, bool mobile, bool airborne, bool valid = true) {
+		P::Receiver r{};
+		r.valid = valid;
+		Packet pack{};
+		pack.h_acc_mm = mm;
+		return r.sample(pack, 100, mobile, airborne).available;
+	};
+	assert(retain(3500, false, false) && !retain(3501, false, false));
+	assert(retain(15000, false, true) && !retain(15001, false, true));
+	assert(!retain(3501, true, true) && !retain(3501, false, true, false));
+
 	kty::PvtInput s{};
 	s.device = 42;
 	Packet p{};

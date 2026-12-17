@@ -232,7 +232,15 @@ In diagnostic mode (-d), KTY_PVT_STD_ID binds the MAX ordinary Ublox
 profile and KTY_PVT_MOB_ID the UbloxMobile profile. Both default off.
 These are physical roles, not automatic assignments by instance, RTK
 status or DAO binding. Duplicate nonzero IDs are rejected. The ordinary
-profile uses ground accuracy limits only until MAX flight state exists.
+profile uses ground accuracy limits on physical inputs. In SITL -v only,
+KtyFlightState supplies the MAX post-allocation airborne flag at the next
+GPS read. It only changes retention of an already valid standard receiver
+(3500 to 15000 mm inclusive; drv_GPS1_Ublox.cpp:498–505 and
+Ctrl_Attitude.cpp:559–563). No mobile or acquisition changes. Only live
+STOP allocations publish a nonzero sample; interrupts publish zero.
+Missing, out-of-epoch, future or older than one allocation period (2500 us)
+defaults to ground. These are transport guards, not MAX tuning parameters.
+This numerical state grants no authority and does not replace land_detector.
 Read valid separately from xyz: the latter is the requested dimension,
 not fix availability. Trust distances are cm, velocities ENU cm/s.
 No height is integrated before the first vertical seed; the original
