@@ -846,3 +846,12 @@ clock; this does not flush the tracking history. The audited MAX driver
 call sites pass false. Do not infer this flag from calibration, timeout
 or PX4 clipping. A trace starting mid-session needs the preceding events
 to reconstruct the latch. The PX4 restart policy is unchanged.
+
+Reference status is scoped to the aligned tracking path. resetReference()
+prepares phase 20000 for the first aligned tick, not a raw pre-alignment
+sample. Feed gyro events in boot time; each accepted tracking update models
+a completed heading call, including a scan with no usable magnetometer.
+The scan ends at 30000. A subsequent tick that enters with IErr set promotes
+30000 to 50000 before evaluating that tick’s score. referenceReady() reports
+only this latched MAX status. It proves neither heading quality nor current
+aid availability and must not authorize outputs, arming or control.

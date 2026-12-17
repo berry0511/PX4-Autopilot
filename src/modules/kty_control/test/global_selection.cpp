@@ -62,7 +62,25 @@ int main()
 		p.history.read(0., 250., covered);
 		assert(covered && p.last == now);
 		p.reset();
-		assert(!p.reference_clock && !p.last_error);
+		assert(!p.reference_clock && !p.last_error && !p.referenceReady());
+		slots[0] = {};
+		p.resetReference();
+		assert(p.phase == PositionReplay::Phase::aligned);
+		for (unsigned i = 0; i < 2000 && !p.locked; ++i) {
+			assert(p.update(now, .004, .5, force, slots));
+			now += 4000;
+		}
+		assert(p.locked && p.phase == PositionReplay::Phase::scanned);
+		assert(!p.update(now - 4000, .004, .5, force, slots) && !p.referenceReady());
+		assert(p.gyroReport(now, 0, true));
+		assert(p.update(now, .004, .5, force, slots) && !p.referenceReady());
+		assert(p.update(now + 5000000, .004, .5, force, slots) && !p.locked);
+		assert(p.update(now + 5004000, .004, .5, force, slots) && p.locked && !p.referenceReady());
+		assert(p.update(now + 5008000, .004, .5, force, slots) && p.referenceReady());
+		assert(p.gyroReport(now + 5012000, 0, true) && !p.locked && p.referenceReady());
+		assert(p.update(now + 5012000, .004, .5, {}, slots) && p.referenceReady());
+		p.resetReference();
+		assert(!p.referenceReady() && !p.locked);
 	}
 	{
 		static replay::Grid grid{};

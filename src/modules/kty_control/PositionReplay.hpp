@@ -160,6 +160,11 @@ struct PositionReplay {
 	PositionSelection selection{};
 	uint64_t epoch{}, last{};
 	bool locked{};
+	// Post-alignment MS_Status only. Never use as PX4 navigation validity.
+	enum class Phase : uint16_t { inactive = 0, aligned = 20000, scanned = 30000, ready = 50000 };
+	Phase phase{Phase::inactive};
+	bool referenceReady() const { return phase == Phase::ready; }
+
 	bool reference_clock{};
 	uint64_t last_error{};
 	double pure{}, weight{};
@@ -177,6 +182,7 @@ struct PositionReplay {
 		epoch = imu_epoch;
 		last = 0;
 		locked = reference_clock = false;
+		phase = Phase::inactive;
 		last_error = 0;
 		pure = weight = 0.;
 		aid = {};
@@ -188,6 +194,7 @@ struct PositionReplay {
 	{
 		reset();
 		reference_clock = true;
+		phase = Phase::aligned;
 	}
 
 	// Dispatch in time order before the corresponding attitude tick.
@@ -245,6 +252,16 @@ struct PositionReplay {
 			}
 		}
 		selection.update(round);
+		// MS_Attitude +44c tests IErr before heading (+2cc4) and the
+		// current score gate (+3054). Even an empty scan finishes at
+		// Heading +3198. A later gyro error clears IErr, not Ready.
+		if (phase == Phase::scanned && locked) {
+			phase = Phase::ready;
+
+		} else if (phase == Phase::aligned) {
+			phase = Phase::scanned;
+		}
+
 		weight = gate(selection.selected.score, now - (reference_clock ? last_error : epoch));
 		aid = {};
 		if (selection.selected.id >= 0) {
