@@ -285,3 +285,12 @@ both paths' independent shifted residual histories, effective next tick.
 Reference: ESO_AngularRate.hpp:16,63–99,140–178; Ctrl_Attitude.cpp:
 1615–1618,1749–1751,4964–4988; ordinary ARM init_ft and run. Only 400
 and 800 Hz were compared. This path is numerical SITL, not motor authority.
+
+In STOP mode only, the receipt also brackets the NaN marker write with
+two diagnostic copies of sensor_gps instance 0. The single-slot uORB copy
+returns the latest report and generation under the same node lock.
+Compare both against the independent GPS log: unchanged old generation
+after the marker means the next report was not yet visible, even on a
+shared simulation timestamp. A changed generation inside the bracket is
+ambiguous. Zero timestamps are unavailable. Neither snapshot is the
+estimator's consumed generation, a navigation input or an output permit.

@@ -3,6 +3,7 @@
 #include <cstring>
 #include <uORB/Publication.hpp>
 #include <uORB/topics/kty_control_history.h>
+#include <uORB/topics/sensor_gps.h>
 #include <uORB/topics/kty_control_receipt.h>
 #include <uORB/topics/vehicle_local_position.h>
 #include <drivers/drv_hrt.h>
@@ -211,6 +212,15 @@ private:
 		compute(a, l, imu, false);
 	}
 
+	// Observe only: sensor_gps is single-slot, so copy returns the latest report and generation together.
+	void snapshotGps(kty_control_receipt_s &receipt, unsigned index)
+	{
+		if (_gps_probe.copy(&_gps_report)) {
+			receipt.gps_timestamp[index] = _gps_report.timestamp;
+			receipt.gps_generation[index] = _gps_probe.get_last_generation();
+		}
+	}
+
 	bool valid(const vehicle_attitude_s &a, const vehicle_local_position_s &l, const vehicle_imu_s &imu)
 	{
 		if (_nav && (a.timestamp_sample != l.timestamp_sample || a.timestamp != l.timestamp
@@ -371,6 +381,8 @@ private:
 
 				if (_stop) {
 					uint64_t marker_time{};
+					kty_control_receipt_s receipt{};
+					snapshotGps(receipt, 0);
 
 					if (!publishStop(frame.timestamp_sample, &marker_time)) {
 						interrupt();
@@ -379,7 +391,7 @@ private:
 					}
 
 					// Capture the actual validated inputs, never a later topic read.
-					kty_control_receipt_s receipt{};
+					snapshotGps(receipt, 1);
 					receipt.timestamp = hrt_absolute_time();
 					receipt.marker_timestamp = marker_time;
 					receipt.sequence = ++_receipt_sequence;
@@ -416,6 +428,8 @@ private:
 	bool _nav{}, _detect{}, _x500{}, _stop{};
 	uORB::Publication<actuator_motors_s> _motors{ORB_ID(kty_actuator_motors)};
 	uORB::Publication<kty_control_receipt_s> _receipts{ORB_ID(kty_control_receipt)};
+	uORB::Subscription _gps_probe{ORB_ID(sensor_gps)};
+	sensor_gps_s _gps_report{};
 	uint32_t _receipt_sequence{};
 	perf_counter_t _receipt_errors{perf_alloc(PC_COUNT, "shadow receipt errors")};
 	uORB::Subscription _history{ORB_ID(kty_control_history)};
