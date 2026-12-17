@@ -14,6 +14,23 @@ int main()
 {
 	using namespace kty;
 	{
+		MagneticReplay::Mount mount{};
+		const matrix::Quatf zero{0.f, 0.f, 0.f, 0.f};
+		assert(!mount.configure(0.f, 0.f, zero));
+		assert(!mount.configure(NAN, 0.f, {}));
+		assert(mount.configure(30.f, -20.f, {}));
+		assert(mount.rotation(1) < 0. && mount.rotation(2) > 0. && mount.rotation(3) == 0.);
+		static MagneticReplay bank{};
+		const matrix::Vector3d v{.4, .1, .2};
+		assert(bank.observeMounted(1, 10, 10, true, false, .02, .00125, .5, v, {}, mount));
+		assert((bank.slots[1].td.value - mount.rotation.rotateVector(v)).norm() < 1.e-12);
+		assert(!mount.configure(0.f, 0.f, zero));
+		assert(!bank.observeMounted(1, 20, 20, true, false, .02, .00125, .5, v, {}, mount));
+		assert(!bank.roles.stamp[1]);
+		assert(bank.observeMounted(2, 20, 20, true, false, .02, .00125, .5, v, {}, mount));
+		assert((bank.slots[2].td.value - v).norm() == 0.);
+	}
+	{
 		static MagneticReplay bank{};
 		const matrix::Vector3d v{.25, -.1, .4}, rotated{.1, .25, .4};
 		auto feed = [&](uint64_t t, uint64_t stamp, double period, const matrix::Vector3d &r) {

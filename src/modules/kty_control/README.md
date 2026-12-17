@@ -767,3 +767,11 @@ The stored point is unshifted. Losing the stream invalidates this point
 but preserves the offset; use a fresh bank for a new independent replay.
 The next tick subtracts that offset before rotation, never from LP input.
 This is offline learning, not a PX4 calibration parameter write.
+
+For raw MAX-axis replay configure MagneticReplay::Mount with MS_OffsetRol,
+MS_OffsetPit (degrees) and AirframeCalib (float wxyz). The two negative
+angles form one rotation vector, not Euler rotations. Standard sin/cos
+replace the MAX lookup interpolation in this offline adapter. Use
+observeMounted only for this input convention. It applies the learned
+offset before rotation, skips mounting for internal role 2 and rejects
+unconfigured external roles. Never reapply it to calibrated PX4 FRD.

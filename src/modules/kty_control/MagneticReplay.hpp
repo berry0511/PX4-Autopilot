@@ -8,6 +8,52 @@ namespace kty
 // Offline MAX inputs only. The LP bank sees sensor-frame samples; TD4
 // sees a freshly rotated field on every successful getter, even on holds.
 struct MagneticReplay {
+	// MAX sensor axes only. PX4 vehicle_magnetometer is already in FRD.
+	struct Mount {
+		matrix::Quatd rotation{};
+		bool valid{};
+
+		bool configure(float roll_deg, float pitch_deg, const matrix::Quatf &level)
+		{
+			valid = false;
+			matrix::Quatd calibration{level(0), level(1), level(2), level(3)};
+
+			if (!std::isfinite(roll_deg) || !std::isfinite(pitch_deg)
+			    || !calibration.isAllFinite() || !(calibration.norm_squared() > 0.)) {
+				return false;
+			}
+
+			// MS_Main_Gyro converts the float parameters before widening.
+			const double x = -roll_deg * 0.0174532925f;
+			const double y = -pitch_deg * 0.0174532925f;
+			const double angle = sqrt(x * x + y * y);
+			matrix::Quatd tilt{};
+
+			if (.5 * angle >= 2.220446049250313e-16) {
+				const double scale = sin(.5 * angle) / angle;
+				tilt = matrix::Quatd{cos(.5 * angle), x * scale, y * scale, 0.};
+			}
+
+			calibration.normalize();
+			rotation = tilt * calibration;
+			rotation.normalize();
+			valid = rotation.isAllFinite();
+			return valid;
+		}
+	};
+
+	// Sensors.cpp assigns the internal magnetometer to role 2. A
+	// missing external calibration must not reuse a previous transform.
+	bool observeMounted(unsigned i, uint64_t now, uint64_t stamp, bool readable, bool slam, double period,
+			    double dt, double gain, const matrix::Vector3d &raw, const matrix::Quatd &gyro,
+			    const Mount &mount)
+	{
+		const bool external = i != 2;
+		const bool usable = readable && (!external || mount.valid);
+		return observe(i, now, stamp, usable, slam, period, dt, gain, raw,
+			       external && usable ? gyro * mount.rotation : gyro);
+	}
+
 	struct Slot {
 		ObserverSection lp[3][2]{};
 		matrix::Vector3d filtered{};
