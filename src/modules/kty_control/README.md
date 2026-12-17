@@ -801,7 +801,15 @@ it does not replace startup alignment, calibration or sensor validation.
 
 ### Ground attitude feedback replay
 
-AttitudeReplay is an offline, post-initialization companion to HeadingReplay.
+AttitudeReplay is an offline companion to HeadingReplay. For default acquisition
+without an external INS, use startDefault instead of predict until pending_dt
+is set. The first 3000 accepted samples use 30 times the acceleration gain
+(float multiplication); later waiting ticks use nominal gain. Eligibility
+is external, not inferred from gravity. Phase saturates at 3000 while waiting.
+On alignment the filtered force seeds FLU-to-up tilt, its derivatives reset,
+and nominal tracking starts on that same sample. Run heading and correct
+immediately, then use predict on subsequent samples. Direct predict on a
+fresh instance is still available for tracking-only traces.
 Use a fresh instance per IMU epoch. Call predict once with FRD rad/s, FRD
 cm/s^2, seconds and the tracking gain. Feed the resulting integral to the
 heading and history paths. Pass the returned heading delta (radians),

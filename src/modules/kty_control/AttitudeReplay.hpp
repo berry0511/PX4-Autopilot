@@ -4,7 +4,7 @@
 
 namespace kty
 {
-// Offline tracking phase, after initialization. Gyro integration is FRD,
+// Offline acquisition and tracking. Gyro integration is FRD,
 // joint maps FLU to ENU. All specific forces are in cm/s^2.
 struct AttitudeReplay {
 	using Q = matrix::Quatd;
@@ -19,6 +19,7 @@ struct AttitudeReplay {
 	Vec bias{}, previous{};
 	TrackingDifferentiator force{}, change{};
 	bool initialized{};
+	unsigned phase{};
 	double pending_dt{};
 
 	// MS_Attitude_GyroIntegral +44c. Derivative and norm do not round
@@ -32,6 +33,20 @@ struct AttitudeReplay {
 	}
 	static Vec flu(const Vec &v) { return {v(0), -v(1), -v(2)}; }
 	bool predict(const Vec &gyro_frd, const Vec &specific_frd, double dt, double gain)
+	{
+		return (!phase || phase == 20000) && step(gyro_frd, specific_frd, dt, gain, nullptr, false);
+	}
+
+	// Default (no external INS) acquisition. Eligibility is supplied by the caller.
+	// pending_dt becomes nonzero on the first tick requiring correct().
+	bool startDefault(const Vec &gyro_frd, const Vec &specific_frd, double dt, float gain, bool eligible,
+			  const replay::Grid &grid)
+	{
+		return phase < 20000 && (phase || !initialized) && step(gyro_frd, specific_frd, dt, gain, &grid, eligible);
+	}
+
+private:
+	bool step(const Vec &gyro_frd, const Vec &specific_frd, double dt, double gain, const replay::Grid *grid, bool eligible)
 	{
 		if (pending_dt > 0. || !gyro_frd.isAllFinite() || !specific_frd.isAllFinite() ||
 		    !(dt > 0. && gain > 0. && dt * gain < 1.)) {
@@ -48,10 +63,43 @@ struct AttitudeReplay {
 		if (!initialized) {
 			a.value = rotated;
 		}
+		if (grid) {
+			const bool fast = phase < 3000;
+			const double acquisition_gain = fast ? static_cast<double>(30.f * static_cast<float>(gain)) : gain;
+			if (!q.isAllFinite() || !replay::advance(a, rotated, dt, acquisition_gain)) {
+				return false;
+			}
+			if (fast || !eligible) {
+				integral = q;
+				force = a;
+				previous = rotated;
+				initialized = true;
+				if (fast) {
+					++phase;
+				}
+				return true;
+			}
+			// +4ad4 preserves values; +44c tracks the same sample again.
+			a.rate.zero();
+			a.second.zero();
+			a.third.zero();
+		}
 		const Vec derivative = initialized ? (rotated - previous) * (1. / dt) : Vec{};
 		if (!q.isAllFinite() || !replay::advance(a, rotated, dt, gain) ||
 		    !replay::advance(d, derivative, dt, gain)) {
 			return false;
+		}
+		if (grid) {
+			const Vec v = flu(a.value);
+			if (!(v.norm_squared() > 0.)) {
+				return false;
+			}
+			const Q seed = replay::increment(direction(v, {0., 0., 1.}, -v, true), *grid);
+			if (!seed.isAllFinite()) {
+				return false;
+			}
+			joint = seed;
+			phase = 20000;
 		}
 		integral = q;
 		force = a;
@@ -62,6 +110,7 @@ struct AttitudeReplay {
 		return true;
 	}
 
+public:
 	// Explicit negative components keep the fused cross-product order.
 	static Vec direction(const Vec &a, const Vec &b, const Vec &negative, bool up = false)
 	{

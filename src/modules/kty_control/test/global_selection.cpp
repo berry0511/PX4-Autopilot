@@ -105,6 +105,20 @@ int main()
 			grid[i] = sin(M_PI * i / 256.);
 		}
 
+		AttitudeReplay startup{};
+		const matrix::Vector3d down{0., 0., -980.665};
+		assert(!startup.startDefault({}, down, .004, 10.f, true, grid));
+		for (unsigned i = 0; i < 3000; ++i) {
+			assert(startup.startDefault({}, down, .004, .5f, true, grid));
+			assert(startup.phase == i + 1 && !startup.pending_dt);
+		}
+		assert(!startup.predict({}, down, .004, .5));
+		assert(startup.startDefault({}, down, .004, .5f, false, grid));
+		assert(startup.phase == 3000 && !startup.pending_dt);
+		assert(startup.startDefault({}, down, .004, .5f, true, grid));
+		assert(startup.phase == 20000 && startup.pending_dt == .004 && startup.joint(0) == 1.);
+		assert(!startup.startDefault({}, down, .004, .5f, true, grid));
+
 		AttitudeReplay imu{};
 		const AttitudeReplay::Gains gains{.45, .1, 2., .01};
 		const matrix::Vector3d force{50., 20., -980.665};
