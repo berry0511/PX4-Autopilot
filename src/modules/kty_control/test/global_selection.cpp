@@ -49,6 +49,20 @@ int main()
 		assert(p.epoch == now && p.last == now + 3750000);
 		assert(p.gate(1., now + 7492500 - p.epoch) == 1.);
 		assert(p.gate(0., now + 8000000 - p.epoch) == 0.);
+		assert(!p.gyroReport(now + 8000001, 0, true));
+		p.resetReference();
+		assert(p.update(now, .004, .5, force, slots));
+		assert(p.gate(1., now - p.last_error) == 1. && p.locked);
+		assert(p.gyroReport(now, 1, true) && p.locked);
+		assert(p.gyroReport(now, 0, false) && p.locked);
+		assert(p.gyroReport(now + 2, 0, true) && !p.locked);
+		assert(!p.update(now + 1, .004, .5, force, slots));
+		assert(!p.gyroReport(now + 1, 0, true));
+		assert(p.gyroReport(now + 3, 0, true) && p.last_error == now + 3);
+		p.history.read(0., 250., covered);
+		assert(covered && p.last == now);
+		p.reset();
+		assert(!p.reference_clock && !p.last_error);
 	}
 	{
 		static replay::Grid grid{};

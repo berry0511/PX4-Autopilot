@@ -838,3 +838,11 @@ age strictly above 7.5 s and real history coverage. A positive score after
 5 s latches suppression of nonpositive corrections. Keep the explicit FMA
 envelopes and separately rounded divisions for ARM replay; these are not
 a change to production floating-point flags. No truth or EKF2 input.
+
+For MAX-only boot traces use resetReference() instead of reset(epoch).
+Supply ordered gyroReport(boot_us, index, data_error) events before update.
+Only a primary gyro error clears the latch and restarts its five-second
+clock; this does not flush the tracking history. The audited MAX driver
+call sites pass false. Do not infer this flag from calibration, timeout
+or PX4 clipping. A trace starting mid-session needs the preceding events
+to reconstruct the latch. The PX4 restart policy is unchanged.

@@ -160,6 +160,8 @@ struct PositionReplay {
 	PositionSelection selection{};
 	uint64_t epoch{}, last{};
 	bool locked{};
+	bool reference_clock{};
+	uint64_t last_error{};
 	double pure{}, weight{};
 	AttitudeReplay::Aid aid{};
 
@@ -174,9 +176,33 @@ struct PositionReplay {
 		selection = {};
 		epoch = imu_epoch;
 		last = 0;
-		locked = false;
+		locked = reference_clock = false;
+		last_error = 0;
 		pure = weight = 0.;
 		aid = {};
+	}
+
+	// Replay MAX from boot. Its IErrTime is zero until a primary gyro
+	// error. This is not the PX4 IMU restart / clipping policy.
+	void resetReference()
+	{
+		reset();
+		reference_clock = true;
+	}
+
+	// Dispatch in time order before the corresponding attitude tick.
+	bool gyroReport(uint64_t time_us, unsigned index, bool data_error)
+	{
+		if (!reference_clock || !time_us || time_us < last || time_us < last_error) {
+			return false;
+		}
+
+		if (index == 0 && data_error) {
+			locked = false;
+			last_error = time_us;
+		}
+
+		return true;
 	}
 
 	// Positive scores arm the latch only after five seconds. Once latched,
@@ -194,7 +220,7 @@ struct PositionReplay {
 	// Publish neither a slot nor delayed data when the ring cannot cover it.
 	bool update(uint64_t now, double dt, double gain, const Vec &force_flu, const Input (&inputs)[2])
 	{
-		if (!now || now < epoch || now <= last || !std::isfinite(dt) || !std::isfinite(gain) ||
+		if (!now || now < epoch || now < last_error || now <= last || !std::isfinite(dt) || !std::isfinite(gain) ||
 		     !(dt > 0. && gain > 0. && dt * gain < 1.) || !force_flu.isAllFinite()) {
 			return false;
 		}
@@ -219,7 +245,7 @@ struct PositionReplay {
 			}
 		}
 		selection.update(round);
-		weight = gate(selection.selected.score, now - epoch);
+		weight = gate(selection.selected.score, now - (reference_clock ? last_error : epoch));
 		aid = {};
 		if (selection.selected.id >= 0) {
 			const auto &t = tracks[selection.selected.id - first];
