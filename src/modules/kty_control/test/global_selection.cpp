@@ -13,6 +13,30 @@ int main()
 {
 	using namespace kty;
 	{
+		HeadingFrames h{};
+		HeadingSelection::Source src[HeadingSelection::count]{};
+		src[0].score = .75;
+		h.selection = {1, .6};
+		h.initial = 2;
+		assert(!h.earlyMagnetic(src, 79999999, false, 0, false));
+		assert(!h.earlyMagnetic(src, 80000000, true, 0, false));
+		assert(!h.earlyMagnetic(src, 79999999, true, 1, false));
+		src[0].score = .5;
+		assert(!h.earlyMagnetic(src, 79999999, true, 0, false));
+		assert(h.initial == 2 && h.health == -100.f);
+		src[0].score = .75;
+		assert(h.earlyMagnetic(src, 79999999, true, 0, false) == 1);
+		assert(h.initial == 1 && h.health == 70.f && fabs(h.absolute(3) + sin(.3)) < 1.e-12);
+		assert(h.correction(0) == 1. && h.selection.selected == 1);
+		h.initial = 0;
+		assert(!h.earlyMagnetic(src, 1, true, 0, false));
+		h.initial = -1;
+		h.selection.selected = -1;
+		src[1].score = src[2].score = .8;
+		assert(h.earlyMagnetic(src, 1, true, 0, true) == 7);
+		assert(h.initial == -1 && h.absolute(0) == 1. && h.absolute(3) == 0.);
+	}
+	{
 		NavigationCycle cycle{};
 		InertialPrediction state{};
 		NavigationErrors nav{};

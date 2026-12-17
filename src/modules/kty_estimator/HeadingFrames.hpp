@@ -1,5 +1,6 @@
 #pragma once
 #include "HeadingSelection.hpp"
+#include <cstdint>
 #include "TrackingDifferentiator.hpp"
 
 namespace kty
@@ -25,6 +26,34 @@ struct HeadingFrames {
 	}
 
 	static matrix::Quatd up(double a) { return {cos(a * .5), 0., 0., -sin(a * .5)}; }
+
+	// Offline MS_Attitude +25ae..28a4, before step(). The clock is boot
+	// time, not IMU epoch age. Never infer ground from a missing report.
+	unsigned earlyMagnetic(const HeadingSelection::Source (&sources)[HeadingSelection::count],
+			       uint64_t boot_us, bool ground_confirmed, unsigned excluded, bool fixed)
+	{
+		if (!ground_confirmed || boot_us >= 80000000ULL) {
+			return 0;
+		}
+
+		unsigned writes = 0;
+
+		for (int i = 0; i < HeadingSelection::first_dao; ++i) {
+			if (!(sources[i].score > .5) || (excluded & (1u << i))
+			    || (initial >= 0 && (initial <= i || initial >= HeadingSelection::first_dao))) {
+				continue;
+			}
+
+			// Later slots see the previous selection written by this slot.
+			initial = selection.selected;
+			absolute = up(fixed ? 0. : selection.offset);
+			health = 70.f;
+			writes |= 1u << i;
+		}
+
+		return writes;
+	}
+
 	double step(const HeadingSelection::Source (&sources)[5], double dt, bool fixed, const bool (&slam)[2],
 		    double (&mag_previous)[3], TrackingDifferentiator *const (&dao)[2], unsigned stamps)
 	{

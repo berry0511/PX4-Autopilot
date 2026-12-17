@@ -730,3 +730,11 @@ stamps and gyro stamps use the same monotonic microsecond clock.
 Reset attitude, input trackers and lever pairs as in KtyEstimator's
 restart branch. A device change or clock restart needs a fresh owner.
 This is a KTY lifecycle guard, not a MAX receiver timeout.
+
+Offline heading replay: call HeadingFrames::earlyMagnetic before step
+with the same finite score bank and saved selection, boot microseconds,
+confirmed ground and the three per-slot exclusion bits. An absent flight
+report is not ground. A write changes the absolute frame and initial
+ID, not the magnetic correction or the selected slot. This is not wired
+to live KtyEstimator: the single selected PX4 field cannot stand in for
+three independent MAX roles, and their exclusion flags are not mapped.
