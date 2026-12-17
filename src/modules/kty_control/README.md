@@ -659,3 +659,13 @@ conversion remain caller responsibilities. KTY stores float integrals and
 rejects missing or overrange history instead of clamping to the oldest.
 A failed lookup leaves the Z pass with its identity fallback. No live
 sensor registration or additional ring allocation.
+
+NavigationCycle (offline normal path) shares the PX4 history ring and
+KTY observer state. PX4 ring operations alone cannot coordinate MAX
+selection, peer corrections and the common +65fc write counter. Keep
+the cycle on its owner, not the hot stack. After prediction, update
+and observe each distinct active slot (including duplicates) once; step
+performs Z then XY then one store and retires the borrowed slot pointers.
+Omitted slots cannot vote; process loss through the gate to reset peers.
+Use positive finite rates, monotonic accepted ticks and reset the cycle
+with the observer bank and history on epoch changes. No live authority.

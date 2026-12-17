@@ -1,3 +1,4 @@
+#include "../../kty_estimator/NavigationCycle.hpp"
 #include "../../kty_estimator/VerticalSelection.hpp"
 #include "../../kty_estimator/HorizontalSelection.hpp"
 #include "../../kty_estimator/HorizontalFeedback.hpp"
@@ -13,6 +14,37 @@ int main()
 	using namespace kty;
 	using G = GlobalSelection;
 	G::Slot slots[G::count]{};
+	{
+		NavigationCycle cycle{};
+		NavigationErrors nav{};
+		InertialPrediction state{};
+		static GyroHistory history;
+		GlobalPvtGate gate{};
+		GlobalErrorObserver peer{};
+		GlobalPvtGate::Packet pkt{};
+		pkt.readable = pkt.available = pkt.xyz = true;
+		pkt.interval = pkt.delay = .05;
+		pkt.position = {1., 2., 3.};
+
+		for (unsigned tick = 1; tick <= 1600; ++tick) {
+			const uint64_t now = tick * 2500;
+			history.push(now, {});
+			pkt.stamp = 1 + (tick / 20) * 50000;
+			gate.update(now, pkt);
+			cycle.observe(15, gate, peer, slots[15], 1, nav, 400., now);
+			auto result = cycle.step(nav, state, now, 400., 0., history, 400., {}, {});
+			assert(nav.phase == tick % 10);
+			assert(nav.history.get_newest().time_us == (tick / 10) * 25000);
+
+			if (tick == 1600) {
+				assert(result.xy.correct && result.z.correct && cycle.horizontal.selected == 15 && cycle.vertical.primary == 15);
+			}
+		}
+
+		auto missing = cycle.step(nav, state, 4002500, 400., 0., history, 400., {}, {});
+		assert(!missing.xy.correct && !missing.z.correct && missing.z.guarded && nav.phase == 1);
+		slots[15] = {};
+	}
 	{
 		static GyroHistory history;
 		matrix::Quatd result{1., 0., 0., 0.};
