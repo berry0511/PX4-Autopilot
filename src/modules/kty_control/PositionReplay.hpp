@@ -12,9 +12,32 @@ struct PositionReplay {
 	static constexpr int first = 6;
 	struct Input {
 		uint64_t session{}, receipt{};
-		bool xyz{};
+		uint8_t type{};
 		double delay{};
 		Vec velocity_enu{};
+
+		Input() = default;
+		Input(uint64_t epoch, uint64_t stamp, bool xyz, double target, const Vec &v) :
+			session(epoch), receipt(stamp), type(xyz ? 18 : 16), delay(target), velocity_enu(v) {}
+
+		static bool supported(int code)
+		{
+			return (code >= 8 && code <= 10) || (code >= 16 && code <= 18);
+		}
+
+		// MAX Position_Sensor_DataType. Do not treat position-only,
+		// non-AC or heading-relative reports as ENU velocity.
+		static Input fromEnu(uint64_t epoch, uint64_t stamp, int data_type, int frame, double latency,
+				     double period, const Vec &v)
+		{
+			if (frame != 0 || !supported(data_type) ||
+			    !(period >= 0.) || !std::isfinite(period) || !std::isfinite(latency)) {
+				return {};
+			}
+			Input r{epoch, stamp, false, ::fma(.5, period, latency), v};
+			r.type = static_cast<uint8_t>(data_type);
+			return r;
+		}
 	};
 
 	static void bounds(double alpha, double value, double &lo, double &hi)
@@ -56,6 +79,7 @@ struct PositionReplay {
 		}
 	};
 	struct Track : PositionTrack {
+		uint8_t type{};
 		// Two rounded divisions, not a multiplication by a folded reciprocal.
 		static double divide(double a, double b)
 		{
@@ -63,19 +87,21 @@ struct PositionReplay {
 			volatile double result = a / divisor;
 			return result;
 		}
-		void advance(uint64_t now, double dt, double gain, uint64_t session, uint64_t receipt, bool vertical,
+		void advance(uint64_t now, double dt, double gain, uint64_t session, uint64_t receipt, uint8_t data_type,
 			     double target, const matrix::Vector3d &velocity)
 		{
-			if (!session || !receipt || receipt < session || receipt > now || !velocity.isAllFinite() ||
+			if (!Input::supported(data_type) || !session || !receipt || receipt < session || receipt > now ||
+			    !velocity.isAllFinite() ||
 			    !(dt > 0. && gain > 0. && target >= 0.) || !std::isfinite(target)) {
 				*this = {};
 				return;
 			}
 
-			if (session != epoch || vertical != xyz || receipt < stamp || now < started) {
+			if (session != epoch || data_type != type || receipt < stamp || now < started) {
 				*this = {};
 				epoch = session;
-				xyz = vertical;
+				type = data_type;
+				xyz = type == 10 || type == 18;
 				started = now;
 				stamp = receipt;
 				delay = target;
@@ -105,7 +131,12 @@ struct PositionReplay {
 				return;
 			}
 
-			if (!xyz) {
+			// +47b8 clears Z; +4828 clears X/Y. A type change has
+			// already discarded all three axes, including higher states.
+			const bool z_only = type == 9 || type == 17;
+			if (z_only) {
+				acceleration(0) = acceleration(1) = 0.;
+			} else if (!xyz) {
 				acceleration(2) = 0.;
 			}
 
@@ -119,7 +150,7 @@ struct PositionReplay {
 				return;
 			}
 
-			group = xyz ? 3 : 2;
+			group = z_only ? 1 : (xyz ? 3 : 2);
 		}
 
 		void assess(const AccMidHistory &history, uint64_t now, double dt)
@@ -337,7 +368,7 @@ private:
 		for (int j = 0; j < 2; j++) {
 			const auto &r = inputs[j];
 			auto &t = bank[j];
-			t.advance(now, dt, gain, r.session, r.receipt, r.xyz, r.delay, r.velocity_enu);
+			t.advance(now, dt, gain, r.session, r.receipt, r.type, r.delay, r.velocity_enu);
 			if (!t.epoch) {
 				continue;
 			}

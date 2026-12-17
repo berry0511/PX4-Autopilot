@@ -839,6 +839,14 @@ before alignment. Do not start the five-second clock at tilt alignment;
 that would omit the initial 3000 samples. Slot age still starts separately.
 
 Slots 6/7 reuse PositionTrack storage and PositionSelection arbitration.
+Use Input::fromEnu for MAX velocity reports in frame 0: types 8/16 are
+XY, 9/17 Z and 10/18 XYZ. Pass latency and sample period separately in
+seconds. The target adds half the period. Any type change restarts the
+track, including v_xy to sv_xy. Missing, unavailable or failed reads must
+supply an empty Input. Position-only and rotated frames require separate
+processing; this adapter rejects them rather than treating them as ENU.
+The bool constructor is for existing PVT traces (16/18, delay already
+combined). These are replay inputs, not new live sensor bindings.
 Registration seeds the stamp. The third changed receipt starts the age
 clock. Velocity changes are impulses at the IMU rate; held reports continue
 TD4 with zero input. The initial gain ends at 3 s; eligibility requires

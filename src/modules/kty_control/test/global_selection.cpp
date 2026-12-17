@@ -16,6 +16,31 @@ int main()
 {
 	using namespace kty;
 	{
+		using Input = PositionReplay::Input;
+		for (int code : {8, 9, 10, 16, 17, 18}) {
+			static PositionReplay typed{};
+			typed.reset();
+			Input reports[2]{};
+			for (unsigned j = 0; j < 20; ++j) {
+				const uint64_t t = 1 + 4000ULL * j;
+				const double speed = double(j);
+				reports[0] = Input::fromEnu(1, t, code, 0, .1, .04, {speed, speed, speed});
+				assert(typed.update(t, .004, .5, {0., 0., 980.665}, reports));
+			}
+			const auto &tr = typed.tracks[0];
+			const int group = code % 8 == 0 ? 2 : (code % 8 == 1 ? 1 : 3);
+			assert(tr.group == group && tr.delay > .119 && tr.delay < .121);
+			assert((tr.td.value(0) > 0.) == (group != 1));
+			assert((tr.td.value(1) > 0.) == (group != 1));
+			assert((tr.td.value(2) > 0.) == (group != 2));
+			reports[0] = Input::fromEnu(1, 80001, code < 16 ? code + 8 : code - 8, 0, .1, .04, {});
+			assert(typed.update(80001, .004, .5, {}, reports));
+			assert(!tr.group && !tr.count && tr.td.third.norm() == 0.);
+		}
+		for (int code : {0, 1, 2, 108, 109, 110, 116, 117, 118}) {
+			assert(!Input::fromEnu(1, 1, code, 0, .1, .04, {}).session);
+		}
+		assert(!Input::fromEnu(1, 1, 18, 1, .1, .04, {}).session);
 		static PositionReplay p{};
 		const matrix::Vector3d force{0., 0., 980.665};
 		PositionReplay::Input slots[2]{{1, 1, true, .1, {}}, {1, 1, false, .1, {}}};
