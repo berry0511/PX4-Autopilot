@@ -435,3 +435,15 @@ boundary (no driver epoch); reject malformed samples and expire silence.
 Reuse the standard ground Receiver, including five satellites and >3 s
 acquisition. No flight-state substitution, RTK, true north guarantee or
 vehicle publication. The native bridge remains unmodified.
+
+### Commander integration probe (SITL only)
+In the gz_x500 PX4_KTY_X500_STOP=1 profile, manually start kty_estimator
+with -v instead of -g. It uses the same native simulated GNSS path and
+mirrors each estimator message to its vehicle counterpart with no retiming,
+selector or second estimator. Other modes do not advertise vehicle outputs.
+No heading authorization or accuracy synthesis. In particular a receiver
+accuracy or MAX selection cost is not the estimated state standard deviation.
+Commander checks the actual messages; horizontal validity in KTY does not
+imply passing Commander accuracy checks. This profile forces all ESC outputs
+to zero and is not for arming or flight. The heading propagation cap remains
+a diagnostic policy, not a verified flight timeout.

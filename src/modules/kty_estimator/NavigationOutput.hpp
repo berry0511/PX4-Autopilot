@@ -9,8 +9,16 @@
 
 namespace kty
 {
-// SITL transport probe. Native estimator aliases only, no selector or vehicle output.
+// Single KTY solution. No selector, competing estimator or feedback from vehicle topics.
 struct NavigationOutput {
+	explicit NavigationOutput(bool vehicle = false) : vehicle_enabled(vehicle) {}
+
+	const bool vehicle_enabled;
+	uORB::Publication<vehicle_attitude_s> vehicle_attitude{ORB_ID(vehicle_attitude)};
+	uORB::Publication<vehicle_local_position_s> vehicle_local{ORB_ID(vehicle_local_position)};
+	uORB::Publication<vehicle_global_position_s> vehicle_global{ORB_ID(vehicle_global_position)};
+	uORB::Publication<vehicle_odometry_s> vehicle_odometry{ORB_ID(vehicle_odometry)};
+
 	uORB::Publication<vehicle_attitude_s> attitude{ORB_ID(estimator_attitude)};
 	uORB::Publication<vehicle_local_position_s> local{ORB_ID(estimator_local_position)};
 	uORB::Publication<vehicle_global_position_s> global{ORB_ID(estimator_global_position)};
@@ -225,6 +233,15 @@ struct NavigationOutput {
 		local.publish(l);
 		global.publish(g);
 		odometry.publish(o);
+
+		// Mirror the exact epoch, timestamps, reset counters and uncertainty semantics.
+		// Do not promote heading or fabricate an accuracy to pass Commander checks.
+		if (vehicle_enabled) {
+			vehicle_attitude.publish(a);
+			vehicle_local.publish(l);
+			vehicle_global.publish(g);
+			vehicle_odometry.publish(o);
+		}
 	}
 };
 }

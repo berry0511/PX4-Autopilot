@@ -9,6 +9,7 @@
 #include "NavigationErrors.hpp"
 #if defined(CONFIG_ARCH_BOARD_PX4_SITL)
 #include "NavigationOutput.hpp"
+#include <cstdlib>
 #include <lib/drivers/device/Device.hpp>
 #include <drivers/drv_sensor.h>
 #include <uORB/topics/sensor_gps.h>
@@ -53,7 +54,19 @@ public:
 	static int spawn(int argc, char **argv)
 	{
 #if defined(CONFIG_ARCH_BOARD_PX4_SITL)
-		const bool gazebo = argc == 2 && strcmp(argv[1], "-g") == 0;
+		const bool vehicle = argc == 2 && strcmp(argv[1], "-v") == 0;
+
+		if (vehicle) {
+			const char *stop = std::getenv("PX4_KTY_X500_STOP");
+			const char *model = std::getenv("PX4_SIM_MODEL");
+
+			if (!stop || strcmp(stop, "1") != 0 || !model || strcmp(model, "gz_x500") != 0) {
+				PX4_ERR("vehicle probe requires gz_x500 stop-only profile");
+				return PX4_ERROR;
+			}
+		}
+
+		const bool gazebo = vehicle || (argc == 2 && strcmp(argv[1], "-g") == 0);
 		const bool output = gazebo || (argc == 2 && strcmp(argv[1], "-n") == 0);
 #else
 		constexpr bool output = false;
@@ -169,7 +182,7 @@ public:
 
 #if defined(CONFIG_ARCH_BOARD_PX4_SITL)
 				if (output) {
-					instance->_output = new kty::NavigationOutput;
+					instance->_output = new kty::NavigationOutput(vehicle);
 
 					if (!instance->_output) {
 						delete instance;
@@ -208,8 +221,10 @@ public:
 	{
 #if defined(CONFIG_ARCH_BOARD_PX4_SITL)
 		PX4_INFO("Gazebo GPS: %s; estimator aliases: %s", _gazebo ? "on" : "off", _output ? "on" : "off");
-#endif
+		PX4_INFO("vehicle probe: %s", _output && _output->vehicle_enabled ? "on (stop only)" : "off");
+#else
 		PX4_INFO("diagnostic only; no vehicle output");
+#endif
 		PX4_INFO("TD4 base %.3f", (double)_gain);
 		PX4_INFO("gyro history: %s", _history ? "enabled" : "off");
 
@@ -233,6 +248,7 @@ public:
 		PRINT_MODULE_USAGE_PARAM_FLAG('d', "Probe PVT, DAO and gyro history", true);
 		PRINT_MODULE_USAGE_PARAM_FLAG('f', "Ground diagnostics with continuous PVT feedback, no publication", true);
 #if defined(CONFIG_ARCH_BOARD_PX4_SITL)
+		PRINT_MODULE_USAGE_PARAM_FLAG('v', "x500 stop-only SITL: mirror KTY navigation to vehicle topics", true);
 		PRINT_MODULE_USAGE_PARAM_FLAG('g', "SITL estimator aliases using only native simulated GPS for PVT", true);
 		PRINT_MODULE_USAGE_PARAM_FLAG('n', "SITL navigation probe on estimator aliases only", true);
 #endif
