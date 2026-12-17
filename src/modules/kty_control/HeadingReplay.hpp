@@ -93,8 +93,19 @@ struct HeadingReplay {
 		return quotient;
 	}
 
+	// +0x1006 VMLA rounds the product before addition. Comparing
+	// hypot instead can reject a squared projection just above the limit.
+	static bool horizontal(double east, double north, double length)
+	{
+		volatile double east2 = east * east;
+		volatile double north2 = north * north;
+		const double half = .5 * length;
+		return north2 + east2 > half * half;
+	}
+
 	static bool observeDao(Receiver &s, const DaoInput &rx, const GyroHistory &history, const Q &joint, double dt,
-			       double hz, double gain, uint64_t epoch, const replay::Grid &grid, bool slam = false)
+			       double hz, double gain, uint64_t epoch, const replay::Grid &grid, bool slam = false,
+			       const MagneticReplay::Mount *raw_mount = nullptr)
 	{
 		s.reported = rx.available;
 		const auto *past = history.lookup(rx.delay, hz);
@@ -108,8 +119,23 @@ struct HeadingReplay {
 
 		const Vec base{rx.forward, rx.left, rx.up};
 		const double ref = sqrt(replay::dot(base, base));
-		const auto v = replay::transform(sensorFrame(joint, past->rotation), base);
-		if (!v.isAllFinite() || !(hypot(v(0), v(1)) > .5 * ref)) {
+		Q frame;
+		if (raw_mount) {
+			// Raw MAX baseline only. Convert the delayed FRD integral
+			// to FLU before applying MS_OFFSET * AirframeCalib.
+			if (!raw_mount->valid) {
+				return s.reject();
+			}
+			const auto &q = past->rotation;
+			const Q flu{q(0), q(1), -q(2), -q(3)};
+			frame = replay::product(replay::product(joint, flu), raw_mount->rotation);
+
+		} else {
+			frame = sensorFrame(joint, past->rotation);
+		}
+
+		const auto v = replay::transform(frame, base);
+		if (!v.isAllFinite() || !horizontal(v(0), v(1), ref)) {
 			return s.reject();
 		}
 		double sn, cs;

@@ -887,3 +887,14 @@ heading, but does not consume the first non-SLAM alignment opportunity.
 dao_fixed sets on a positive DAO candidate and clears when neither slot
 reports availability. In contrast, frames.dao_connected survives complete
 loss and reacquisition until the replay session is reset.
+
+For a raw MAX DAO baseline only, pass an explicit mount pointer after the
+SLAM flag. Reuse HeadingReplay::mount with MS_OFFSET roll/pitch and the
+four AirframeCalib floats in wxyz order. Apply the composite after the
+delayed gyro rotation in the quaternion product. Do not pass this pointer
+for already calibrated PX4 inputs. A supplied invalid mount is rejected,
+not replaced by identity. This is a local guard; MAX consumes the four
+floats without testing the ReadParamGroup result at +0xd12.
+Compare squared horizontal projection strictly against (length/2)^2,
+rounding each product before addition. On rejection clear the active
+tracker; reacquisition seeds its value with zero derivatives.
