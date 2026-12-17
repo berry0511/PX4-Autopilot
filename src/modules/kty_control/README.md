@@ -686,3 +686,8 @@ projection and MSL-based Z, or its paired compensated PvtLever values
 once, never a common-origin reprojection. KTY rejects retired epochs,
 stale receipts and unpaired configured arms. Recreate the bank on a device
 change. No sensor subscription, live navigation or actuator authority.
+For nonzero antenna offsets, update PvtLever once per new PVT receipt
+(including unavailable fixes), not per prediction. The prior offset and
+compensated report both belong to one device and receiver epoch; equal
+timestamps alone do not identify a receiver. Changing devices requires
+a fresh offset pair and a new slot bank.

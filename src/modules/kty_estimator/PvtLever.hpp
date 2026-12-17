@@ -9,6 +9,7 @@ namespace kty
 // state: never feed compensated data back into the receiver's height integrator.
 struct PvtLever {
 	float forward{}, left{}, up{};
+	int32_t device{};
 	uint64_t epoch{}, stamp{}, gyro_stamp{};
 	matrix::Vector3d offset{}, position{}, velocity{};
 	bool ready{};
@@ -17,6 +18,7 @@ struct PvtLever {
 
 	void clear()
 	{
+		device = 0;
 		epoch = stamp = gyro_stamp = 0;
 		ready = false;
 	}
@@ -65,7 +67,7 @@ struct PvtLever {
 		}
 
 		// Driver registration can precede KTY startup. Seed from a real observation.
-		ready = !gap && stamp && epoch == p.epoch && time > stamp && time - stamp <= 2000000ULL
+		ready = !gap && stamp && device == p.device && epoch == p.epoch && time > stamp && time - stamp <= 2000000ULL
 			&& p.result.available;
 
 		if (ready) {
@@ -76,6 +78,7 @@ struct PvtLever {
 		offset = next;
 		stamp = time;
 		gyro_stamp = h->time_us;
+		device = p.device;
 		epoch = p.epoch;
 	}
 };

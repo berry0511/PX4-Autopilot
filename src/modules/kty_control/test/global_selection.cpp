@@ -13,6 +13,37 @@ int main()
 {
 	using namespace kty;
 	using G = GlobalSelection;
+	{
+		static GyroHistory history;
+		history.push(1, {});
+		history.push(2, {});
+		PvtInput gps{};
+		gps.device = 41;
+		gps.epoch = 1;
+		gps.result.available = gps.result.xyz = gps.local.initialized = true;
+		gps.local.interval = .05;
+		PvtLever arm{};
+		arm.forward = 12.f;
+		gps.receipt = gps.state.last = 50001;
+		arm.update(gps, history, {}, 1, false);
+		assert(!arm.ready);
+		history.push(100000, {});
+		history.push(100001, {0.f, 0.f, 0.f, 1.f});
+		gps.receipt = gps.state.last = 100001;
+		arm.update(gps, history, {}, 1, false);
+		assert(arm.ready && arm.velocity(1) == 480.);
+		GlobalPvtGate gate{};
+		GlobalErrorObserver peer{};
+		gps.device = 42;
+		assert(!gate.updateReceiver(gps, arm, peer, gps.receipt));
+		gps.receipt = gps.state.last = 150001;
+		arm.update(gps, history, {}, 1, false);
+		assert(!arm.ready);
+		gps.receipt = gps.state.last = 200001;
+		arm.update(gps, history, {}, 1, false);
+		assert(gate.updateReceiver(gps, arm, peer, gps.receipt) == gps.epoch);
+		assert(gate.position(1) == 12. && gate.previous_velocity(1) == 0.);
+	}
 	G::Slot slots[G::count]{};
 	{
 		PvtInput input{};
@@ -46,6 +77,7 @@ int main()
 		input.receipt = input.state.last = 2200100;
 		arm.forward = 10.f;
 		assert(!read(input.receipt));
+		arm.device = input.device;
 		arm.epoch = input.epoch;
 		arm.stamp = input.receipt;
 		arm.gyro_stamp = input.receipt + 1;

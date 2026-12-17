@@ -129,7 +129,8 @@ public:
 		const auto &local = input.local;
 		const auto receipt = input.state.last;
 		const bool lever = arm.configured();
-		const bool paired = !lever || (arm.ready && arm.epoch == input.epoch && arm.stamp == receipt
+		const bool paired = !lever || (arm.ready && arm.device == input.device && arm.epoch == input.epoch
+					      && arm.stamp == receipt
 					      && arm.gyro_stamp && arm.gyro_stamp <= receipt);
 		Packet packet{};
 
