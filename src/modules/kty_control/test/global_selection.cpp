@@ -31,6 +31,29 @@ int main()
 		assert(!bank.update(3, 10, 10, true, false, .02, .00125, .5, v, rotated));
 	}
 	{
+		static MagneticReplay bank{};
+		auto &s = bank.slots[1];
+		auto step = [&](uint64_t stamp, double x) {
+			const matrix::Vector3d raw{x, 0., 0.};
+			bank.observe(1, stamp, stamp, stamp != 0, false, .1, .00125, .5, raw, matrix::Quatd{});
+			bank.finishHeading();
+		};
+		step(1, .5);
+		assert(!s.have_point);
+		step(2, 0.);
+		assert(s.have_point && s.point(0) == 0.);
+		step(3, .1);
+		assert(s.point(0) == 0. && s.offset(0) == 0.);
+		step(4, .11);
+		assert(s.point(0) == .11 && fabs(s.offset(0) - .001) < 1.e-14);
+		step(4, .11);
+		assert(s.td.third(0) != 0. && s.offset(0) > 0.);
+		step(0, 0.);
+		assert(!s.have_point && fabs(s.offset(0) - .001) < 1.e-14);
+		step(5, .6);
+		assert(!s.have_point && fabs(s.td.value(0) - .599) < 1.e-14);
+	}
+	{
 		HeadingFrames h{};
 		HeadingFrames::MagneticRoles roles{};
 		const matrix::Vector3d fields[3]{{.2, 0., 0.}, {0., -.5, 0.}, {0., .5, 0.}};

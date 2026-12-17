@@ -758,3 +758,12 @@ the separate IMU-rate path. LP changes only on a different timestamp.
 The one-second getter expiry normally precedes the internal two-second
 duplicate branch. Neither rule replaces native PX4 input validation.
 No in-flight trust decision follows from successful numerical replay.
+
+For closed magnetic offset replay, call MagneticReplay::observe for all
+three slots (including absent getters) then finishHeading once after
+tracking arbitration. Pass the rotation from sensor to integral axes.
+Only a changed stamp after acquisition advances the LP comparison.
+The stored point is unshifted. Losing the stream invalidates this point
+but preserves the offset; use a fresh bank for a new independent replay.
+The next tick subtracts that offset before rotation, never from LP input.
+This is offline learning, not a PX4 calibration parameter write.

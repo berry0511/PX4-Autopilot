@@ -12,6 +12,42 @@ struct MagneticReplay {
 		ObserverSection lp[3][2]{};
 		matrix::Vector3d filtered{};
 		TrackingDifferentiator td{};
+		matrix::Vector3d point{}, offset{};
+		bool have_point{}, advanced{};
+
+		// Match the Y, X, Z accumulation order at +2cee and +2d10.
+		static double squared(const matrix::Vector3d &v)
+		{
+			return ::fma(v(2), v(2), ::fma(v(0), v(0), v(1) * v(1)));
+		}
+
+		void learn()
+		{
+			if (!have_point) {
+				point = filtered;
+				have_point = true;
+				return;
+			}
+
+			const auto current = filtered - offset;
+			const auto previous = point - offset;
+			const auto change = current - previous;
+			const double distance = squared(change);
+
+			if (distance > .1 * .1) {
+				auto correction = change * (.5 * (squared(current) - squared(previous)) / distance);
+				const double power = squared(correction);
+
+				if (power > .0004) {
+					correction *= sqrt(.0004 / power);
+				}
+
+				if (correction.isAllFinite()) {
+					offset += correction * .05;
+					point = filtered;
+				}
+			}
+		}
 
 		void acquire(double period, const matrix::Vector3d &raw, const matrix::Vector3d &rotated)
 		{
@@ -39,6 +75,33 @@ struct MagneticReplay {
 	HeadingFrames::MagneticRoles roles{};
 	Slot slots[3]{};
 
+	// Rotate after subtracting the saved sensor-frame offset. LP input
+	// remains uncompensated by this learner.
+	bool observe(unsigned i, uint64_t now, uint64_t stamp, bool readable, bool slam, double period,
+		     double dt, double gain, const matrix::Vector3d &raw, const matrix::Quatd &rotation)
+	{
+		return i < 3 && update(i, now, stamp, readable, slam, period, dt, gain, raw,
+				       rotation.rotateVector(raw - slots[i].offset));
+	}
+
+	// Call once after arbitration in the tracking phase (+2c78). An
+	// interrupted stream loses its comparison point, not its offset.
+	void finishHeading()
+	{
+		for (unsigned i = 0; i < 3; ++i) {
+			auto &s = slots[i];
+
+			if (!roles.stamp[i]) {
+				s.have_point = false;
+
+			} else if (s.advanced) {
+				s.learn();
+			}
+
+			s.advanced = false;
+		}
+	}
+
 	bool update(unsigned i, uint64_t now, uint64_t stamp, bool readable, bool slam, double period,
 		    double dt, double gain, const matrix::Vector3d &raw, const matrix::Vector3d &rotated)
 	{
@@ -46,6 +109,7 @@ struct MagneticReplay {
 			return false;
 		}
 
+		slots[i].advanced = false;
 		const uint64_t prior = roles.stamp[i];
 		roles.read(i, now, stamp, readable, slam);
 
@@ -67,6 +131,8 @@ struct MagneticReplay {
 		}
 
 		if (prior != stamp) {
+			s.advanced = true;
+
 			for (int j = 0; j < 3; ++j) {
 				s.filtered(j) = s.lp[j][1].apply(s.lp[j][0].apply(raw(j)));
 			}
