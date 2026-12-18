@@ -2,6 +2,27 @@
 
 H743-v2 uses KtyBench.cpp, an arming-independent observer fixture with no actuator interface. See Tools/kty/N10.md. The x500 SITL entry is separate.
 
+### H743 paired IMU path
+
+VehicleIMU retains its native calibration, integration and coning correction.
+The standard vehicle_imu timestamp_sample is the gyro endpoint only. The
+existing kty_imu queue additionally carries the actual accelerometer end,
+raw generation loss and producer sequence per IMU. The estimator matches
+both device IDs. Magnetic field propagation and heading use gyro elapsed
+time. Acceleration increments retain their independent integration periods.
+
+PX4 Integrator accumulates raw vectors, not the overlap of two independently
+timed, already calibrated integrals. BenchGrid partitions those increments by
+interval overlap at 1250 us with a piecewise constant mean per source window.
+It adds no sensor bandwidth. Pose is interpolated between gyro timestamps;
+the current pilot command is held for the callback. The first pair anchors a
+new epoch. Both clocks must be contiguous; incomplete bins are not emitted.
+No extrapolation. Both input endpoints and the latest completed result must
+be within 2500 us. One older fully covered bin can advance internal history
+only alongside a fresh result. This is observer replay, not actuator timing.
+An 800 Hz numerical count is not evidence of 800 Hz physical samples.
+No new tuning parameters. Test: test/bench_grid.cpp.
+
 HeadingTarget.hpp covers only the numeric portion of MAX ctrl_Position.cpp
 787–807 (BodyHeadingXY_AngleLimit). No module startup, mode ownership,
 timing, actuator writes or estimator subscription. Not linked into flight.

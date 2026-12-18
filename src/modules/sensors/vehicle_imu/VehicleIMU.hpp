@@ -56,7 +56,7 @@
 #include <uORB/topics/sensor_gyro.h>
 #include <uORB/topics/vehicle_control_mode.h>
 #include <uORB/topics/vehicle_imu.h>
-#if defined(CONFIG_ARCH_BOARD_PX4_SITL) && defined(CONFIG_MODULES_KTY_ESTIMATOR)
+#if defined(CONFIG_MODULES_KTY_ESTIMATOR)
 #include <uORB/topics/kty_imu.h>
 #include <uORB/Publication.hpp>
 #endif
@@ -104,6 +104,10 @@ private:
 	uORB::Publication<kty_imu_s> _kty_pub{ORB_ID(kty_imu)};
 	uint32_t _kty_sequence{};
 	bool _kty_buffer{};
+#elif defined(CONFIG_ARCH_BOARD_MICOAIR_H743_V2) && defined(CONFIG_MODULES_KTY_ESTIMATOR)
+	uORB::PublicationMulti<kty_imu_s> _kty_pub{ORB_ID(kty_imu)};
+	uint32_t _kty_sequence{};
+	bool _kty_gap{};
 #endif
 	uORB::PublicationMulti<vehicle_imu_s> _vehicle_imu_pub{ORB_ID(vehicle_imu)};
 	uORB::PublicationMulti<vehicle_imu_status_s> _vehicle_imu_status_pub{ORB_ID(vehicle_imu_status)};

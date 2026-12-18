@@ -8,8 +8,8 @@
 #include "PositionTrack.hpp"
 #include "NavigationErrors.hpp"
 #include "NavigationOutput.hpp"
-#if defined(CONFIG_ARCH_BOARD_PX4_SITL)
 #include <uORB/topics/kty_imu.h>
+#if defined(CONFIG_ARCH_BOARD_PX4_SITL)
 #include <uORB/topics/kty_estimator_receipt.h>
 #include <uORB/topics/kty_flight_state.h>
 #include <cstdlib>
@@ -97,6 +97,8 @@ public:
 		if (vehicle) {
 			input = ORB_ID(kty_imu);
 		}
+#elif defined(CONFIG_ARCH_BOARD_MICOAIR_H743_V2)
+		input = ORB_ID(kty_imu);
 
 #endif
 		auto *instance = new KtyEstimator(input);
@@ -274,6 +276,9 @@ public:
 			PX4_INFO("NAV gains %.3f %.3f %.3f %.3f", (double)g.z_s, (double)g.z_v, (double)g.xy_s, (double)g.xy_v);
 		}
 
+		PX4_INFO("IMU resets: queue %u, raw %u, time %u, calibration %u, selection %u, other %u; heading slot %d",
+			 _queue_gap.load(), _raw_gap.load(), _time_gap.load(), _cal_change.load(), _source_change.load(),
+			 _other.load(), (int)_slot.load());
 		perf_print_counter(_epochs);
 		perf_print_counter(_tracking);
 		perf_print_counter(_accepted);
@@ -305,9 +310,15 @@ private:
 	kty::DaoInput _dao[2]{};
 	kty::DaoTrack _tracks[2]{};
 	kty::HeadingFrames _frames{};
+	px4::atomic<unsigned> _queue_gap{0}, _raw_gap{0}, _time_gap{0}, _cal_change{0}, _source_change{0}, _other{0};
+	px4::atomic<int> _slot{-1};
+#if defined(CONFIG_ARCH_BOARD_MICOAIR_H743_V2)
+	uint64_t _accel_end{};
+	static constexpr bool buffered() { return true; }
+#endif
 
 	// One shared correction for the calibrated magnetometer and both UBX receivers.
-	void trackHeading(uint64_t sample, double dt)
+	void trackHeading([[maybe_unused]] uint64_t sample, double dt)
 	{
 		kty::HeadingSelection::Source sources[kty::HeadingSelection::count]{};
 		unsigned mask = 0;
@@ -333,7 +344,9 @@ private:
 					const double yaw = atan2(-field(1), field(0));
 					_frames.seedMagnetic(yaw, field.norm());
 					_frames.initial = i;
+#if defined(CONFIG_ARCH_BOARD_PX4_SITL)
 					PX4_INFO("mag seed %llu %.9g health %d", (unsigned long long)sample, yaw, (int)_frames.health);
+#endif
 				}
 
 				slot.last_angle = 0.;
@@ -356,7 +369,9 @@ private:
 		if (!_frames.initial_scan_done) {
 			// MS_AttitudeHeading 0x3194: no retry, including the no-magnetometer path.
 			_frames.initial_scan_done = true;
+#if defined(CONFIG_ARCH_BOARD_PX4_SITL)
 			PX4_INFO("heading scan %llu initial %d", (unsigned long long)sample, _frames.initial);
+#endif
 			return;
 		}
 
@@ -378,9 +393,11 @@ private:
 
 		const bool slam[2]{};
 		kty::TrackingDifferentiator *td[2]{&_tracks[0].td, &_tracks[1].td};
+#if defined(CONFIG_ARCH_BOARD_PX4_SITL)
 		const int prior = _frames.selection.selected;
 		const bool connected = _frames.dao_connected;
-		const double delta = _frames.step(sources, dt, false, slam, previous, td, mask);
+#endif
+		[[maybe_unused]] const double delta = _frames.step(sources, dt, false, slam, previous, td, mask);
 
 		for (int i = 0; i < 3; ++i) {
 			if (mask & (1u << i)) {
@@ -388,10 +405,12 @@ private:
 			}
 		}
 
+#if defined(CONFIG_ARCH_BOARD_PX4_SITL)
 		if (prior != _frames.selection.selected) {
 			PX4_INFO("heading switch %d to %d first %d delta %.9g", prior, _frames.selection.selected,
 				 (int)(!connected && _frames.dao_connected), delta);
 		}
+#endif
 	}
 
 	uORB::Subscription _baseline[2]{
@@ -674,7 +693,7 @@ private:
 		}
 
 		ScheduleDelayed(50000);
-#if defined(CONFIG_ARCH_BOARD_PX4_SITL)
+#if defined(CONFIG_ARCH_BOARD_PX4_SITL) || defined(CONFIG_ARCH_BOARD_MICOAIR_H743_V2)
 		if (buffered()) {
 			for (unsigned i = 0; i < kty_imu_s::ORB_QUEUE_LENGTH && _imu.updated(); ++i) {
 				processImu();
@@ -697,13 +716,21 @@ private:
 
 	void processImu()
 	{
-		if (_selection.update(&_ids)) {
-			_reselect = true;
+		sensor_selection_s selection{};
+
+		if (_selection.update(&selection)) {
+			if (selection.gyro_device_id != _ids.gyro_device_id || selection.accel_device_id != _ids.accel_device_id) {
+				_source_change.fetch_add(1);
+				_reselect = true;
+			}
+
+			_ids = selection;
 		}
 
 		const auto now = hrt_absolute_time();
 
 		if (!_ids.timestamp || _ids.timestamp > now || !_ids.gyro_device_id || !_ids.accel_device_id) {
+			_reselect = true;
 			_restart = true;
 			return;
 		}
@@ -720,12 +747,21 @@ private:
 
 #endif
 			for (uint8_t i = 0; i < instances; ++i) {
+#if defined(CONFIG_ARCH_BOARD_MICOAIR_H743_V2)
+				uORB::Subscription sub{ORB_ID(kty_imu), i};
+				kty_imu_s packet{};
+				auto &candidate = packet.imu;
+				const bool found = sub.copy(&packet);
+#else
 				uORB::Subscription sub{ORB_ID(vehicle_imu), i};
 				vehicle_imu_s candidate{};
+				const bool found = sub.copy(&candidate);
+#endif
 
-				if (sub.copy(&candidate) && candidate.gyro_device_id == _ids.gyro_device_id
+				if (found && candidate.gyro_device_id == _ids.gyro_device_id
 				    && candidate.accel_device_id == _ids.accel_device_id && _imu.ChangeInstance(i)) {
 					_reselect = false;
+					_have_sequence = false;
 					break;
 				}
 			}
@@ -738,7 +774,8 @@ private:
 		vehicle_imu_s imu{};
 		const auto generation = _imu.get_last_generation();
 
-#if defined(CONFIG_ARCH_BOARD_PX4_SITL)
+		bool sequence_gap = false;
+#if defined(CONFIG_ARCH_BOARD_PX4_SITL) || defined(CONFIG_ARCH_BOARD_MICOAIR_H743_V2)
 		if (buffered()) {
 			kty_imu_s packet{};
 
@@ -747,14 +784,25 @@ private:
 			}
 
 			imu = packet.imu;
-			_restart |= _have_sequence && packet.sequence != _sequence + 1u;
+			sequence_gap = _have_sequence && packet.sequence != _sequence + 1u;
 			_sequence = packet.sequence;
 			_have_sequence = true;
+#if defined(CONFIG_ARCH_BOARD_MICOAIR_H743_V2)
+			_accel_end = packet.accel_end;
+
+			if (packet.data_gap || !_accel_end || _accel_end > imu.timestamp || _accel_end < imu.delta_velocity_dt) {
+				_raw_gap.fetch_add(1);
+				_restart = true;
+				perf_count(_invalid);
+				return;
+			}
+#else
 			_backlog = _imu.updated() || hrt_elapsed_time(&imu.timestamp_sample) > 2500;
 
 			if (_backlog) {
 				perf_count(_caught);
 			}
+#endif
 
 		} else
 #endif
@@ -783,10 +831,17 @@ private:
 						     imu.delta_velocity[2]} / acc_dt;
 		const matrix::Vector3d gyro = matrix::Vector3d{delta(0), delta(1), delta(2)} / gyro_dt;
 
-		if (_restart || _imu.get_last_generation() != generation + 1u
-		    || imu.gyro_calibration_count != _last.gyro_calibration_count
-		    || imu.accel_calibration_count != _last.accel_calibration_count
-		    || imu.timestamp_sample - _last.timestamp_sample > 2ULL * imu.delta_angle_dt) {
+		const bool queue_gap = sequence_gap || _imu.get_last_generation() != generation + 1u;
+		const bool calibration = imu.gyro_calibration_count != _last.gyro_calibration_count
+					 || imu.accel_calibration_count != _last.accel_calibration_count;
+		const bool time_gap = _last.timestamp_sample && imu.timestamp_sample - _last.timestamp_sample > 2ULL * imu.delta_angle_dt;
+
+		if (_restart || queue_gap || calibration || time_gap) {
+			_queue_gap.fetch_add(queue_gap);
+			_cal_change.fetch_add(calibration && _last.timestamp_sample);
+			_time_gap.fetch_add(time_gap);
+			_other.fetch_add(_restart && !queue_gap && !calibration && !time_gap);
+			_slot.store(-1);
 #if defined(CONFIG_ARCH_BOARD_PX4_SITL)
 			// Report at most once per aligned epoch, before clearing the old sample.
 			if (_initialization == tilt_aligned) {
@@ -880,12 +935,13 @@ private:
 #if defined(CONFIG_ARCH_BOARD_PX4_SITL)
 			if (_backlog) {
 				// Advance cached magnetic tracking without applying a newer report to history.
-				_fields.update(relative, imu.timestamp_sample, acc_dt, _mag_gain);
+				_fields.update(relative, imu.timestamp_sample, gyro_dt, _mag_gain);
 
 			} else
 #endif
 			{
-				updateMag(relative, received, acc_dt);
+				// The field rotates with the gyro attitude, not the asynchronous accel window.
+				updateMag(relative, received, gyro_dt);
 			}
 		}
 
@@ -962,7 +1018,7 @@ private:
 
 	// In FRD a stationary accelerometer points up. This is only a tilt
 	// candidate: magnitude alone cannot rule out translation or resolve yaw.
-	void seedTilt(uint64_t sample)
+	void seedTilt([[maybe_unused]] uint64_t sample)
 	{
 		const double ratio = _acc.value.norm() / static_cast<double>(CONSTANTS_ONE_G);
 
@@ -984,8 +1040,10 @@ private:
 		_acc.rate.zero();
 		_acc.second.zero();
 		_acc.third.zero();
+#if defined(CONFIG_ARCH_BOARD_PX4_SITL)
 		PX4_INFO("tilt seed %llu %.7f %.7f %.7f %.7f", (unsigned long long)sample,
 			 (double)candidate(0), (double)candidate(1), (double)candidate(2), (double)candidate(3));
+#endif
 	}
 
 	// MAX pure-acceleration candidate score. Not a probability or a bias estimate.
@@ -1196,7 +1254,8 @@ private:
 		// MAX calls MS_AttitudeHeading before selecting the position correction.
 		// Consume this tick's heading, but project heading inputs with the prior tilt.
 		if (tilt_valid) {
-			trackHeading(sample, dt);
+			trackHeading(sample, imu.delta_angle_dt * 1.e-6);
+			_slot.store(_frames.selection.selected);
 		}
 
 		if (_mid) {
@@ -1286,7 +1345,7 @@ private:
 						     && _frames.health > 0.f && now >= sample && now - sample <= 2500;
 				_output->heading_aided = heading;
 				_output->update(now, sample, _epoch, _frames.attitude(_alignment * integral),
-						_prediction, *_errors, heading, &imu);
+						_prediction, *_errors, heading, &imu, false, _accel_end);
 			}
 #elif defined(CONFIG_ARCH_BOARD_PX4_SITL)
 
@@ -1308,6 +1367,7 @@ private:
 #endif
 		}
 
+#if defined(CONFIG_ARCH_BOARD_PX4_SITL)
 		if (++_steps == 250) {
 			_steps = 0;
 			const auto q = _alignment * integral;
@@ -1447,6 +1507,7 @@ private:
 			PX4_INFO("tilt track %llu %.7f %.7f %.7f %.7f", (unsigned long long)sample,
 				 q(0), q(1), q(2), q(3));
 		}
+#endif
 	}
 
 	matrix::Quatd _alignment{};
@@ -1476,13 +1537,13 @@ private:
 #if defined(CONFIG_ARCH_BOARD_PX4_SITL)
 	bool buffered() const { return _output && _output->vehicle_enabled; }
 	bool _backlog{};
-	bool _have_sequence{};
-	uint32_t _sequence{};
 	perf_counter_t _caught{perf_alloc(PC_COUNT, "kty: buffered history")};
 #endif
 	kty::NavigationErrors *_errors{};
 	kty::InertialPrediction _prediction{};
 	uint32_t _aided_updates{};
+	bool _have_sequence{};
+	uint32_t _sequence{};
 	bool _restart{true};
 	bool _reselect{true};
 	sensor_selection_s _ids{};

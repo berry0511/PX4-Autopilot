@@ -81,6 +81,8 @@ VehicleIMU::VehicleIMU(int instance, uint8_t accel_index, uint8_t gyro_index, co
 	const char *flight = std::getenv("PX4_KTY_X500_FLIGHT");
 	_kty_buffer = _instance == 0 && model && !strcmp(model, "gz_x500")
 		      && ((stop && !strcmp(stop, "1")) || (flight && !strcmp(flight, "1")));
+#elif defined(CONFIG_ARCH_BOARD_MICOAIR_H743_V2) && defined(CONFIG_MODULES_KTY_ESTIMATOR)
+	_kty_pub.advertise();
 #endif
 	_vehicle_imu_status_pub.advertise();
 }
@@ -319,6 +321,9 @@ bool VehicleIMU::UpdateAccel()
 	if (_sensor_accel_sub.update(&accel)) {
 		if (_sensor_accel_sub.get_last_generation() != _accel_last_generation + 1) {
 			_data_gap = true;
+#if defined(CONFIG_ARCH_BOARD_MICOAIR_H743_V2) && defined(CONFIG_MODULES_KTY_ESTIMATOR)
+			_kty_gap = true;
+#endif
 			perf_count(_accel_generation_gap_perf);
 
 		} else {
@@ -448,6 +453,9 @@ bool VehicleIMU::UpdateGyro()
 	if (_sensor_gyro_sub.update(&gyro)) {
 		if (_sensor_gyro_sub.get_last_generation() != _gyro_last_generation + 1) {
 			_data_gap = true;
+#if defined(CONFIG_ARCH_BOARD_MICOAIR_H743_V2) && defined(CONFIG_MODULES_KTY_ESTIMATOR)
+			_kty_gap = true;
+#endif
 			perf_count(_gyro_generation_gap_perf);
 
 		} else {
@@ -693,11 +701,20 @@ bool VehicleIMU::Publish()
 			imu.gyro_calibration_count = _gyro_calibration.calibration_count();
 			imu.timestamp = hrt_absolute_time();
 			_vehicle_imu_pub.publish(imu);
-#if defined(CONFIG_ARCH_BOARD_PX4_SITL) && defined(CONFIG_MODULES_KTY_ESTIMATOR)
+#if defined(CONFIG_ARCH_BOARD_MICOAIR_H743_V2) && defined(CONFIG_MODULES_KTY_ESTIMATOR)
+			kty_imu_s packet{};
+			packet.timestamp = imu.timestamp;
+			packet.imu = imu;
+			packet.accel_end = _accel_timestamp_sample_last;
+			packet.sequence = ++_kty_sequence;
+			packet.data_gap = _kty_gap;
+			_kty_gap = !_kty_pub.publish(packet);
+#elif defined(CONFIG_ARCH_BOARD_PX4_SITL) && defined(CONFIG_MODULES_KTY_ESTIMATOR)
 			if (_kty_buffer) {
 				kty_imu_s packet{};
 				packet.timestamp = imu.timestamp;
 				packet.imu = imu;
+				packet.accel_end = _accel_timestamp_sample_last;
 				packet.sequence = ++_kty_sequence;
 				_kty_pub.publish(packet);
 			}

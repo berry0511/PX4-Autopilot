@@ -85,7 +85,7 @@ struct NavigationOutput {
 
 	void update(uint64_t now, uint64_t sample, uint64_t session, const matrix::Quatd &q,
 		    const InertialPrediction &state, const NavigationErrors &nav, bool heading,
-		    const vehicle_imu_s *paired = nullptr, bool historical = false)
+		    const vehicle_imu_s *paired = nullptr, bool historical = false, uint64_t accel_end = 0)
 	{
 		if (!heading || !q.isAllFinite() || !state.position.isAllFinite() || !state.velocity.isAllFinite()) {
 			interrupted = true;
@@ -272,6 +272,7 @@ struct NavigationOutput {
 			kty_control_history_s packet{};
 			packet.timestamp = now;
 			packet.imu = *paired;
+			packet.accel_end = accel_end;
 			packet.attitude = a;
 			packet.local = l;
 			history.publish(packet);
