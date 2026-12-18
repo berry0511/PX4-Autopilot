@@ -34,6 +34,15 @@ public:
 		double velocity{}, acceleration{}, boost{}, error{}, throttle{};
 	};
 
+	// Enter height hold in flight without re-running the ground takeoff ramp.
+	void capture(double position, double velocity)
+	{
+		*this = {};
+		_seeded = true;
+		_goal = position;
+		_ref = {position, velocity, 0., 0.};
+	}
+
 	bool advance(const Input &in, const VerticalObserver::Estimate &eso, double cosine, bool airborne,
 		     double previous, Output &out)
 	{

@@ -21,6 +21,7 @@ public:
 		double up_acceleration{}, cosine{};
 		bool airborne{};
 		bool idle{}; // equal motor minimum, no attitude torque
+		bool observer_only{}; // catch-up bin; keep previously applied command
 		bool stopped{}; // actual output inhibited; do not feed fictitious thrust to ESO
 	};
 
@@ -83,6 +84,24 @@ public:
 			 && _vertical.reset(800.) && _axes[0].reset({}) && _axes[1].reset({})
 			 && _axes[2].reset(RateObserver::Profile::yaw(800.));
 		return _ready;
+	}
+
+	// The pilot changes outer loops, not the IMU epoch or actuator session.
+	bool airborne() const { return _flight.flags().airborne; }
+
+	void assist(bool height, bool horizontal, double up, double speed)
+	{
+		if (_height_mode != height) {
+			_height = {};
+			_height_output = {};
+			if (height && airborne()) { _height.capture(up, speed); }
+			_height_mode = height;
+		}
+		if (_horizontal_mode != horizontal) {
+			_horizontal = {};
+			_horizontal_output = {};
+			_horizontal_mode = horizontal;
+		}
 	}
 
 	bool step(const Sample &s, const Target &target, Trace &out)
@@ -208,18 +227,18 @@ private:
 
 			_request = demand(target, frame.axes, _filtered, _scale);
 
-			if (!QuadAllocation::solve(target.throttle, _hover, _request, _held, _spin)) {
+			if (!s.observer_only && !QuadAllocation::solve(target.throttle, _hover, _request, _held, _spin)) {
 				return invalidate();
 			}
 
-			if (s.stopped || ground_idle) {
+			if (s.stopped || (ground_idle && !s.observer_only)) {
 				_held = {};
 
 				if (ground_idle && !s.stopped) {
 					for (double &r : _held.rotor) { r = 10.; }
 				}
 
-			} else if (_detect) {
+			} else if (_detect && !s.observer_only) {
 				const matrix::Vector3d rates{frame.axes[0].rate, frame.axes[1].rate, frame.axes[2].rate};
 
 				if (!_flight.update(_held.collective, frame.vertical.hover, height ? height->acceleration : s.up_acceleration, s.cosine,
@@ -229,7 +248,7 @@ private:
 			}
 
 			_scale = target.gain_scale;
-			_stamp = s.time_us;
+			if (!s.observer_only) { _stamp = s.time_us; }
 			_hover = frame.vertical.hover;
 		}
 

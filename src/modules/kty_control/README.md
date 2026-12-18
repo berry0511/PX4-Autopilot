@@ -3,12 +3,20 @@
 **H743-v2 can spin real motors. Propellers OFF. Not flight qualified.**
 KtyBench publishes actuator_motors and vehicle_thrust_setpoint. Commander
 retains arming and hardware safety authority; the independent unarmed PX4
-actuator test is unchanged. Only direct RC Stabilized is connected. Require
-a healthy disarmed low-throttle observation followed by a new armed low
-RC sample. No automatic restart after loss of authority. Altitude and
-Position remain numerical checks only: no floor-ramp on real hardware.
-Changing to an unsupported mode, invalid data or a timing fault can stop
-all motors, including in air. Do not fly. No implicit mode fallback.
+actuator test is unchanged. Stabilized, Altitude and Position share one
+RC session, timing grid, MAX inner loops, motor allocator and publisher.
+Stabilized is direct throttle (center is NOT safe idle). Altitude/Position
+use a centered vertical-speed stick: neutral on ground is equal motor idle,
+not STOP. Require neutral before arming and again on a fresh armed sample;
+on ground recheck neutral after changing modes. Ground launch uses the MAX
+20 percentage-point/s ramp on positive stick: do not hold the stick high
+on a bench or a restrained aircraft. In flight center brakes and holds Z.
+Position adds body-relative horizontal velocity, braking and hold.
+
+BLOCKED for flight. Invalid or overdue control samples, loss of required
+navigation or Commander failsafe can still revoke all motors in flight,
+before a safe lower mode takes over. No automatic restart after revocation.
+No implicit fallback or permission to arm. This is not a release image.
 
 Board setup: SYS_AUTOSTART 4001, SBUS or CRSF, DShot TIM0 -4, DSHOT_MIN <= 0.055, no 3D or reverse, no duplicate functions; CH1..4 = 103,102,104,101. FR/RL CCW, FL/RR CW, nonreversible, THR_MDL_FAC=0. Same yaw
 basis and logical order as x500; output functions map to pins once.

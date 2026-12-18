@@ -2,8 +2,16 @@
 
 The KTY targets exclude EKF2, ATT and LPE. No fallback. H743-v2 multicopter
 bench startup invokes -b, publishing KTY navigation with fresh magnetic aid.
-Horizontal and vertical validity require qualified PVT. No Gazebo adapter or
-SITL accuracy proxy is used on the board. See Tools/kty/N10.md.
+H743 -b uses the existing NavigationCycle, calibrated vehicle_air_data,
+and qualified PVT for horizontal positioning. Z is relative to the initial
+barometric sample, not MSL. Require increasing device-bound samples, valid
+pressure, MAX vertical acquisition and stable rate envelope. Reset on
+250 ms outage, device/calibration change or a >2 m single-step discontinuity.
+Reacquisition establishes a new local Z datum. GPS is not needed for Z.
+MSL metadata needs an actual qualified GNSS altitude anchor; it is not
+a source of local Z corrections. Horizontal uncertainty uses the receiver
+accuracy and innovation with antenna offset/velocity correction. No new
+gains, estimator, selector, simulated measurement or sensor drivers. See Tools/kty/N10.md.
 Do not fly. Keep the native land detector. Accept only the selected device pair;
 restart gyro-only relative rotation on gaps, clipping, calibration or source changes.
 

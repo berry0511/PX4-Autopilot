@@ -15,7 +15,7 @@
 #include <uORB/topics/vehicle_status.h>
 #include <uORB/topics/debug_array.h>
 
-// H743 Quad X. Commander owns arming. Only stabilized RC drives the motors.
+// H743 Quad X. Commander owns arming. One RC session, rate loop and motor publisher across pilot modes.
 class KtyBench final : public ModuleBase, public px4::ScheduledWorkItem
 {
 public:
@@ -56,7 +56,7 @@ public:
 
 	int print_status() override
 	{
-		PX4_INFO("H743 Quad X; stabilized RC output. ESO samples %u, status %u", unsigned(_count.load()), unsigned(_status.load()));
+		PX4_INFO("H743 Quad X; RC attitude/height/position output. ESO samples %u, status %u", unsigned(_count.load()), unsigned(_status.load()));
 		PX4_INFO("rejected tuples %u, timing %u", _rejected.load(), _timing.load());
 		PX4_INFO("motor frames %u, revocations %u", _frames.load(), _revoked.load());
 		return PX4_OK;
@@ -276,25 +276,28 @@ private:
 		default: return 5;
 		}
 
-		if (previous_mode != _mode || _reset != a.quat_reset_counter || _xy != l.xy_reset_counter || _z != l.z_reset_counter
+		if (_reset != a.quat_reset_counter
+		    || (previous_mode == _mode && _mode == Modes::Mode::Position && _xy != l.xy_reset_counter)
+		    || (previous_mode != Modes::Mode::Stabilized && _mode != Modes::Mode::Stabilized && _z != l.z_reset_counter)
 		    || _gyro != imu.gyro_device_id || _accel != imu.accel_device_id
 		    || _gc != imu.gyro_calibration_count || _ac != imu.accel_calibration_count) {
 			clear();
 			_gc = imu.gyro_calibration_count;
 			_ac = imu.accel_calibration_count;
 			_reset = a.quat_reset_counter;
-			_xy = l.xy_reset_counter;
-			_z = l.z_reset_counter;
 			_gyro = imu.gyro_device_id;
 			_accel = imu.accel_device_id;
 		}
 
+		// Keep the previous counters current even for inactive axes.
+		_xy = l.xy_reset_counter;
+		_z = l.z_reset_counter;
 		matrix::Quatd q{a.q[0], a.q[1], a.q[2], a.q[3]};
 
 		if (!q.isAllFinite() || fabs(q.norm_squared() - 1.) > .001) { return 6; }
 
 		q.normalize();
-		const Modes::Nav nav{l.x, l.y, l.vx, l.vy, l.z, l.vz, l.az, l.xy_valid && l.v_xy_valid, l.z_valid && l.v_z_valid};
+		const Modes::Nav nav{l.x, l.y, l.vx, l.vy, l.z, l.vz, l.az, l.xy_valid && l.v_xy_valid, l.z_valid && l.v_z_valid && PX4_ISFINITE(l.az)};
 
 		if (_mode != Modes::Mode::Stabilized && !nav.z) { return 10; }
 		if (_mode == Modes::Mode::Position && !nav.xy) { return 11; }
@@ -323,7 +326,19 @@ private:
 
 		if (!had_epoch && drive) { _first_live = now; }
 
-		if (!drive && _mode == Modes::Mode::Stabilized) { pilot = {0., 0., 0., -1.}; }
+		// Require a new neutral sample after any ground mode change.
+		// Never convert an existing climb request to launch or half thrust.
+		if (!drive || _trace.flight.airborne) {
+			_neutral_after = 0;
+		} else if (previous_mode != _mode) {
+			_neutral_after = now;
+		}
+
+		if (_neutral_after && m.timestamp_sample >= _neutral_after && kty::MotorSession::safe(v, m)) {
+			_neutral_after = 0;
+		}
+
+		if (!drive || _neutral_after) { pilot = {0., 0., 0., _mode == Modes::Mode::Stabilized ? -1. : 0.}; }
 
 		return _grid.push(imu, _h.accel_end, {q, nav}, now, [&](const kty::BenchGrid::Bin &bin) {
 			return observe(bin, pilot);
@@ -338,9 +353,11 @@ private:
 		const double yaw = 2. * atan2(aligned(3), aligned(0));
 		kty::QuadRateLoop::Sample s{};
 		s.time_us = bin.end;
-		s.stopped = _mode == Modes::Mode::Stabilized && (!_session.epoch || bin.end < _first_live);
+		s.observer_only = hrt_elapsed_time(&bin.end) > kty::BenchGrid::max_age;
+		s.stopped = !_session.epoch || bin.end < _first_live;
 		s.tilt = matrix::Quatd{matrix::Euler<double>{0., 0., -yaw}} * aligned;
-		s.idle = _mode == Modes::Mode::Stabilized && !s.stopped && pilot.throttle < static_cast<double>(-.8f);
+		s.idle = !s.stopped && (_mode == Modes::Mode::Stabilized ?
+					pilot.throttle < static_cast<double>(-.8f) : pilot.throttle <= double(.05f));
 		s.cosine = 1. - 2. * (q(1) * q(1) + q(2) * q(2));
 		s.gyro = matrix::Vector3d{bin.angle(0), -bin.angle(1), -bin.angle(2)} * 800.;
 		const auto &dv = bin.velocity;
@@ -363,6 +380,7 @@ private:
 	uORB::Publication<vehicle_thrust_setpoint_s> _thrust{ORB_ID(vehicle_thrust_setpoint)};
 	px4::atomic<unsigned> _frames{0}, _revoked{0};
 	uint64_t _sent{}, _first_live{};
+	uint64_t _neutral_after{};
 	bool _driving{};
 	kty::BenchGrid _grid{};
 	uint64_t _last_bin{};

@@ -56,15 +56,19 @@ struct NavigationOutput {
 		return last_heading_aid && sample - last_heading_aid <= 15000000ULL;
 	}
 
-	// gz_x500 SITL only. Receiver accuracy plus disagreement, not MAX trust
-	// or a covariance. Keep unknown if the selected zero-lever fix is stale.
+	// Receiver accuracy plus disagreement, not a covariance. Board inputs
+	// include measured lever arm motion, not synthetic GPS accuracy.
+	matrix::Vector3d gps_offset{}, gps_velocity{};
+	uint64_t gps_epoch{};
+	bool relative_height{}, had_msl{};
+	float last_msl{};
 	float gps_eph{NAN}, gps_speed_accuracy{NAN};
 	const PvtInput *gps{};
 
 	void horizontalAccuracy(uint64_t now, uint64_t sample, const NavigationErrors &nav)
 	{
-		if (!vehicle_enabled || !gps || nav.xy.index != 0 || !nav.origin.initialized ||
-		    !l.xy_valid || !l.v_xy_valid || !gps->result.available || gps->epoch != epoch ||
+		if (!vehicle_enabled || !gps || nav.xy.index < 0 || (!gps_epoch && nav.xy.index != 0) || !nav.origin.initialized ||
+		    !l.xy_valid || !l.v_xy_valid || !gps->result.available || gps->epoch != (gps_epoch ? gps_epoch : epoch) ||
 		    !gps->receipt || gps->receipt != gps->state.last || gps->receipt > now ||
 		    now - gps->receipt > 250000 || sample > now || now - sample > 250000 ||
 		    !(gps_eph > 0.f && gps_speed_accuracy > 0.f) ||
@@ -76,9 +80,10 @@ struct NavigationOutput {
 		const auto &r = gps->result;
 		fix.update(r, 0, 0, true);
 		const double dt = (double(sample) - double(gps->receipt)) * 1.e-6;
-		const double dn = (fix.north + dt * r.north) * .01 - double(l.x);
-		const double de = (fix.east + dt * r.east) * .01 - double(l.y);
-		const double dv = hypot(r.north * .01 - double(l.vx), r.east * .01 - double(l.vy));
+		const double dn = (fix.north - gps_offset(1) + dt * (r.north - gps_velocity(1))) * .01 - double(l.x);
+		const double de = (fix.east - gps_offset(0) + dt * (r.east - gps_velocity(0))) * .01 - double(l.y);
+		const double dv = hypot((r.north - gps_velocity(1)) * .01 - double(l.vx),
+					(r.east - gps_velocity(0)) * .01 - double(l.vy));
 		l.evh = static_cast<float>(double(gps_speed_accuracy) + dv);
 		l.eph = g.eph = static_cast<float>(double(gps_eph) + fabs(dt) * double(gps_speed_accuracy) + hypot(dn, de));
 	}
@@ -127,7 +132,7 @@ struct NavigationOutput {
 		}
 
 		const bool horizontal = nav.xy.index >= 0 && reference;
-		const bool vertical = nav.z.index >= 0 && nav.vertical_origin;
+		const bool vertical = nav.z.index >= 0 && (relative_height || nav.vertical_origin);
 		const bool xy = horizontal && nav.gains.xy_s > 0.f;
 		const bool z = vertical && nav.gains.z_s > 0.f;
 		const bool vxy = horizontal && nav.gains.xy_v > 0.f;
@@ -206,14 +211,16 @@ struct NavigationOutput {
 			l.vz = vd;
 		}
 
-		if (z) {
+		if (z && nav.vertical_origin) {
 			const float alt = static_cast<float>((nav.altitude + p(2)) * .01);
 
-			if (had_z && (restart || !l.z_valid)) {
-				g.delta_alt = alt - g.alt;
+			if (had_msl && (restart || !g.alt_valid)) {
+				g.delta_alt = alt - last_msl;
+				++g.alt_reset_counter;
 			}
 
-			g.alt = alt;
+			had_msl = true;
+			last_msl = g.alt = alt;
 		}
 
 		had_xy |= xy;
@@ -240,12 +247,12 @@ struct NavigationOutput {
 		const double lat = nav.origin.lat0 + p(1) / 637139300.;
 		const double scale = cos(lat);
 		l.xy_global = g.lat_lon_valid = xy && fabs(lat) < M_PI * .5 && scale > 1.e-6;
-		l.z_global = g.alt_valid = z;
+		l.z_global = g.alt_valid = z && nav.vertical_origin;
+		if (!g.alt_valid) { g.alt = NAN; }
 		g.lat = g.lat_lon_valid ? lat * (180. / M_PI) : double(NAN);
 		g.lon = g.lat_lon_valid ? matrix::wrap_pi(nav.origin.lon0 + p(0) / (637139300. * scale)) * (180. / M_PI) : double(NAN);
 		g.alt_ellipsoid = g.terrain_alt = NAN;
 		g.lat_lon_reset_counter = l.xy_reset_counter;
-		g.alt_reset_counter = l.z_reset_counter;
 
 		o.pose_frame = vehicle_odometry_s::POSE_FRAME_NED;
 		o.velocity_frame = vehicle_odometry_s::VELOCITY_FRAME_NED;

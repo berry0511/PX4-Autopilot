@@ -8,6 +8,10 @@
 #include "PositionTrack.hpp"
 #include "NavigationErrors.hpp"
 #include "NavigationOutput.hpp"
+#if defined(CONFIG_ARCH_BOARD_MICOAIR_H743_V2)
+#include "NavigationCycle.hpp"
+#include <uORB/topics/vehicle_air_data.h>
+#endif
 #include <uORB/topics/kty_imu.h>
 #if defined(CONFIG_ARCH_BOARD_PX4_SITL)
 #include <uORB/topics/kty_estimator_receipt.h>
@@ -165,7 +169,11 @@ public:
 				}
 
 #endif
-				if (instance->_positions[0].device || instance->_positions[1].device) {
+				if (instance->_positions[0].device || instance->_positions[1].device
+#if defined(CONFIG_ARCH_BOARD_MICOAIR_H743_V2)
+				    || output
+#endif
+				   ) {
 					instance->_mid = new kty::AccMidHistory;
 
 					if (!instance->_mid) {
@@ -611,6 +619,12 @@ private:
 					const auto prior = slot.state.last;
 					// Ground-only diagnostic until the MAX flight state is available.
 					slot.observe(packet, now, _epoch, j == 1, false);
+#if defined(CONFIG_ARCH_BOARD_MICOAIR_H743_V2)
+					if (slot.state.last != prior && slot.state.last == packet.timestamp) {
+						_accuracy[j][0] = static_cast<float>(packet.h_acc_mm) * .001f;
+						_accuracy[j][1] = static_cast<float>(packet.s_acc_mm_s) * .001f;
+					}
+#endif
 
 					if (!slot.result.available || sub.get_last_generation() != generation + 1u ||
 					    (_position_tracks[j].epoch && _position_tracks[j].xyz != slot.result.xyz)) {
@@ -1120,6 +1134,126 @@ private:
 
 	AccHealth _health{};
 
+#if defined(CONFIG_ARCH_BOARD_MICOAIR_H743_V2)
+	uORB::Subscription _air_data{ORB_ID(vehicle_air_data)};
+	vehicle_air_data_s _air{};
+	uint64_t _baro_start{};
+	double _baro_zero{}, _interval{};
+	kty::NavigationCycle _cycle{};
+	kty::GlobalPvtGate _gate[3]{};
+	kty::GlobalErrorObserver _peer[3]{};
+	kty::GlobalSelection::Slot _slot_data[3]{};
+
+	void resetBaro()
+	{
+		_air = {};
+		_baro_start = 0;
+		_interval = 0.;
+		_gate[2] = {};
+		_peer[2] = {};
+		_cycle.vertical = {};
+		_errors->accumulated(2) = 0.;
+		_errors->vertical_origin = false;
+	}
+
+	void readBaro(uint64_t now)
+	{
+		vehicle_air_data_s a{};
+		if (_air.timestamp_sample && now - _air.timestamp_sample > 250000) { resetBaro(); }
+
+		if (!_air_data.update(&a)) { return; }
+
+		if (!a.baro_device_id || !a.timestamp_sample || a.timestamp_sample < _epoch
+		    || a.timestamp_sample > a.timestamp || a.timestamp > now || now - a.timestamp_sample > 250000
+		    || !(a.baro_pressure_pa > 0.f) || !PX4_ISFINITE(a.baro_pressure_pa)
+		    || !PX4_ISFINITE(a.baro_alt_meter) || a.timestamp_sample <= _air.timestamp_sample) {
+			resetBaro();
+			return;
+		}
+
+		if (_air.timestamp_sample && (a.baro_device_id != _air.baro_device_id
+		    || a.calibration_count != _air.calibration_count
+		    || fabsf(a.baro_alt_meter - _air.baro_alt_meter) > 2.f)) {
+			resetBaro();
+		}
+
+		if (!_baro_start) {
+			_baro_start = a.timestamp_sample;
+			_baro_zero = a.baro_alt_meter;
+		} else {
+			_interval = (a.timestamp_sample - _air.timestamp_sample) * 1.e-6;
+		}
+
+		_air = a;
+	}
+
+	// The same MAX bank owns prediction, delayed observations, Z then XY
+	// feedback and the single decimated history write. No GPS requirement for Z.
+	bool navigate(double dt, const matrix::Quatd &attitude, const matrix::Vector3d &force)
+	{
+		auto &nav = *_errors;
+		const auto now = hrt_absolute_time();
+		readBaro(now);
+		if (!_cycle.predictPx4(nav, _prediction, attitude, force, dt)) { return false; }
+
+		const double hz = 1. / dt;
+		kty::GlobalPvtGate::Packet p{};
+		p.readable = p.available = _baro_start && _interval > 0.;
+		p.stamp = _air.timestamp_sample;
+		p.interval = _interval;
+		p.delay = .02;
+		p.z_trust = 300.;
+		p.z_lt_trust = 50.;
+		p.position(2) = (double(_air.baro_alt_meter) - _baro_zero) * 100.;
+		_gate[2].updateZ(now, p, kty::GlobalPvtGate::Source::Relative);
+		_cycle.observe(4, _gate[2], _peer[2], _slot_data[2], _baro_start, nav, hz, now);
+
+		for (unsigned i = 0; i < 2; ++i) {
+			auto &gate = _gate[i];
+			const auto session = gate.updateReceiver(_positions[i], _arms[i], _peer[i], now);
+			// Local height always has the barometric datum. Do not integrate
+			// GNSS MSL height as though it were relative to that datum.
+			gate.z = false;
+			_cycle.observe(6 + i, gate, _peer[i], _slot_data[i], usablePvt(i) ? session : 0, nav, hz, now);
+		}
+
+		const auto result = _cycle.stepPx4(nav, _prediction, now, hz, 0., *_history,
+						  1.e6 / _last_gyro_dt_us, _frames, _alignment);
+		nav.z.index = result.z.correct && _gate[2].outer && _peer[2].stability.axis[2].stable ? 4 : -1;
+		_output->relative_height = true;
+		const int selected = _cycle.horizontal.selected - 6;
+		nav.xy.index = -1;
+
+		if (result.xy.correct && selected >= 0 && selected < 2 && usablePvt(selected)) {
+			const auto &slot = _positions[selected];
+			const auto &arm = _arms[selected];
+			nav.xy.index = selected;
+			nav.origin = slot.local;
+			_output->gps = &slot;
+			_output->gps_epoch = slot.epoch;
+			_output->gps_eph = _accuracy[selected][0];
+			_output->gps_speed_accuracy = _accuracy[selected][1];
+			_output->gps_offset = arm.configured() ? arm.offset : matrix::Vector3d{};
+			_output->gps_velocity = arm.configured() ?
+				matrix::Vector3d{slot.result.east, slot.result.north, slot.result.up} - arm.velocity : matrix::Vector3d{};
+
+			if (nav.z.index >= 0 && slot.result.xyz && !nav.vertical_origin) {
+				nav.altitude = slot.result.alt - _output->gps_offset(2) - _prediction.position(2);
+				nav.vertical_origin = true;
+			}
+		}
+
+		if (nav.xy.index < 0 || nav.z.index < 0 || !_positions[nav.xy.index].result.xyz) {
+			nav.vertical_origin = false;
+		}
+
+		return _prediction.position.isAllFinite() && _prediction.velocity.isAllFinite()
+		       && _cycle.vertical.feedback.body_bias.isAllFinite();
+	}
+
+	float _accuracy[2][2]{};
+#endif
+
 	void resetPrediction()
 	{
 		if (_output) {
@@ -1131,6 +1265,14 @@ private:
 
 		if (_errors) {
 			_errors->reset();
+#if defined(CONFIG_ARCH_BOARD_MICOAIR_H743_V2)
+			resetBaro();
+			_cycle.horizontal = {};
+			for (int i = 0; i < 2; ++i) {
+				_gate[i] = {};
+				_peer[i] = {};
+			}
+#endif
 		}
 	}
 
@@ -1330,12 +1472,21 @@ private:
 		const int group = _feedback ? predictionGroup() : 0;
 
 		if (_feedback) {
-			if (!_prediction.predict(_frames.attitude(_alignment * integral), specific_frd, dt, group)) {
-				resetPrediction();
-				return;
+#if defined(CONFIG_ARCH_BOARD_MICOAIR_H743_V2)
+			if (_output) {
+				if (!navigate(imu.delta_angle_dt * 1.e-6, _frames.attitude(_alignment * integral), specific_frd)) {
+					resetPrediction();
+					return;
+				}
+			} else
+#endif
+			{
+				if (!_prediction.predict(_frames.attitude(_alignment * integral), specific_frd, dt, group)) {
+					resetPrediction();
+					return;
+				}
+				observePrediction(sample, dt, group);
 			}
-
-			observePrediction(sample, dt, group);
 #if defined(CONFIG_ARCH_BOARD_MICOAIR_H743_V2)
 			if (_output) {
 				const auto now = hrt_absolute_time();

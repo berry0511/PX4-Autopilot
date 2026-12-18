@@ -3,7 +3,7 @@
 
 namespace kty
 {
-// Pilot-input replay. Computes internal MAX 4X demand, never output channels.
+// Single pilot-input path. Only the caller can publish an allocation.
 class BenchModes
 {
 public:
@@ -31,17 +31,30 @@ public:
 			return false;
 		}
 
-		if (!_started || mode != _mode) {
-			if (s.airborne || !_loop.reset(true, z, xy, board && !z,
+		if (!_started || (!board && mode != _mode)) {
+			if (s.airborne || !_loop.reset(true, z, xy, board,
 						       board ? QuadAllocation::Spin::X500 : QuadAllocation::Spin::Reference)) {
 				clear();
 				return false;
 			}
 
 			_anchor = nav;
-			_moving = false;
-			_mode = mode;
+			_moving = _translating = false;
 			_started = true;
+		} else if (mode != _mode) {
+			_loop.assist(z, xy, -100. * nav.down, -100. * nav.vd);
+			if (_mode == Mode::Stabilized || !z) {
+				_anchor.down = nav.down;
+				_moving = false;
+			}
+			_anchor.north = nav.north;
+			_anchor.east = nav.east;
+			_translating = false;
+		}
+		_mode = mode;
+		if (board && (!_loop.airborne() && (s.stopped || s.idle))) {
+			_anchor = nav;
+			_moving = _translating = false;
 		}
 
 		QuadRateLoop::AngleTarget t{};
@@ -71,9 +84,17 @@ public:
 		horizontal.velocity = {nav.ve * 100., nav.vn * 100.};
 		horizontal.goal = {_anchor.east * 100., _anchor.north * 100.};
 
-		// This fixture exercises hold only, not pilot translation.
-		if ((xy && (fabs(pilot.roll) > .05 || fabs(pilot.pitch) > .05))
-		    || !_loop.stepAngles(s, t, trace, z ? &height : nullptr, xy ? &horizontal : nullptr)) {
+		if (xy && (fabs(pilot.roll) > .05 || fabs(pilot.pitch) > .05)) {
+			// PX4 positive pitch: forward. MAX yaw is measured from East toward North.
+			const matrix::Vector2<double> body{pilot.pitch, -pilot.roll};
+			horizontal.command = HorizontalControl::Command::Velocity;
+			horizontal.goal = matrix::Dcm2<double>(yaw) * body * (100. / fmax(1., body.norm()));
+			_translating = true;
+		} else if (xy && _translating) {
+			horizontal.command = HorizontalControl::Command::Lock;
+		}
+
+		if (!_loop.stepAngles(s, t, trace, z ? &height : nullptr, xy ? &horizontal : nullptr)) {
 			clear();
 			return false;
 		}
@@ -85,6 +106,6 @@ private:
 	QuadRateLoop _loop{};
 	Nav _anchor{};
 	Mode _mode{Mode::Stabilized};
-	bool _started{}, _moving{};
+	bool _started{}, _moving{}, _translating{};
 };
 }

@@ -12,15 +12,26 @@ struct MotorSession {
 	uint64_t epoch{};
 	bool ready{};
 
+	uint8_t ready_mode{};
 	void revoke() { epoch = 0; ready = false; }
+
+	static bool safe(const vehicle_status_s &v, const manual_control_setpoint_s &m)
+	{
+		return v.nav_state == vehicle_status_s::NAVIGATION_STATE_STAB ? m.throttle < -.8f : m.throttle <= .05f;
+	}
 
 	bool allow(uint64_t now, const vehicle_status_s &v, const actuator_armed_s &a, const manual_control_setpoint_s &m)
 	{
+		const bool manual = v.nav_state == vehicle_status_s::NAVIGATION_STATE_STAB;
+		const bool assisted = v.nav_state == vehicle_status_s::NAVIGATION_STATE_ALTCTL
+				      || v.nav_state == vehicle_status_s::NAVIGATION_STATE_POSCTL;
+		const bool neutral = safe(v, m);
+
 		if (!a.timestamp || now - a.timestamp > 750000 || !v.timestamp || now - v.timestamp > 750000
 		    || v.failsafe || v.calibration_enabled || v.rc_calibration_in_progress
 		    || v.hil_state != vehicle_status_s::HIL_STATE_OFF || v.is_vtol
 		    || v.vehicle_type != vehicle_status_s::VEHICLE_TYPE_ROTARY_WING
-		    || v.nav_state != vehicle_status_s::NAVIGATION_STATE_STAB
+		    || (!manual && !assisted)
 		    || a.kill || a.lockdown || a.termination || a.in_esc_calibration_mode
 		    || !m.valid || m.data_source != manual_control_setpoint_s::SOURCE_RC
 		    || !m.timestamp_sample || now - m.timestamp_sample > 250000
@@ -31,7 +42,8 @@ struct MotorSession {
 
 		if (!a.armed && v.arming_state == vehicle_status_s::ARMING_STATE_DISARMED) {
 			epoch = 0;
-			ready = !v.armed_time && v.pre_flight_checks_pass && m.throttle < -.8f;
+			ready_mode = v.nav_state;
+			ready = !v.armed_time && v.pre_flight_checks_pass && neutral;
 			return false;
 		}
 
@@ -45,7 +57,7 @@ struct MotorSession {
 
 		if (ready && m.timestamp_sample >= v.armed_time) {
 			ready = false;
-			if (m.throttle < -.8f) { epoch = v.armed_time; }
+			if (neutral && ready_mode == v.nav_state) { epoch = v.armed_time; }
 		}
 
 		if (epoch && epoch != v.armed_time) { revoke(); }

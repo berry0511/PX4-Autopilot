@@ -3,6 +3,7 @@
 #include "../BenchModes.hpp"
 #include <cassert>
 #include <cstdio>
+#include <initializer_list>
 
 int main()
 {
@@ -50,8 +51,8 @@ int main()
 		case 3: arm.in_esc_calibration_mode = true; break;
 		case 4: arm.armed = false; break;
 		case 5: status.failsafe = true; break;
-		case 6: status.nav_state = V::NAVIGATION_STATE_ALTCTL; break;
-		case 7: status.nav_state = V::NAVIGATION_STATE_POSCTL; break;
+		case 6: status.nav_state = V::NAVIGATION_STATE_AUTO_LAND; break;
+		case 7: status.nav_state = V::NAVIGATION_STATE_OFFBOARD; break;
 		case 8: status.armed_time--; break;
 		case 9: status.timestamp = 1; break;
 		case 10: arm.timestamp = 1; break;
@@ -68,6 +69,39 @@ int main()
 		assert(!s.allow(t + 250002, status, arm, rc));
 		assert(!s.allow(t + 250002, v, a, m));
 	}
+
+	for (auto mode : {V::NAVIGATION_STATE_ALTCTL, V::NAVIGATION_STATE_POSCTL}) {
+		auto status = v;
+		status.nav_state = mode;
+		auto arm = a;
+		auto rc = m;
+		kty::MotorSession assisted;
+		arm.armed = false;
+		status.armed_time = 0;
+		status.arming_state = V::ARMING_STATE_DISARMED;
+		rc.throttle = .2f;
+		assert(!assisted.allow(t + 3, status, arm, rc) && !assisted.ready);
+		rc.throttle = 0.f;
+		assert(!assisted.allow(t + 3, status, arm, rc) && assisted.ready);
+		arm.armed = true;
+		arm.timestamp = status.armed_time = status.timestamp = t + 4;
+		status.arming_state = V::ARMING_STATE_ARMED;
+		assert(!assisted.allow(t + 4, status, arm, rc));
+		auto changed = assisted;
+		rc.timestamp_sample = t + 5;
+		rc.throttle = .1f;
+		assert(!changed.allow(t + 5, status, arm, rc));
+		rc.throttle = 0.f;
+		assert(!changed.allow(t + 5, status, arm, rc));
+		assert(assisted.allow(t + 5, status, arm, rc));
+		status.nav_state = mode == V::NAVIGATION_STATE_ALTCTL ? V::NAVIGATION_STATE_POSCTL : V::NAVIGATION_STATE_ALTCTL;
+		assert(assisted.allow(t + 6, status, arm, rc));
+		arm.kill = true;
+		assert(!assisted.allow(t + 7, status, arm, rc));
+		arm.kill = false;
+		assert(!assisted.allow(t + 8, status, arm, rc));
+	}
+	puts("PASS assisted neutral, stale stick, high stick, mode transition and kill");
 
 	for (int axis = 0; axis < 3; ++axis) {
 		matrix::Vector3d request{};
