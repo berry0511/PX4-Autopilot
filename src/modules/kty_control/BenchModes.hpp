@@ -62,21 +62,26 @@ public:
 		t.yaw = yaw;
 		t.yaw_command = fabs(pilot.yaw) > .05 ? AngleTracker::YawCommand::Rate : AngleTracker::YawCommand::Lock;
 		t.angles = {pilot.roll * M_PI / 6., pilot.pitch * M_PI / 6., -pilot.yaw * M_PI / 2.};
-		t.throttle = (pilot.throttle + 1.) * 50.;
 		t.pre_rp = t.pre_yaw = s.airborne;
 		HeightControl::Input height{};
-		height.position = -100. * nav.down;
-		height.velocity = -100. * nav.vd;
-		height.acceleration = -100. * nav.ad;
-		height.home = height.goal = -100. * _anchor.down;
+		if (!z) {
+			t.throttle = (pilot.throttle + 1.) * 50.;
 
-		if (z && fabs(pilot.throttle) > .05) {
-			height.command = HeightControl::Command::Velocity;
-			height.goal = 100. * pilot.throttle;
-			_moving = true;
+		} else {
+			// Both assisted modes own Z through HeightControl, never direct throttle.
+			height.position = -100. * nav.down;
+			height.velocity = -100. * nav.vd;
+			height.acceleration = -100. * nav.ad;
+			height.home = height.goal = -100. * _anchor.down;
 
-		} else if (z && _moving) {
-			height.command = HeightControl::Command::Lock;
+			if (fabs(pilot.throttle) > .05) {
+				height.command = HeightControl::Command::Velocity;
+				height.goal = 100. * pilot.throttle;
+				_moving = true;
+
+			} else if (_moving) {
+				height.command = HeightControl::Command::Lock;
+			}
 		}
 
 		HorizontalControl::Input horizontal{};

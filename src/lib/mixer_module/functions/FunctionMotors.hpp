@@ -50,7 +50,7 @@ public:
 	static_assert(actuator_motors_s::ACTUATOR_FUNCTION_MOTOR1 == (int)OutputFunction::Motor1, "Unexpected motor idx");
 
 	FunctionMotors(const Context &context) :
-#if defined(CONFIG_MODULES_KTY_CONTROL)
+#if defined(CONFIG_ARCH_BOARD_PX4_SITL) && defined(CONFIG_MODULES_KTY_CONTROL)
 		_topic(&context.work_item, context.kty_stop ? ORB_ID(kty_actuator_motors) : ORB_ID(actuator_motors)),
 		_stop_only(context.kty_stop),
 #else
@@ -85,7 +85,7 @@ public:
 
 	float value(OutputFunction func) override
 	{
-#if defined(CONFIG_MODULES_KTY_CONTROL)
+#if defined(CONFIG_ARCH_BOARD_PX4_SITL) && defined(CONFIG_MODULES_KTY_CONTROL)
 		if (_stop_only) {
 			return NAN;
 		}
@@ -149,7 +149,7 @@ public:
 
 private:
 	uORB::SubscriptionCallbackWorkItem _topic;
-#if defined(CONFIG_MODULES_KTY_CONTROL)
+#if defined(CONFIG_ARCH_BOARD_PX4_SITL) && defined(CONFIG_MODULES_KTY_CONTROL)
 	const bool _stop_only;
 #endif
 	actuator_motors_s _data{};

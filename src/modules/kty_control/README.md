@@ -13,6 +13,13 @@ on ground recheck neutral after changing modes. Ground launch uses the MAX
 on a bench or a restrained aircraft. In flight center brakes and holds Z.
 Position adds body-relative horizontal velocity, braking and hold.
 
+For a spring-centred throttle that should command zero climb when released,
+map each desired manual height slot to Altitude (COM_FLTMODEn=1), and the
+GPS-assisted slot to Position (2). Check the active slot while disarmed.
+Changing a switch assignment is not a calibration or a change to Commander
+fallback: Stabilized (8) remains direct thrust. The Gazebo-only STOP test
+selector is not part of the H743 mixer.
+
 BLOCKED for flight. Invalid or overdue control samples, loss of required
 navigation or Commander failsafe can still revoke all motors in flight,
 before a safe lower mode takes over. No automatic restart after revocation.
