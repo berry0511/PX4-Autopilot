@@ -7,8 +7,8 @@
 #include "PvtLever.hpp"
 #include "PositionTrack.hpp"
 #include "NavigationErrors.hpp"
-#if defined(CONFIG_ARCH_BOARD_PX4_SITL)
 #include "NavigationOutput.hpp"
+#if defined(CONFIG_ARCH_BOARD_PX4_SITL)
 #include <uORB/topics/kty_imu.h>
 #include <uORB/topics/kty_estimator_receipt.h>
 #include <uORB/topics/kty_flight_state.h>
@@ -46,11 +46,12 @@ public:
 	{
 #if defined(CONFIG_ARCH_BOARD_PX4_SITL)
 		perf_free(_caught);
-		delete _output;
 #endif
+		delete _output;
 		delete _errors;
 		delete _mid;
 		delete _history;
+		perf_free(_epochs);
 		perf_free(_tracking);
 		perf_free(_accepted);
 		perf_free(_invalid);
@@ -79,6 +80,8 @@ public:
 
 		const bool gazebo = vehicle || (argc == 2 && strcmp(argv[1], "-g") == 0);
 		const bool output = gazebo || (argc == 2 && strcmp(argv[1], "-n") == 0);
+#elif defined(CONFIG_ARCH_BOARD_MICOAIR_H743_V2)
+		const bool output = argc == 2 && strcmp(argv[1], "-b") == 0;
 #else
 		constexpr bool output = false;
 #endif
@@ -202,7 +205,16 @@ public:
 					}
 				}
 
-#if defined(CONFIG_ARCH_BOARD_PX4_SITL)
+#if defined(CONFIG_ARCH_BOARD_MICOAIR_H743_V2)
+				if (output) {
+					instance->_output = new kty::NavigationOutput(true);
+
+					if (!instance->_output) {
+						delete instance;
+						return PX4_ERROR;
+					}
+				}
+#elif defined(CONFIG_ARCH_BOARD_PX4_SITL)
 				if (output) {
 					instance->_output = new kty::NavigationOutput(vehicle);
 					const char *flight = std::getenv("PX4_KTY_X500_FLIGHT");
@@ -250,7 +262,7 @@ public:
 		PX4_INFO("PVT flight reports: %u fresh, %u airborne", _flight_reports.load(), _air_reports.load());
 		PX4_INFO("vehicle probe: %s", _output && _output->vehicle_enabled ? "on (stop only)" : "off");
 #else
-		PX4_INFO("diagnostic only; no vehicle output");
+		PX4_INFO("bench navigation publisher: %s", _output ? "enabled" : "disabled");
 #endif
 		PX4_INFO("TD4 base %.3f", (double)_gain);
 		PX4_INFO("gyro history: %s", _history ? "enabled" : "off");
@@ -262,6 +274,7 @@ public:
 			PX4_INFO("NAV gains %.3f %.3f %.3f %.3f", (double)g.z_s, (double)g.z_v, (double)g.xy_s, (double)g.xy_v);
 		}
 
+		perf_print_counter(_epochs);
 		perf_print_counter(_tracking);
 		perf_print_counter(_accepted);
 		perf_print_counter(_invalid);
@@ -273,6 +286,9 @@ public:
 		PRINT_MODULE_USAGE_NAME("kty_estimator", "estimator");
 		PRINT_MODULE_USAGE_COMMAND("start");
 		PRINT_MODULE_USAGE_PARAM_FLAG('d', "Probe PVT, DAO and gyro history", true);
+#if defined(CONFIG_ARCH_BOARD_MICOAIR_H743_V2)
+		PRINT_MODULE_USAGE_PARAM_FLAG('b', "H743 bench: publish KTY navigation; no actuator authority", true);
+#endif
 		PRINT_MODULE_USAGE_PARAM_FLAG('f', "Ground diagnostics with continuous PVT feedback, no publication", true);
 #if defined(CONFIG_ARCH_BOARD_PX4_SITL)
 		PRINT_MODULE_USAGE_PARAM_FLAG('v', "x500 STOP/FLIGHT SITL: mirror KTY navigation to vehicle topics", true);
@@ -783,6 +799,7 @@ private:
 			}
 
 #endif
+			perf_count(_epochs);
 			_frames = {};
 
 			if (_history) {
@@ -1047,13 +1064,11 @@ private:
 
 	void resetPrediction()
 	{
-#if defined(CONFIG_ARCH_BOARD_PX4_SITL)
 		if (_output) {
 			_output->interrupted = true;
 			_output->last_heading_aid = 0;
 		}
 
-#endif
 		_prediction = {};
 
 		if (_errors) {
@@ -1065,6 +1080,11 @@ private:
 	{
 		const auto &slot = _positions[i];
 		const auto &arm = _arms[i];
+#if defined(CONFIG_ARCH_BOARD_MICOAIR_H743_V2)
+		if (_output && (!slot.receipt || hrt_elapsed_time(&slot.receipt) > 250000)) {
+			return false;
+		}
+#endif
 		return slot.result.available && slot.state.last && (!arm.configured() || (arm.ready && arm.stamp == slot.state.last));
 	}
 
@@ -1257,7 +1277,18 @@ private:
 			}
 
 			observePrediction(sample, dt, group);
-#if defined(CONFIG_ARCH_BOARD_PX4_SITL)
+#if defined(CONFIG_ARCH_BOARD_MICOAIR_H743_V2)
+			if (_output) {
+				const auto now = hrt_absolute_time();
+				const int selected = _frames.selection.selected;
+				const auto mag = selected >= 0 && selected < 3 ? _fields.slots[selected].sample.timestamp_sample : 0;
+				const bool heading = tilt_valid && _frames.magnetic_seeded && mag && now >= mag && now - mag <= 250000
+						     && _frames.health > 0.f && now >= sample && now - sample <= 2500;
+				_output->heading_aided = heading;
+				_output->update(now, sample, _epoch, _frames.attitude(_alignment * integral),
+						_prediction, *_errors, heading, &imu);
+			}
+#elif defined(CONFIG_ARCH_BOARD_PX4_SITL)
 
 			if (_output) {
 				// Only a completed heading scan can renew the diagnostic propagation window.
@@ -1434,14 +1465,15 @@ private:
 	static constexpr uint16_t tilt_aligned = 20000; // Heading still pending, not MS_Ready.
 	uint16_t _initialization{};
 	kty::TrackingDifferentiator _acc{}, _gyro{}, _acc_change{};
+	perf_counter_t _epochs{perf_alloc(PC_COUNT, "kty: IMU epochs")};
 	perf_counter_t _tracking{perf_alloc(PC_COUNT, "kty: nominal TD4")};
 	kty::GyroHistory *_history{};
 	uint32_t _last_gyro_dt_us{};
 	matrix::Quatf _q{};
 	vehicle_imu_s _last{};
 	bool _feedback{};
-#if defined(CONFIG_ARCH_BOARD_PX4_SITL)
 	kty::NavigationOutput *_output{};
+#if defined(CONFIG_ARCH_BOARD_PX4_SITL)
 	bool buffered() const { return _output && _output->vehicle_enabled; }
 	bool _backlog{};
 	bool _have_sequence{};

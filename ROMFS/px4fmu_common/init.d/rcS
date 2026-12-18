@@ -273,6 +273,7 @@ else
 	#
 	# Optional board defaults: rc.board_defaults
 	#
+	set KTY_BENCH no
 	set BOARD_RC_DEFAULTS ${R}etc/init.d/rc.board_defaults
 	if [ -f $BOARD_RC_DEFAULTS ]
 	then

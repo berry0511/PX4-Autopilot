@@ -25,3 +25,14 @@ param set-default MSP_OSD_CONFIG 202
 param set-default CA_AIRFRAME 0
 param set-default CA_ROTOR_COUNT 4
 param set-default CBRK_SUPPLY_CHK 894281
+
+# KTY bench: receive only. GPS1 ttyS2 serial 5 | (2 << 3) | (0xae << 16)
+param set-default GPS_1_CONFIG 201
+param set-default GPS_1_PROTOCOL 7
+param set-default SER_GPS1_BAUD 460800
+param set-default KTY_PVT_STD_ID 11403285
+param set-default GPS_DUMP_COMM 1
+param set-default SDLOG_MODE 2
+param set-default SDLOG_BACKEND 1
+param set-default IMU_INTEG_RATE 800
+set KTY_BENCH yes

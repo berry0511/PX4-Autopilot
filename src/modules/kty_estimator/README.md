@@ -1,6 +1,9 @@
-# kty_estimator: manual IMU diagnostics only
+# kty_estimator: IMU diagnostics and bench navigation
 
-The KTY targets exclude EKF2, ATT and LPE. No navigation estimate or fallback.
+The KTY targets exclude EKF2, ATT and LPE. No fallback. H743-v2 multicopter
+bench startup invokes -b, publishing KTY navigation with fresh magnetic aid.
+Horizontal and vertical validity require qualified PVT. No Gazebo adapter or
+SITL accuracy proxy is used on the board. See Tools/kty/N10.md.
 Do not fly. Keep the native land detector. Accept only the selected device pair;
 restart gyro-only relative rotation on gaps, clipping, calibration or source changes.
 

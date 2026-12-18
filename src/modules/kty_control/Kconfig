@@ -3,4 +3,4 @@ menuconfig MODULES_KTY_CONTROL
 	depends on MODULES_KTY_ESTIMATOR
 	default n
 	---help---
-		SITL shadow by default; opt-in native x500 takeoff and hold.
+		H743-v2 bench only. SITL shadow by default; opt-in native x500 takeoff and hold.

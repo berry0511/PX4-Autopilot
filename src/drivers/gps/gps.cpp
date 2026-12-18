@@ -81,6 +81,7 @@
 #include "devices/src/ubx.h"
 #ifdef KTY_UBX_BASELINE
 #include "KtyUbx.hpp"
+#include "KtyN10Driver.hpp"
 #endif
 
 #ifdef __PX4_LINUX
@@ -104,6 +105,9 @@ enum class gps_driver_mode_t {
 	EMLIDREACH,
 	FEMTOMES,
 	NMEA,
+#ifdef KTY_UBX_BASELINE
+	N10,
+#endif
 };
 
 enum class gps_dump_comm_mode_t : int32_t {
@@ -403,6 +407,9 @@ GPS::GPS(const char *path, gps_driver_mode_t mode, GPSHelper::Interface interfac
 
 		switch (protocol) {
 		case 1: _mode = gps_driver_mode_t::UBX; break;
+#ifdef KTY_UBX_BASELINE
+		case 7: _mode = gps_driver_mode_t::N10; break;
+#endif
 #ifndef CONSTRAINED_FLASH
 
 		case 2: _mode = gps_driver_mode_t::MTK; break;
@@ -538,7 +545,12 @@ int GPS::pollOrRead(uint8_t *buf, size_t buf_length, int timeout)
 	const int max_timeout = 50;
 	int timeout_adjusted = math::min(max_timeout, timeout);
 
-	handleInjectDataTopic();
+#ifdef KTY_UBX_BASELINE
+	if (_mode != gps_driver_mode_t::N10)
+#endif
+	{
+		handleInjectDataTopic();
+	}
 
 	if (_interface == GPSHelper::Interface::UART) {
 		ret = _uart.readAtLeast(buf, buf_length, math::min(character_count, buf_length), timeout_adjusted);
@@ -1031,6 +1043,12 @@ GPS::run()
 		}
 
 		switch (_mode) {
+#ifdef KTY_UBX_BASELINE
+		case gps_driver_mode_t::N10:
+			_helper = new kty::N10Driver(&GPS::callback, this, _sensor_gps, _baseline);
+			set_device_type(DRV_GPS_DEVTYPE_N10);
+			break;
+#endif
 		case gps_driver_mode_t::None:
 			_mode = gps_driver_mode_t::UBX;
 
@@ -1170,7 +1188,7 @@ GPS::run()
 			}
 
 #ifdef KTY_UBX_BASELINE
-			if (_mode == gps_driver_mode_t::UBX) {
+			if (_mode == gps_driver_mode_t::UBX || _mode == gps_driver_mode_t::N10) {
 				_baseline.begin(get_device_id(), hrt_absolute_time());
 			}
 
@@ -1198,6 +1216,9 @@ GPS::run()
 				healthy_timeout += TIMEOUT_DUMP_ADD;
 			}
 
+#ifdef KTY_UBX_BASELINE
+			if (_mode == gps_driver_mode_t::N10) { healthy_timeout = TIMEOUT_5HZ; }
+#endif
 			PX4_INFO("GPS device configured @ %u baud", _baudrate);
 
 			while ((helper_ret = _helper->receive(receive_timeout)) > 0 && !should_exit()) {
@@ -1349,6 +1370,11 @@ GPS::print_status()
 
 	// GPS Mode
 	switch (_mode) {
+#ifdef KTY_UBX_BASELINE
+	case gps_driver_mode_t::N10:
+		PX4_INFO("protocol: N10 (passive)");
+		break;
+#endif
 	case gps_driver_mode_t::UBX:
 		PX4_INFO("protocol: UBX");
 		break;
@@ -1431,7 +1457,7 @@ GPS::reset_if_scheduled()
 		int res = _helper->reset(restart_type);
 
 #ifdef KTY_UBX_BASELINE
-		if (_mode == gps_driver_mode_t::UBX) {
+		if (_mode == gps_driver_mode_t::UBX || _mode == gps_driver_mode_t::N10) {
 			_baseline.begin(get_device_id(), hrt_absolute_time());
 		}
 
