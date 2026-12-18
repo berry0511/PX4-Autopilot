@@ -99,7 +99,8 @@ int main()
 		kty::QuadRateLoop::Trace trace{};
 		assert(modes.step(kty::BenchModes::Mode::Stabilized, {1., -1., 1., -.81}, {}, in, 0., trace, true));
 
-		if (trace.allocation_time == in.time_us) {
+		if (i) {
+			assert(trace.allocation_time == in.time_us - (i % 2 ? 0 : 1250));
 			for (auto r : trace.allocation.rotor) { assert(r == 10.); }
 
 			assert(trace.allocation.realized.norm() == 0. && trace.allocation.collective == 0.);

@@ -127,8 +127,12 @@ private:
 		}
 
 		if (s.stopped || s.idle) {
-			_held = {};
 			_flight = {};
+		}
+
+		if (s.stopped) {
+			_held = {};
+			_stamp = 0;
 		}
 
 		const bool airborne = _detect ? _flight.flags().airborne : s.airborne;
