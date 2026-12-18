@@ -19,6 +19,8 @@ static void fly(double hover, bool position, bool descend)
 	sample.cosine = 1.;
 	double z{}, speed{}, drive{}, held{}, drift{}, upper{};
 	constexpr double dt = 1. / 800.;
+	// Keep the original pre-transition window for uninterrupted holds.
+	const int hold_tick = descend ? 16000 : 12000;
 	int up = -1;
 	for (int tick = 0; tick < 20800; ++tick) {
 		sample.time_us += 1250;
@@ -38,8 +40,8 @@ static void fly(double hover, bool position, bool descend)
 		if (up >= 0) { assert(trace.flight.airborne); }
 		if (tick == 9300 && translate) { assert(trace.horizontal.velocity(1) > 39.); }
 		if (tick == 12000) { upper = z; }
-		if (tick == 16000) { held = z; }
-		if (tick > 16000) { drift = fmax(drift, fabs(z - held)); }
+		if (tick == hold_tick) { held = z; }
+		if (tick > hold_tick) { drift = fmax(drift, fabs(z - held)); }
 		z += speed * dt + .5 * dt * dt * accel;
 		speed += dt * accel;
 		drive += dt / .07 * (trace.allocation.collective - drive);
