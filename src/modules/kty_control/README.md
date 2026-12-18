@@ -1,6 +1,25 @@
 # KTY control reference kernels
 
-H743-v2 uses KtyBench.cpp, an arming-independent observer fixture with no actuator interface. See Tools/kty/N10.md. The x500 SITL entry is separate.
+**H743-v2 can spin real motors. Propellers OFF. Not flight qualified.**
+KtyBench publishes actuator_motors and vehicle_thrust_setpoint. Commander
+retains arming and hardware safety authority; the independent unarmed PX4
+actuator test is unchanged. Only direct RC Stabilized is connected. Require
+a healthy disarmed low-throttle observation followed by a new armed low
+RC sample. No automatic restart after loss of authority. Altitude and
+Position remain numerical checks only: no floor-ramp on real hardware.
+Changing to an unsupported mode, invalid data or a timing fault can stop
+all motors, including in air. Do not fly. No implicit mode fallback.
+
+Board setup: SYS_AUTOSTART 4001, SBUS or CRSF, DShot TIM0 -4, DSHOT_MIN <= 0.055, no 3D or reverse, no duplicate functions; CH1..4 = 103,102,104,101. FR/RL CCW, FL/RR CW, nonreversible, THR_MDL_FAC=0. Same yaw
+basis and logical order as x500; output functions map to pins once.
+Reconfirm assignments and direction before a physical test. This symmetric
+4X kernel does not identify CG or compensate unequal lever lengths.
+No new tuning parameters. On the ground yaw tracking follows measurement.
+Use the MAX detector with measured earth-up acceleration in Stabilized;
+publish achieved collective to land_detector, not an arming decision.
+Fresh complete allocations only (2500 us); 10 ms stale sample watchdog
+checked when the output driver runs, not a hardware timeout guarantee.
+NaN commands STOP, zero is idle. Keep disarmed for Tools/kty/N10.md.
 
 ### H743 paired IMU path
 

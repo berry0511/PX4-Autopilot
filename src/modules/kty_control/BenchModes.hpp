@@ -19,7 +19,7 @@ public:
 	void clear() { _started = false; }
 
 	bool step(Mode mode, const Pilot &pilot, const Nav &nav, QuadRateLoop::Sample s, double yaw,
-		  QuadRateLoop::Trace &trace)
+		  QuadRateLoop::Trace &trace, bool board = false)
 	{
 		const bool z = mode != Mode::Stabilized;
 		const bool xy = mode == Mode::Position;
@@ -32,7 +32,8 @@ public:
 		}
 
 		if (!_started || mode != _mode) {
-			if (s.airborne || !_loop.reset(true, z, xy)) {
+			if (s.airborne || !_loop.reset(true, z, xy, board && !z,
+						       board ? QuadAllocation::Spin::X500 : QuadAllocation::Spin::Reference)) {
 				clear();
 				return false;
 			}
@@ -47,7 +48,7 @@ public:
 		t.gain_scale = 1.;
 		t.yaw = yaw;
 		t.yaw_command = fabs(pilot.yaw) > .05 ? AngleTracker::YawCommand::Rate : AngleTracker::YawCommand::Lock;
-		t.angles = {pilot.roll * M_PI / 6., -pilot.pitch * M_PI / 6., -pilot.yaw * M_PI / 2.};
+		t.angles = {pilot.roll * M_PI / 6., pilot.pitch * M_PI / 6., -pilot.yaw * M_PI / 2.};
 		t.throttle = (pilot.throttle + 1.) * 50.;
 		t.pre_rp = t.pre_yaw = s.airborne;
 		HeightControl::Input height{};

@@ -1,4 +1,10 @@
 #include "BenchGrid.hpp"
+#include "MotorSession.hpp"
+#include "X500Shadow.hpp"
+#include <uORB/topics/vehicle_thrust_setpoint.h>
+#include <uORB/topics/input_rc.h>
+#include <uORB/topics/parameter_update.h>
+#include <parameters/param.h>
 #include <px4_platform_common/module.h>
 #include <px4_platform_common/px4_work_queue/ScheduledWorkItem.hpp>
 #include <drivers/drv_hrt.h>
@@ -9,7 +15,7 @@
 #include <uORB/topics/vehicle_status.h>
 #include <uORB/topics/debug_array.h>
 
-// H743 bench-only entry. No actuator, thrust, torque or arming publisher.
+// H743 Quad X. Commander owns arming. Only stabilized RC drives the motors.
 class KtyBench final : public ModuleBase, public px4::ScheduledWorkItem
 {
 public:
@@ -50,16 +56,94 @@ public:
 
 	int print_status() override
 	{
-		PX4_INFO("H743 bench only; no motors. ESO samples %u, status %u", unsigned(_count.load()), unsigned(_status.load()));
+		PX4_INFO("H743 Quad X; stabilized RC output. ESO samples %u, status %u", unsigned(_count.load()), unsigned(_status.load()));
 		PX4_INFO("rejected tuples %u, timing %u", _rejected.load(), _timing.load());
+		PX4_INFO("motor frames %u, revocations %u", _frames.load(), _revoked.load());
 		return PX4_OK;
 	}
 
 private:
 	using Modes = kty::BenchModes;
 
+	// Read only at startup or on parameter changes, not at sensor rate.
+	static bool quadConfigured()
+	{
+		const struct { const char *name; int32_t value; } expected[] {
+			{"SYS_AUTOSTART", 4001}, {"CA_ROTOR_COUNT", 4}, {"CA_AIRFRAME", 0},
+			{"PWM_MAIN_REV", 0}, {"PWM_MAIN_TIM0", -4}, {"DSHOT_3D_ENABLE", 0},
+			{"PWM_MAIN_FUNC1", 103}, {"PWM_MAIN_FUNC2", 102}, {"PWM_MAIN_FUNC3", 104},
+			{"PWM_MAIN_FUNC4", 101}, {"PWM_MAIN_FUNC5", 0}, {"PWM_MAIN_FUNC6", 0},
+			{"PWM_MAIN_FUNC7", 0}, {"PWM_MAIN_FUNC8", 0}, {"PWM_MAIN_FUNC9", 0}, {"PWM_MAIN_FUNC10", 0}
+		};
+
+		for (auto &item : expected) {
+			int32_t actual{};
+			if (param_get(param_find(item.name), &actual) != PX4_OK || actual != item.value) { return false; }
+		}
+
+		float factor{}, minimum{};
+		return param_get(param_find("THR_MDL_FAC"), &factor) == PX4_OK && fabsf(factor) <= FLT_EPSILON
+		       && param_get(param_find("DSHOT_MIN"), &minimum) == PX4_OK && minimum >= 0.f && minimum <= .055f;
+	}
+
+	void stop(uint64_t now)
+	{
+		if (_driving) { _revoked.fetch_add(1); }
+
+		_driving = false;
+		_sent = 0;
+		actuator_motors_s off{};
+		off.timestamp = now;
+		for (float &c : off.control) { c = NAN; }
+
+		_motors.publish(off);
+		vehicle_thrust_setpoint_s zero{};
+		zero.timestamp = now;
+		_thrust.publish(zero);
+	}
+
+	void output(unsigned code, uint64_t now)
+	{
+		if (code || _trace.flight.crash || (_driving && now - _sent > 10000)) {
+			_session.revoke();
+		}
+
+		if (!_session.epoch) {
+			stop(now);
+			return;
+		}
+
+		const auto sample = _trace.allocation_time;
+		// 800 Hz observer / 400 Hz allocation. No history backfill.
+		if (!sample || sample < _first_live || sample <= _sent || sample > now
+		    || now - sample > kty::BenchGrid::max_age) {
+			if (!_driving) { stop(now); }
+
+			return;
+		}
+
+		actuator_motors_s frame{};
+		vehicle_thrust_setpoint_s thrust{};
+		thrust.timestamp = now;
+		thrust.timestamp_sample = sample;
+		thrust.xyz[2] = -static_cast<float>(_trace.allocation.collective * .01);
+
+		if (!kty::x500Shadow(_trace.allocation, sample, now, frame)
+		    || !_thrust.publish(thrust) || !_motors.publish(frame)) {
+			_session.revoke();
+			stop(now);
+			return;
+		}
+
+		_sent = sample;
+		_driving = true;
+		_frames.fetch_add(1);
+	}
+
 	void clear()
 	{
+		_session.revoke();
+		_trace = {};
 		_grid.clear();
 		_active = false;
 		_modes.clear();
@@ -69,12 +153,19 @@ private:
 	{
 		if (should_exit()) {
 			_history.unregisterCallback();
+			stop(hrt_absolute_time());
 			ScheduleClear();
 			exit_and_cleanup(desc);
 			return;
 		}
 
-		ScheduleDelayed(20000);
+		ScheduleDelayed(5000);
+		parameter_update_s update{};
+
+		if (_params.update(&update) || !_checked) {
+			_configured = quadConfigured();
+			_checked = true;
+		}
 		unsigned code = 1;
 
 		// Coalesced callbacks can leave the oldest entry permanently behind.
@@ -116,6 +207,8 @@ private:
 		_status.store(code);
 		const uint64_t now = hrt_absolute_time();
 
+		output(code, now);
+
 		if (now - _log >= 1000000) {
 			_log = now;
 			debug_array_s d{};
@@ -132,6 +225,8 @@ private:
 			d.data[12] = float(_pilot_rejects);
 			d.data[13] = float(_pair_rejects);
 			d.data[14] = float(_queue_gaps);
+			d.data[19] = float(_frames.load());
+			d.data[20] = float(_revoked.load());
 
 			for (unsigned i = 0; i < 4; ++i) { d.data[15 + i] = float(_grid_faults[i]); }
 
@@ -204,10 +299,31 @@ private:
 		if (_mode != Modes::Mode::Stabilized && !nav.z) { return 10; }
 		if (_mode == Modes::Mode::Position && !nav.xy) { return 11; }
 
-		const Modes::Pilot pilot{m.roll, m.pitch, m.yaw, m.throttle};
+		Modes::Pilot pilot{m.roll, m.pitch, m.yaw, m.throttle};
 
 		if (!(fabs(pilot.roll) <= 1. && fabs(pilot.pitch) <= 1. && fabs(pilot.yaw) <= 1.
 		      && fabs(pilot.throttle) <= 1.)) { return 4; }
+
+		actuator_armed_s armed{};
+		_armed.copy(&armed);
+		const bool had_epoch = _session.epoch != 0;
+		input_rc_s rc{};
+		_receiver.copy(&rc);
+		const bool receiver = !rc.rc_failsafe && !rc.rc_lost && rc.channel_count >= 4
+				      && (rc.input_source == input_rc_s::RC_INPUT_SOURCE_PX4FMU_SBUS
+					  || rc.input_source == input_rc_s::RC_INPUT_SOURCE_PX4FMU_CRSF)
+				      && rc.timestamp_last_signal >= m.timestamp_sample && now - rc.timestamp_last_signal <= 250000;
+
+		if (!receiver || !_configured || _source != rc.input_source) {
+			_session.revoke();
+			_source = rc.input_source;
+		}
+
+		const bool drive = receiver && _configured && _session.allow(now, v, armed, m);
+
+		if (!had_epoch && drive) { _first_live = now; }
+
+		if (!drive && _mode == Modes::Mode::Stabilized) { pilot = {0., 0., 0., -1.}; }
 
 		return _grid.push(imu, _h.accel_end, {q, nav}, now, [&](const kty::BenchGrid::Bin &bin) {
 			return observe(bin, pilot);
@@ -222,12 +338,14 @@ private:
 		const double yaw = 2. * atan2(aligned(3), aligned(0));
 		kty::QuadRateLoop::Sample s{};
 		s.time_us = bin.end;
+		s.stopped = _mode == Modes::Mode::Stabilized && (!_session.epoch || bin.end < _first_live);
 		s.tilt = matrix::Quatd{matrix::Euler<double>{0., 0., -yaw}} * aligned;
+		s.idle = _mode == Modes::Mode::Stabilized && !s.stopped && pilot.throttle < static_cast<double>(-.8f);
 		s.cosine = 1. - 2. * (q(1) * q(1) + q(2) * q(2));
 		s.gyro = matrix::Vector3d{bin.angle(0), -bin.angle(1), -bin.angle(2)} * 800.;
 		const auto &dv = bin.velocity;
 		s.up_acceleration = (-800. * q.rotateVector(dv)(2) - 9.80665) * 100.;
-		if (!_modes.step(_mode, pilot, bin.pose.nav, s, yaw, _trace)) { return false; }
+		if (!_modes.step(_mode, pilot, bin.pose.nav, s, yaw, _trace, true)) { return false; }
 
 		_count.fetch_add(1);
 		_last_bin = bin.end;
@@ -235,6 +353,17 @@ private:
 		return true;
 	}
 
+	kty::MotorSession _session{};
+	uORB::Subscription _receiver{ORB_ID(input_rc)};
+	uORB::Subscription _params{ORB_ID(parameter_update)};
+	bool _configured{}, _checked{};
+	uint8_t _source{};
+	uORB::Subscription _armed{ORB_ID(actuator_armed)};
+	uORB::Publication<actuator_motors_s> _motors{ORB_ID(actuator_motors)};
+	uORB::Publication<vehicle_thrust_setpoint_s> _thrust{ORB_ID(vehicle_thrust_setpoint)};
+	px4::atomic<unsigned> _frames{0}, _revoked{0};
+	uint64_t _sent{}, _first_live{};
+	bool _driving{};
 	kty::BenchGrid _grid{};
 	uint64_t _last_bin{};
 	bool _active{}, _have_generation{};

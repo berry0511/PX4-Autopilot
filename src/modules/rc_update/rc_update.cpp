@@ -461,6 +461,12 @@ void RCUpdate::Run()
 		 * some RC systems glitch after a reboot, we should ignore the first 100ms of regained signal
 		 * as the glitch might be interpreted as a commanded stick action or a flight mode switch
 		 */
+#if defined(CONFIG_ARCH_BOARD_MICOAIR_H743_V2) && defined(CONFIG_MODULES_KTY_CONTROL)
+		// RCUpdate labels its entire input as SOURCE_RC. Do not allow a
+		// forwarded RC override to masquerade as the H743 receiver.
+		signal_lost |= input_rc.input_source != input_rc_s::RC_INPUT_SOURCE_PX4FMU_SBUS
+			       && input_rc.input_source != input_rc_s::RC_INPUT_SOURCE_PX4FMU_CRSF;
+#endif
 		_rc_signal_lost_hysteresis.set_hysteresis_time_from(true, 100_ms);
 		_rc_signal_lost_hysteresis.set_state_and_update(signal_lost, hrt_absolute_time());
 

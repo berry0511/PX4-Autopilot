@@ -451,7 +451,12 @@ bool MixingOutput::update()
 	}
 
 	if (_has_backup_schedule) {
+#if defined(CONFIG_ARCH_BOARD_MICOAIR_H743_V2) && defined(CONFIG_MODULES_KTY_CONTROL)
+		// Service the motor command expiry even if the KTY publisher dies.
+		_interface.ScheduleDelayed(5_ms);
+#else
 		_interface.ScheduleDelayed(50_ms);
+#endif
 	}
 
 	// check for actuator test

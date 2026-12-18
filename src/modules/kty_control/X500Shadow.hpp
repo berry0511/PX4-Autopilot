@@ -5,7 +5,7 @@
 
 namespace kty
 {
-// Pure x500 mapping. Caller owns publication and arming gates.
+// PX4 4001 order shared by x500 and the H743 Quad X. Caller owns publication and arming gates.
 inline bool x500Shadow(const QuadAllocation &allocation, uint64_t sample, uint64_t now, actuator_motors_s &frame)
 {
 	frame = {};
@@ -24,7 +24,7 @@ inline bool x500Shadow(const QuadAllocation &allocation, uint64_t sample, uint64
 		}
 	}
 
-	// FLU: MAX FL, RL, RR, FR -> Gazebo FR, RL, FL, RR.
+	// FLU: MAX FL, RL, RR, FR -> logical FR, RL, FL, RR.
 	// Map the MAX idle floor to the configured ESC minimum, not a second idle offset.
 	constexpr int order[]{3, 1, 0, 2};
 

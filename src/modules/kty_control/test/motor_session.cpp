@@ -1,0 +1,110 @@
+#include "../MotorSession.hpp"
+#include "../X500Shadow.hpp"
+#include "../BenchModes.hpp"
+#include <cassert>
+#include <cstdio>
+
+int main()
+{
+	using V = vehicle_status_s;
+	using M = manual_control_setpoint_s;
+	constexpr uint64_t t = 1000000;
+	V v{};
+	v.timestamp = t;
+	v.vehicle_type = V::VEHICLE_TYPE_ROTARY_WING;
+	v.pre_flight_checks_pass = true;
+	v.nav_state = V::NAVIGATION_STATE_STAB;
+	v.arming_state = V::ARMING_STATE_DISARMED;
+	M m{};
+	m.valid = true;
+	m.data_source = M::SOURCE_RC;
+	m.throttle = -1.f;
+	m.timestamp_sample = t;
+	actuator_armed_s a{};
+	a.timestamp = t;
+	kty::MotorSession session{};
+	assert(!session.allow(t, v, a, m) && session.ready);
+	v.arming_state = V::ARMING_STATE_ARMED;
+	v.armed_time = v.timestamp = a.timestamp = t + 1;
+	a.armed = true;
+	assert(!session.allow(t + 1, v, a, m));
+	m.timestamp_sample = t + 2;
+	auto high = session;
+	m.throttle = .1f;
+	assert(!high.allow(t + 2, v, a, m));
+	m.throttle = -1.f;
+	assert(!high.allow(t + 2, v, a, m));
+	assert(session.allow(t + 2, v, a, m));
+	m.throttle = 0.f;
+	assert(session.allow(t + 250002, v, a, m));
+
+	for (int i = 0; i < 19; ++i) {
+		auto s = session;
+		auto status = v;
+		auto arm = a;
+		auto rc = m;
+		switch (i) {
+		case 0: arm.kill = true; break;
+		case 1: arm.lockdown = true; break;
+		case 2: arm.termination = true; break;
+		case 3: arm.in_esc_calibration_mode = true; break;
+		case 4: arm.armed = false; break;
+		case 5: status.failsafe = true; break;
+		case 6: status.nav_state = V::NAVIGATION_STATE_ALTCTL; break;
+		case 7: status.nav_state = V::NAVIGATION_STATE_POSCTL; break;
+		case 8: status.armed_time--; break;
+		case 9: status.timestamp = 1; break;
+		case 10: arm.timestamp = 1; break;
+		case 11: rc.valid = false; break;
+		case 12: rc.timestamp_sample--; break;
+		case 13: rc.throttle = NAN; break;
+		case 14: rc.data_source = M::SOURCE_MAVLINK_0; break;
+		case 15: status.hil_state = V::HIL_STATE_ON; break;
+		case 16: status.rc_calibration_in_progress = true; break;
+		case 17: status.calibration_enabled = true; break;
+		case 18: status.is_vtol = true; break;
+		}
+
+		assert(!s.allow(t + 250002, status, arm, rc));
+		assert(!s.allow(t + 250002, v, a, m));
+	}
+
+	for (int axis = 0; axis < 3; ++axis) {
+		matrix::Vector3d request{};
+		request(axis) = axis == 2 ? -1. : 1.;
+		kty::QuadAllocation q{};
+		assert(kty::QuadAllocation::solve(50., 40., request, q, kty::QuadAllocation::Spin::X500));
+		actuator_motors_s frame{};
+		assert(kty::x500Shadow(q, t, t + 2500, frame));
+		const auto &u = frame.control;
+		// Positive roll: left up. Positive stick pitch: rear up. Positive
+		// clockwise yaw: increase CCW pair. Logical FR,RL,FL,RR.
+		if (axis == 0) { assert(u[1] > u[0] && u[2] > u[3]); }
+		if (axis == 1) { assert(u[1] > u[2] && u[3] > u[0]); }
+		if (axis == 2) { assert(u[0] > u[2] && u[1] > u[3]); }
+		for (unsigned i = 4; i < frame.NUM_CONTROLS; ++i) { assert(std::isnan(u[i])); }
+
+		assert(!kty::x500Shadow(q, t, t + 2501, frame));
+		q.rotor[3] = NAN;
+		assert(!kty::x500Shadow(q, t, t, frame));
+	}
+	kty::BenchModes modes;
+	kty::QuadRateLoop::Sample in{};
+	in.idle = true;
+	in.cosine = cos(.35);
+	in.tilt = matrix::Quatd{matrix::Euler<double>{.35, 0., 0.}};
+
+	for (unsigned i = 0; i < 800; ++i) {
+		in.time_us = t + 1250 * i;
+		kty::QuadRateLoop::Trace trace{};
+		assert(modes.step(kty::BenchModes::Mode::Stabilized, {1., -1., 1., -.81}, {}, in, 0., trace, true));
+
+		if (trace.allocation_time == in.time_us) {
+			for (auto r : trace.allocation.rotor) { assert(r == 10.); }
+
+			assert(trace.allocation.realized.norm() == 0. && trace.allocation.collective == 0.);
+		}
+	}
+	puts("PASS 400 allocations: full stick plus 0.35 rad tilt at idle");
+	puts("PASS post-arm low RC, 19 revocations, no automatic restart, Quad X signs and freshness");
+}

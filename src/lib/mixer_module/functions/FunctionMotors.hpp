@@ -36,6 +36,7 @@
 #include "FunctionProviderBase.hpp"
 
 #include <uORB/topics/actuator_motors.h>
+#include <drivers/drv_hrt.h>
 
 /**
  * Functions: Motor1 ... MotorMax
@@ -69,6 +70,17 @@ public:
 		if (_topic.update(&_data)) {
 			updateValues(_data.reversible_flags, _thrust_factor, _data.control, actuator_motors_s::NUM_CONTROLS);
 		}
+
+#if defined(CONFIG_ARCH_BOARD_MICOAIR_H743_V2) && defined(CONFIG_MODULES_KTY_CONTROL)
+		// The callback can stop while the output driver keeps scheduling.
+		// Invalidate the entire held frame before reading individual channels.
+		if (!_data.timestamp_sample || _data.timestamp_sample > _data.timestamp
+		    || _data.timestamp - _data.timestamp_sample > 2500
+		    || hrt_absolute_time() - _data.timestamp_sample > 10000) {
+			for (float &c : _data.control) { c = NAN; }
+		}
+
+#endif
 	}
 
 	float value(OutputFunction func) override

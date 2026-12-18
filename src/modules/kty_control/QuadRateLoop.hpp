@@ -20,6 +20,8 @@ public:
 		matrix::Quatd tilt{}; // yaw removed, forward rotation for acceleration filtering
 		double up_acceleration{}, cosine{};
 		bool airborne{};
+		bool idle{}; // equal motor minimum, no attitude torque
+		bool stopped{}; // actual output inhibited; do not feed fictitious thrust to ESO
 	};
 
 	struct Target {
@@ -77,7 +79,7 @@ public:
 		_hover = 0.;
 		_due = false;
 		_angle_mode = angle_mode;
-		_ready = (!detect || (height_mode && angle_mode)) && ((!height_mode && !horizontal_mode) || angle_mode)
+		_ready = (!detect || angle_mode) && ((!height_mode && !horizontal_mode) || angle_mode)
 			 && _vertical.reset(800.) && _axes[0].reset({}) && _axes[1].reset({})
 			 && _axes[2].reset(RateObserver::Profile::yaw(800.));
 		return _ready;
@@ -122,6 +124,11 @@ private:
 		    || !(target.throttle >= 0. && std::isfinite(target.throttle))
 		    || !(target.gain_scale > 0. && std::isfinite(target.gain_scale))) {
 			return invalidate();
+		}
+
+		if (s.stopped || s.idle) {
+			_held = {};
+			_flight = {};
 		}
 
 		const bool airborne = _detect ? _flight.flags().airborne : s.airborne;
@@ -199,10 +206,17 @@ private:
 				return invalidate();
 			}
 
-			if (_detect) {
+			if (s.stopped || s.idle) {
+				_held = {};
+
+				if (s.idle && !s.stopped) {
+					for (double &r : _held.rotor) { r = 10.; }
+				}
+
+			} else if (_detect) {
 				const matrix::Vector3d rates{frame.axes[0].rate, frame.axes[1].rate, frame.axes[2].rate};
 
-				if (!_flight.update(_held.collective, frame.vertical.hover, height->acceleration, s.cosine,
+				if (!_flight.update(_held.collective, frame.vertical.hover, height ? height->acceleration : s.up_acceleration, s.cosine,
 						    rates(0), rates(1), rates(2), _tracking.angle_error, (target.rate - rates).norm())) {
 					return invalidate();
 				}
