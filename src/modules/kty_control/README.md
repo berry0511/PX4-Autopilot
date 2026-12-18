@@ -21,7 +21,21 @@ No extrapolation. Both input endpoints and the latest completed result must
 be within 2500 us. One older fully covered bin can advance internal history
 only alongside a fresh result. This is observer replay, not actuator timing.
 An 800 Hz numerical count is not evidence of 800 Hz physical samples.
-No new tuning parameters. Test: test/bench_grid.cpp.
+H743-v2 KTY only: with an 800 Hz integration request, one sample per
+integrator and a gyro period over 1.05 times the accel period, VehicleIMU
+also registers its PX4 accel callback. When the available accel trails by
+more than half its period, wait for the nearer actual sample. No blocking
+sleep, extrapolation or time shift. A new gyro, raw gap or failed callback
+registration bypasses this wait. At 1499/1243 us the ideal endpoint skew
+is at most 621 us rather than 1242 us. Dispatch latency still matters:
+real late input or late bins must be rejected. This changes the H743
+vehicle_imu publication phase as well as the KTY copy. Same-rate IMUs
+do not need the extra wakeup.
+
+For unchanged sticks, rc_update refreshes after 100 ms on the next valid
+advancing RC frame, not on a timer. The original sample timestamp survives
+manual source selection. KtyBench still rejects ages above 250 ms and
+invalid commands. No new tuning parameters. Test: test/bench_grid.cpp.
 
 HeadingTarget.hpp covers only the numeric portion of MAX ctrl_Position.cpp
 787–807 (BodyHeadingXY_AngleLimit). No module startup, mode ownership,

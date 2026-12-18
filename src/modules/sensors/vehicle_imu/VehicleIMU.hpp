@@ -119,7 +119,11 @@ private:
 	// Used to check, save and use learned magnetometer biases
 	uORB::SubscriptionMultiArray<estimator_sensor_bias_s> _estimator_sensor_bias_subs{ORB_ID::estimator_sensor_bias};
 
+#if defined(CONFIG_ARCH_BOARD_MICOAIR_H743_V2) && defined(CONFIG_MODULES_KTY_ESTIMATOR) && defined(CONFIG_MODULES_KTY_CONTROL)
+	uORB::SubscriptionCallbackWorkItem _sensor_accel_sub;
+#else
 	uORB::Subscription _sensor_accel_sub;
+#endif
 	uORB::SubscriptionCallbackWorkItem _sensor_gyro_sub;
 
 	uORB::Subscription _vehicle_control_mode_sub{ORB_ID(vehicle_control_mode)};

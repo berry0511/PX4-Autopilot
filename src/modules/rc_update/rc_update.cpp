@@ -491,8 +491,14 @@ void RCUpdate::Run()
 					}
 				}
 
-				// limit processing if there's no update
-				if (rc_updated || (hrt_elapsed_time(&_last_manual_control_input_publish) > 300_ms)) {
+				// Refresh only on a real, advancing signal after the normal RC validity gates.
+#if defined(CONFIG_ARCH_BOARD_MICOAIR_H743_V2) && defined(CONFIG_MODULES_KTY_ESTIMATOR) && defined(CONFIG_MODULES_KTY_CONTROL)
+				// KTY rejects pilot samples older than 250 ms, even at constant stick position.
+				constexpr hrt_abstime refresh = 100_ms;
+#else
+				constexpr hrt_abstime refresh = 300_ms;
+#endif
+				if (rc_updated || (hrt_elapsed_time(&_last_manual_control_input_publish) > refresh)) {
 					UpdateManualControlInput(input_rc.timestamp_last_signal);
 				}
 

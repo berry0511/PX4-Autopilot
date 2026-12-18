@@ -89,7 +89,22 @@ private:
 			if (code) {
 				clear();
 				_rejected.fetch_add(1);
-				if (code == 8) { _timing.fetch_add(1); }
+				if (code == 8) {
+					_timing.fetch_add(1);
+
+					if (gap) {
+						++_queue_gaps;
+
+					} else {
+						++_grid_faults[unsigned(_grid.fault())];
+					}
+
+				} else if (code == 4) {
+					++_pilot_rejects;
+
+				} else if (code == 2) {
+					++_pair_rejects;
+				}
 			}
 		}
 
@@ -114,6 +129,11 @@ private:
 			d.data[9] = float(_rejected.load());
 			d.data[10] = float(_timing.load());
 			d.data[11] = float(_h.imu.delta_velocity_dt);
+			d.data[12] = float(_pilot_rejects);
+			d.data[13] = float(_pair_rejects);
+			d.data[14] = float(_queue_gaps);
+
+			for (unsigned i = 0; i < 4; ++i) { d.data[15 + i] = float(_grid_faults[i]); }
 
 			if (!code && _active) {
 				for (unsigned i = 0; i < 3; ++i) {
@@ -231,6 +251,7 @@ private:
 	Modes::Mode _mode{};
 	px4::atomic<unsigned> _count{0}, _status{1};
 	uint64_t _log{};
+	uint32_t _pilot_rejects{}, _pair_rejects{}, _queue_gaps{}, _grid_faults[4]{};
 	uint32_t _gyro{}, _accel{};
 	uint8_t _reset{}, _xy{}, _z{};
 };

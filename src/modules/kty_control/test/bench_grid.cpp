@@ -63,8 +63,61 @@ static void check(unsigned gyro, unsigned accel, unsigned phase, bool jitter)
 	printf("PASS gyro=%u accel=%u phase=%u jitter=%d inputs=30000 bins=%u\n", gyro, accel, phase, int(jitter), count);
 }
 
+// Model a faster independent accelerometer: pair at the nearer endpoint,
+// then charge transport and estimator latency, not just conversion time.
+static void check_latency(bool nearest, unsigned latency)
+{
+	Grid grid;
+	Grid::Pose pose{};
+	Imu imu{};
+	constexpr uint64_t origin = 100000000000ULL;
+	uint64_t prev = origin;
+	unsigned count = 0, late = 0;
+	uint64_t first = 0, last = 0;
+
+	for (unsigned i = 1; i <= 53370; ++i) {
+		const uint64_t g = origin + i * 1499ULL;
+		const uint64_t a = origin + (g - origin + (nearest ? 621 : 0)) / 1243 * 1243;
+		imu.timestamp_sample = g;
+		imu.delta_angle_dt = 1499;
+		imu.delta_velocity_dt = a - prev;
+		prev = a;
+		const uint64_t now = std::max(a, g) + latency;
+		const unsigned before = count;
+		const auto code = grid.push(imu, a, pose, now, [&](const Grid::Bin &bin) {
+			assert(bin.end <= std::min(g, a));
+			if (!first) { first = bin.end; }
+			if (nearest && latency <= 600 && last) { assert(bin.end == last + Grid::period); }
+			last = bin.end;
+			++count;
+			return true;
+		});
+
+		if (code) {
+			assert(code == 8 && grid.fault() == Grid::Fault::Deadline);
+			++late;
+
+		} else if (count != before) {
+			assert(now - last <= Grid::max_age);
+		}
+	}
+
+	if (nearest && latency <= 600) {
+		assert(!late && count > 63990 && last - first == (count - 1) * Grid::period);
+
+	} else {
+		assert(late > 0);
+	}
+
+	printf("PASS nearest=%d delay=%u inputs=53370 bins=%u deadline_rejects=%u\n", int(nearest), latency, count, late);
+}
+
 int main()
 {
+	check_latency(false, 300);
+	check_latency(true, 300);
+	check_latency(true, 600);
+	check_latency(true, 950);
 	check(1250, 1250, 0, false);
 	check(1499, 1243, 0, false);
 	check(1499, 1243, 590, true);

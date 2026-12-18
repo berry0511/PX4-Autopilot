@@ -54,7 +54,11 @@ namespace sensors
 VehicleIMU::VehicleIMU(int instance, uint8_t accel_index, uint8_t gyro_index, const px4::wq_config_t &config) :
 	ModuleParams(nullptr),
 	ScheduledWorkItem(MODULE_NAME, config),
+#if defined(CONFIG_ARCH_BOARD_MICOAIR_H743_V2) && defined(CONFIG_MODULES_KTY_ESTIMATOR) && defined(CONFIG_MODULES_KTY_CONTROL)
+	_sensor_accel_sub(this, ORB_ID(sensor_accel), accel_index),
+#else
 	_sensor_accel_sub(ORB_ID(sensor_accel), accel_index),
+#endif
 	_sensor_gyro_sub(this, ORB_ID(sensor_gyro), gyro_index),
 	_instance(instance)
 {
@@ -112,6 +116,9 @@ void VehicleIMU::Stop()
 {
 	// clear all registered callbacks
 	_sensor_gyro_sub.unregisterCallback();
+#if defined(CONFIG_ARCH_BOARD_MICOAIR_H743_V2) && defined(CONFIG_MODULES_KTY_ESTIMATOR) && defined(CONFIG_MODULES_KTY_CONTROL)
+	_sensor_accel_sub.unregisterCallback();
+#endif
 
 	Deinit();
 }
@@ -187,6 +194,9 @@ void VehicleIMU::Run()
 
 	if (!_accel_calibration.enabled() || !_gyro_calibration.enabled()) {
 		_sensor_gyro_sub.unregisterCallback();
+#if defined(CONFIG_ARCH_BOARD_MICOAIR_H743_V2) && defined(CONFIG_MODULES_KTY_ESTIMATOR) && defined(CONFIG_MODULES_KTY_CONTROL)
+		_sensor_accel_sub.unregisterCallback();
+#endif
 		ScheduleDelayed(1_s);
 		return;
 	}
@@ -251,14 +261,25 @@ void VehicleIMU::Run()
 			}
 		}
 
+#if defined(CONFIG_ARCH_BOARD_MICOAIR_H743_V2) && defined(CONFIG_MODULES_KTY_ESTIMATOR) && defined(CONFIG_MODULES_KTY_CONTROL)
+		// Subtract integer timestamps before comparing with a fractional sample period.
+		const auto accel_behind = [this]() {
+			return _gyro_timestamp_sample_last > _accel_timestamp_sample_last
+			       && (_gyro_timestamp_sample_last - _accel_timestamp_sample_last) > 0.5f * _accel_interval_us;
+		};
 
+#else
+		const auto accel_behind = [this]() {
+			return _accel_timestamp_sample_last < (_gyro_timestamp_sample_last - 0.5f * _accel_interval_us);
+		};
+#endif
 		// update accel until integrator ready and caught up to gyro
 		int sensor_accel_sub_updates = 0;
 
 		while (_sensor_accel_sub.updated()
 		       && (sensor_accel_sub_updates < sensor_accel_s::ORB_QUEUE_LENGTH)
 		       && (!_accel_integrator.integral_ready() || !_intervals_configured || _data_gap
-			   || (_accel_timestamp_sample_last < (_gyro_timestamp_sample_last - 0.5f * _accel_interval_us)))
+			   || accel_behind())
 		      ) {
 
 			sensor_accel_sub_updates++;
@@ -280,7 +301,20 @@ void VehicleIMU::Run()
 
 		// publish if both accel & gyro integrators are ready
 		if (_intervals_configured && _accel_integrator.integral_ready() && _gyro_integrator.integral_ready()) {
+#if defined(CONFIG_ARCH_BOARD_MICOAIR_H743_V2) && defined(CONFIG_MODULES_KTY_ESTIMATOR) && defined(CONFIG_MODULES_KTY_CONTROL)
+			// The last complete accel may be almost a full period behind. Keep the
+			// integrals intact until the closer real sample wakes us. Never wait
+			// through another gyro update, a raw gap or a failed registration.
+			if (_sensor_accel_sub.registered() && !_data_gap && !_sensor_gyro_sub.updated() && accel_behind()) {
+				break;
+			}
+#endif
 			if (Publish()) {
+#if defined(CONFIG_ARCH_BOARD_MICOAIR_H743_V2) && defined(CONFIG_MODULES_KTY_ESTIMATOR) && defined(CONFIG_MODULES_KTY_CONTROL)
+				if (_sensor_accel_sub.registered() && _sensor_gyro_sub.updated()) {
+					ScheduleNow();
+				}
+#endif
 				// Drain only complete pairs, within the existing queue-length budget.
 				if (paired && !_data_gap && _gyro_timestamp_sample_last == _accel_timestamp_sample_last
 				    && _sensor_gyro_sub.updated() && _sensor_accel_sub.updated()) {
@@ -780,6 +814,17 @@ void VehicleIMU::UpdateIntegratorConfiguration()
 					_backup_schedule_timeout_us = (n + 1) * gyro_interval_us;
 				}
 
+#if defined(CONFIG_ARCH_BOARD_MICOAIR_H743_V2) && defined(CONFIG_MODULES_KTY_ESTIMATOR) && defined(CONFIG_MODULES_KTY_CONTROL)
+				// A faster, independent accel can complete a pending gyro pair between gyro callbacks.
+				// Leave synchronous and multi-sample configurations on their original schedule.
+				if (_imu_integration_interval_us == 1250 && gyro_integral_samples == 1 && accel_integral_samples == 1
+				    && gyro_interval_us > 1.05f * accel_interval_us) {
+					_sensor_accel_sub.registerCallback();
+
+				} else {
+					_sensor_accel_sub.unregisterCallback();
+				}
+#endif
 				_sensor_gyro_sub.set_required_updates(n);
 				_sensor_gyro_sub.registerCallback();
 

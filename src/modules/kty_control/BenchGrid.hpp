@@ -23,6 +23,8 @@ public:
 		Pose pose{};
 	};
 
+	enum class Fault { Input, Continuity, Coverage, Deadline };
+	Fault fault() const { return _fault; } // Only meaningful on code 8.
 	void clear() { _start = 0; }
 
 	// The first pose anchors interpolation. Discard partial coverage on either
@@ -30,6 +32,7 @@ public:
 	template<typename IMU, typename Consumer>
 	unsigned push(const IMU &imu, uint64_t accel_end, const Pose &pose, uint64_t now, Consumer consume)
 	{
+		_fault = Fault::Input;
 		const uint64_t g = imu.timestamp_sample;
 		const uint64_t a = accel_end;
 		const unsigned gd = imu.delta_angle_dt;
@@ -51,8 +54,13 @@ public:
 		} else {
 			// Exact adjacency on EACH clock. Never smear a skipped interval
 			// over the following bin or double-count an overlapping integral.
-			if (g - gd != _gyro || a - ad != _accel
-			    || !add(imu.delta_angle, g, gd, &pose) || !add(imu.delta_velocity, a, ad, nullptr)) {
+			_fault = Fault::Continuity;
+
+			if (g - gd != _gyro || a - ad != _accel) { return fail(8); }
+
+			_fault = Fault::Coverage;
+
+			if (!add(imu.delta_angle, g, gd, &pose) || !add(imu.delta_velocity, a, ad, nullptr)) {
 				return fail(8);
 			}
 		}
@@ -66,9 +74,13 @@ public:
 		const uint64_t covered = g < a ? g : a;
 		const unsigned due = covered > _start ? (covered - _start) / period : 0;
 
+		_fault = Fault::Deadline;
+
 		if (due && (now - (_start + due * period) > max_age || now - (_start + period) > max_age + period)) {
 			return fail(8);
 		}
+
+		_fault = Fault::Coverage;
 
 		for (unsigned i = 0; i < due; ++i) {
 			auto &bin = _bins[_index];
@@ -142,6 +154,7 @@ private:
 	}
 
 	static constexpr unsigned capacity = 6;
+	Fault _fault{Fault::Input};
 	Bin _bins[capacity]{};
 	Pose _last{};
 	uint64_t _start{}, _gyro{}, _accel{};
