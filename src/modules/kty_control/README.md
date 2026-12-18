@@ -1,4 +1,6 @@
-# KTY control reference kernels\n\nH743-v2 uses KtyBench.cpp, an unarmed observer fixture with no actuator interface. See Tools/kty/N10.md. The x500 SITL entry is separate.
+# KTY control reference kernels
+
+H743-v2 uses KtyBench.cpp, an arming-independent observer fixture with no actuator interface. See Tools/kty/N10.md. The x500 SITL entry is separate.
 
 HeadingTarget.hpp covers only the numeric portion of MAX ctrl_Position.cpp
 787–807 (BodyHeadingXY_AngleLimit). No module startup, mode ownership,

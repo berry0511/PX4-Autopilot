@@ -3,7 +3,7 @@
 
 namespace kty
 {
-// Disarmed pilot-input replay. Computes internal MAX 4X demand, never output channels.
+// Pilot-input replay. Computes internal MAX 4X demand, never output channels.
 class BenchModes
 {
 public:

@@ -126,8 +126,9 @@ private:
 		vehicle_status_s v{};
 		manual_control_setpoint_s m{};
 
+		// Arming alone neither interrupts observer history nor grants actuator authority.
 		if (!_vehicle.copy(&v) || !v.timestamp || v.timestamp > now || now - v.timestamp > 1500000
-		    || v.arming_state != vehicle_status_s::ARMING_STATE_DISARMED || v.failsafe) { return 3; }
+		    || v.failsafe) { return 3; }
 
 		if (!_manual.copy(&m) || !m.valid || !m.timestamp_sample || m.timestamp_sample > now
 		    || now - m.timestamp_sample > 250000) { return 4; }
