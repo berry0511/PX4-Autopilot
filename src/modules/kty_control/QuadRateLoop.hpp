@@ -126,7 +126,9 @@ private:
 			return invalidate();
 		}
 
-		if (s.stopped || s.idle) {
+		const bool ground_idle = s.idle && !_flight.flags().airborne;
+
+		if (s.stopped || ground_idle) {
 			_flight = {};
 		}
 
@@ -210,10 +212,10 @@ private:
 				return invalidate();
 			}
 
-			if (s.stopped || s.idle) {
+			if (s.stopped || ground_idle) {
 				_held = {};
 
-				if (s.idle && !s.stopped) {
+				if (ground_idle && !s.stopped) {
 					for (double &r : _held.rotor) { r = 10.; }
 				}
 

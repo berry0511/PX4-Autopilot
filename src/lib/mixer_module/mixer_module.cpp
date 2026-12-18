@@ -554,6 +554,12 @@ float MixingOutput::output_limit_calc_single(int i, float value) const
 	}
 
 	if (_reverse_output_mask & (1 << i)) {
+#if defined(CONFIG_ARCH_BOARD_MICOAIR_H743_V2) && defined(CONFIG_MODULES_KTY_CONTROL)
+		if (_function_assignment[i] >= OutputFunction::Motor1 && _function_assignment[i] <= OutputFunction::MotorMax) {
+			return _disarmed_value[i];
+		}
+
+#endif
 		value = -1.f * value;
 	}
 

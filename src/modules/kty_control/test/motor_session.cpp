@@ -106,6 +106,19 @@ int main()
 			assert(trace.allocation.realized.norm() == 0. && trace.allocation.collective == 0.);
 		}
 	}
+	modes.clear();
+	in = {};
+	in.cosine = 1.;
+	for (unsigned i = 0; i < 600; ++i) {
+		in.time_us = t + 1250 * i;
+		in.up_acceleration = i < 500 ? 220. : 0.;
+		in.idle = i >= 500;
+		kty::QuadRateLoop::Trace trace{};
+		assert(modes.step(kty::BenchModes::Mode::Stabilized, {0., 0., 0., in.idle ? -1. : 0.}, {}, in, 0., trace, true));
+		if (in.idle) { assert(trace.flight.airborne && trace.flight.pre_rp && trace.flight.pre_yaw); }
+	}
+
+	puts("PASS low stick preserves airborne feedback for 100 simulated ticks");
 	puts("PASS 400 allocations: full stick plus 0.35 rad tilt at idle");
 	puts("PASS post-arm low RC, 19 revocations, no automatic restart, Quad X signs and freshness");
 }
