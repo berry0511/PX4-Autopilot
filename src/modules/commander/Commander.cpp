@@ -667,12 +667,6 @@ transition_result_t Commander::arm(arm_disarm_reason_t calling_reason, bool run_
 		return TRANSITION_NOT_CHANGED;
 	}
 
-#if defined(CONFIG_ARCH_BOARD_MICOAIR_H743_V2) && defined(CONFIG_MODULES_KTY_CONTROL)
-	// Bench image: no allocation owner. This also covers forced arm requests.
-	mavlink_log_critical(&_mavlink_log_pub, "Arming denied: KTY bench image\t");
-	return TRANSITION_DENIED;
-#endif
-
 	if (_vehicle_status.calibration_enabled
 	    || _vehicle_status.rc_calibration_in_progress
 	    || _actuator_armed.in_esc_calibration_mode) {
