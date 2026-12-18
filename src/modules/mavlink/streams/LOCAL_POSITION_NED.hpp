@@ -62,6 +62,16 @@ private:
 		vehicle_local_position_s lpos;
 
 		if (_lpos_sub.update(&lpos)) {
+#if defined(CONFIG_MODULES_KTY_ESTIMATOR) && defined(CONFIG_ARCH_BOARD_MICOAIR_H743_V2)
+			// KTY publishes validity transitions, retaining prior coordinates for
+			// reset accounting. This wire message has no per-axis validity bits.
+			if (!lpos.xy_valid || !lpos.z_valid || !lpos.v_xy_valid || !lpos.v_z_valid
+			    || !PX4_ISFINITE(lpos.x) || !PX4_ISFINITE(lpos.y) || !PX4_ISFINITE(lpos.z)
+			    || !PX4_ISFINITE(lpos.vx) || !PX4_ISFINITE(lpos.vy) || !PX4_ISFINITE(lpos.vz)) {
+				return false;
+			}
+
+#endif
 			mavlink_local_position_ned_t msg{};
 
 			msg.time_boot_ms = lpos.timestamp / 1000;
