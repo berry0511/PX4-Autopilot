@@ -32,8 +32,16 @@ public:
 	void clear() { _started = false; }
 
 	bool step(Mode mode, const Pilot &pilot, const Nav &nav, QuadRateLoop::Sample s, double yaw,
-		  QuadRateLoop::Trace &trace, bool board = false)
+		  QuadRateLoop::Trace &trace, bool board = false, uint64_t position_entry = 0)
 	{
+		// Only complete older history in the mode that owned it. No
+		// allocation, no post-entry fallback on a missing XY sample.
+		if (board && _started && _mode == Mode::Altitude && mode == Mode::Position
+		    && s.time_us < position_entry) {
+			mode = Mode::Altitude;
+			s.observer_only = true;
+		}
+
 		const bool z = mode != Mode::Stabilized;
 		const bool xy = mode == Mode::Position;
 		trace = {};

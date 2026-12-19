@@ -16,6 +16,10 @@ A centered in-flight Position entry starts the MAX XY brake using the
 entry velocity. After the velocity ramp and the one-second settling
 counter the horizontal controller captures its own projected point;
 subsequent neutral requests never rewrite it with the switch position.
+For Altitude -> Position only, grid samples ending before the accepted
+entry tuple advance the prior mode without a new allocation. An exact
+sample uses its own navigation fields; interpolation still requires
+both endpoints. No fallback for a current loss of positioning.
 After a climb/descent command, release starts Z braking at the first
 400 Hz control update. Only the repeated ZLock request runs at the MAX
 M32 rate (50 Hz); tracking continues in between. The 800 Hz observer

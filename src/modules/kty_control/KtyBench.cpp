@@ -145,6 +145,7 @@ private:
 		_session.revoke();
 		_trace = {};
 		_grid.clear();
+		_position_entry = 0;
 		_active = false;
 		_modes.clear();
 	}
@@ -340,6 +341,14 @@ private:
 
 		if (!drive || _neutral_after) { pilot = {0., 0., 0., _mode == Modes::Mode::Stabilized ? -1. : 0.}; }
 
+		// Date the Altitude -> Position upgrade to its first accepted
+		// sensor tuple. Never backdate the new mode into an older IMU bin.
+		if (_mode != Modes::Mode::Position) {
+			_position_entry = 0;
+		} else if (_active && previous_mode == Modes::Mode::Altitude) {
+			_position_entry = stamp;
+		}
+
 		return _grid.push(imu, _h.accel_end, {q, nav}, now, [&](const kty::BenchGrid::Bin &bin) {
 			return observe(bin, pilot);
 		});
@@ -361,7 +370,7 @@ private:
 		s.gyro = matrix::Vector3d{bin.angle(0), -bin.angle(1), -bin.angle(2)} * 800.;
 		const auto &dv = bin.velocity;
 		s.up_acceleration = (-800. * q.rotateVector(dv)(2) - 9.80665) * 100.;
-		if (!_modes.step(_mode, pilot, bin.pose.nav, s, yaw, _trace, true)) { return false; }
+		if (!_modes.step(_mode, pilot, bin.pose.nav, s, yaw, _trace, true, _position_entry)) { return false; }
 
 		_count.fetch_add(1);
 		_last_bin = bin.end;
@@ -382,7 +391,7 @@ private:
 	uint64_t _neutral_after{};
 	bool _driving{};
 	kty::BenchGrid _grid{};
-	uint64_t _last_bin{};
+	uint64_t _last_bin{}, _position_entry{};
 	bool _active{}, _have_generation{};
 	uint32_t _generation{};
 	uint8_t _gc{}, _ac{};

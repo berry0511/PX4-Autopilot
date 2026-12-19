@@ -106,7 +106,7 @@ private:
 
 	// At a gyro bin boundary the prior and current pose bracket the
 	// boundary. Interpolate on the short quaternion arc, not across yaw wrap.
-	Pose interpolate(const Pose &p, double t) const
+	Pose interpolate(const Pose &p, double t, bool endpoint) const
 	{
 		Pose out{};
 		const auto &u = _last.q;
@@ -116,6 +116,13 @@ private:
 		for (int i = 0; i < 4; ++i) { out.q(i) = u(i) * (1. - t) + v(i) * w; }
 
 		out.q.normalize();
+		// An exact right endpoint needs no earlier nav sample. In
+		// particular, 0 * NaN must not poison newly acquired axes.
+		if (endpoint) {
+			out.nav = p.nav;
+			return out;
+		}
+
 		const auto &x = _last.nav;
 		const auto &y = p.nav;
 		const auto mix = [t](double l, double r) { return (1. - t) * l + t * r; };
@@ -144,7 +151,7 @@ private:
 
 			if (pose && stop == edge) {
 				bin.end = edge;
-				bin.pose = interpolate(*pose, double(edge - begin) / dt);
+				bin.pose = interpolate(*pose, double(edge - begin) / dt, edge == end);
 			}
 
 			cursor = stop;

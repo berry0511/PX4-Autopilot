@@ -112,8 +112,55 @@ static void check_latency(bool nearest, unsigned latency)
 	printf("PASS nearest=%d delay=%u inputs=53370 bins=%u deadline_rejects=%u\n", int(nearest), latency, count, late);
 }
 
+// First valid XY coincides with an Altitude -> Position request. Never
+// extrapolate it backwards or emit a new allocation from older history.
+static void entry(unsigned gyro, unsigned accel)
+{
+	using Modes = kty::BenchModes;
+	using Mode = Modes::Mode;
+	for (unsigned n = 10; n < 42; ++n) {
+		Grid grid;
+		Grid::Pose p{};
+		p.nav.z = true;
+		Modes modes;
+		kty::QuadRateLoop::Sample sample{};
+		kty::QuadRateLoop::Trace trace{};
+		sample.cosine = 1.;
+		const uint64_t start = 1000000;
+		const uint64_t entry_time = start + gyro * n;
+		uint64_t a = start;
+		for (unsigned j = 0; j <= n + 5; ++j) {
+			const uint64_t g = start + j * gyro;
+			const uint64_t old = a;
+			a = start + (g - start + accel / 2) / accel * accel;
+			Imu imu{g, gyro, j ? unsigned(a - old) : accel};
+			p.nav.xy = g >= entry_time;
+			p.nav.ve = p.nav.xy ? .75 : NAN;
+			const Mode mode = p.nav.xy ? Mode::Position : Mode::Altitude;
+			assert(!grid.push(imu, a, p, std::max(a, g) + 300, [&](const Grid::Bin &bin) {
+				const auto previous = trace.allocation_time;
+				sample.time_us = bin.end;
+				assert(bin.pose.nav.xy == (bin.end >= entry_time));
+				if (bin.pose.nav.xy) { assert(fabs(bin.pose.nav.ve - .75) < 1.e-12); }
+				assert(modes.step(mode, {}, bin.pose.nav, sample, 0., trace, true, j >= n ? entry_time : 0));
+				if (j >= n && bin.end < entry_time) { assert(trace.allocation_time == previous); }
+				return true;
+			}));
+		}
+		assert(trace.allocation_time >= entry_time);
+		sample.time_us += Grid::period;
+		if (n % 2) { p.nav.xy = false; } else { p.nav.ve = NAN; }
+		assert(!modes.step(Mode::Position, {}, p.nav, sample, 0., trace, true, entry_time));
+		assert(!trace.allocation_time);
+	}
+	printf("PASS Altitude -> Position, no early XY or allocation, current loss rejected: %u/%u\n", gyro, accel);
+}
+
 int main()
 {
+	entry(1250, 1250);
+	entry(1499, 1499);
+	entry(1499, 1243);
 	check_latency(false, 300);
 	check_latency(true, 300);
 	check_latency(true, 600);
