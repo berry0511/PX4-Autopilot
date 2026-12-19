@@ -12,6 +12,14 @@ on ground recheck neutral after changing modes. Ground launch uses the MAX
 20 percentage-point/s ramp on positive stick: do not hold the stick high
 on a bench or a restrained aircraft. In flight center brakes and holds Z.
 Position adds body-relative horizontal velocity, braking and hold.
+For Altitude/Position the MAX neutral band (50 +/- 5 on 0..100)
+maps to +/-0.1 on the normalized receiver. Subtract it on roll, pitch
+and climb; lock yaw inside it. Retain the existing bench command scales,
+not a MAX aircraft profile. Any sustained positive excursion beyond
+this band can engage the ground launch ramp.
+Commander owns arming. Require a disarmed, safe input and an armed
+health snapshot, not a separate preflight pass one publication earlier.
+A high stick while the two arm messages disagree invalidates the start.
 
 For a spring-centred throttle that should command zero climb when released,
 map each desired manual height slot to Altitude (COM_FLTMODEn=1), and the

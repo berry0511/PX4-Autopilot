@@ -356,8 +356,7 @@ private:
 		s.observer_only = hrt_elapsed_time(&bin.end) > kty::BenchGrid::max_age;
 		s.stopped = !_session.epoch || bin.end < _first_live;
 		s.tilt = matrix::Quatd{matrix::Euler<double>{0., 0., -yaw}} * aligned;
-		s.idle = !s.stopped && (_mode == Modes::Mode::Stabilized ?
-					pilot.throttle < static_cast<double>(-.8f) : pilot.throttle <= double(.05f));
+		s.idle = !s.stopped && Modes::idleStick(_mode == Modes::Mode::Stabilized, pilot.throttle);
 		s.cosine = 1. - 2. * (q(1) * q(1) + q(2) * q(2));
 		s.gyro = matrix::Vector3d{bin.angle(0), -bin.angle(1), -bin.angle(2)} * 800.;
 		const auto &dv = bin.velocity;

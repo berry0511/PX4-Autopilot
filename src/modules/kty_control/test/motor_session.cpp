@@ -89,10 +89,16 @@ int main()
 		assert(!assisted.allow(t + 4, status, arm, rc));
 		auto changed = assisted;
 		rc.timestamp_sample = t + 5;
-		rc.throttle = .1f;
+		rc.throttle = std::nextafter(.1f, 1.f);
 		assert(!changed.allow(t + 5, status, arm, rc));
 		rc.throttle = 0.f;
 		assert(!changed.allow(t + 5, status, arm, rc));
+		auto denied = assisted;
+		status.pre_flight_checks_pass = false;
+		assert(!denied.allow(t + 5, status, arm, rc));
+		status.pre_flight_checks_pass = true;
+		assert(!denied.allow(t + 5, status, arm, rc));
+		rc.throttle = .1f;
 		assert(assisted.allow(t + 5, status, arm, rc));
 		status.nav_state = mode == V::NAVIGATION_STATE_ALTCTL ? V::NAVIGATION_STATE_POSCTL : V::NAVIGATION_STATE_ALTCTL;
 		assert(assisted.allow(t + 6, status, arm, rc));
@@ -100,6 +106,36 @@ int main()
 		assert(!assisted.allow(t + 7, status, arm, rc));
 		arm.kill = false;
 		assert(!assisted.allow(t + 8, status, arm, rc));
+	}
+	for (auto mode : {V::NAVIGATION_STATE_ALTCTL, V::NAVIGATION_STATE_POSCTL}) {
+		auto status = v;
+		status.nav_state = mode;
+		auto arm = a;
+		auto rc = m;
+		rc.throttle = .1f;
+		status.arming_state = V::ARMING_STATE_DISARMED;
+		arm.armed = false;
+		status.armed_time = 0;
+		status.pre_flight_checks_pass = false;
+		kty::MotorSession edge;
+		assert(!edge.allow(t + 3, status, arm, rc));
+		arm.armed = true;
+		arm.timestamp = t + 4;
+		auto split = edge;
+		auto high_rc = rc;
+		high_rc.throttle = .4f;
+		high_rc.timestamp_sample = t + 4;
+		assert(!split.allow(t + 4, status, arm, high_rc));
+		assert(!edge.allow(t + 4, status, arm, rc));
+		status.arming_state = V::ARMING_STATE_ARMED;
+		status.armed_time = status.timestamp = t + 4;
+		status.pre_flight_checks_pass = true;
+		assert(!edge.allow(t + 4, status, arm, rc));
+		rc.timestamp_sample = t + 5;
+		assert(edge.allow(t + 5, status, arm, rc));
+		assert(!split.allow(t + 5, status, arm, rc));
+		kty::MotorSession joined;
+		assert(!joined.allow(t + 5, status, arm, rc));
 	}
 	puts("PASS assisted neutral, stale stick, high stick, mode transition and kill");
 

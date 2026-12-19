@@ -11,6 +11,19 @@ public:
 	struct Pilot {
 		double roll{}, pitch{}, yaw{}, throttle{}; // normalized, centered
 	};
+	// MAX MFunc_NeutralZ = 5 on a 0..100 scale. Match the float RC
+	// boundary; remove the band without rescaling the remaining travel.
+	static constexpr double neutral = static_cast<double>(.1f);
+	static double stick(double value)
+	{
+		return value > neutral ? value - neutral : (value < -neutral ? value + neutral : 0.);
+	}
+
+	static bool idleStick(bool manual, double throttle)
+	{
+		return manual ? throttle < static_cast<double>(-.8f) : throttle <= neutral;
+	}
+
 	struct Nav {
 		double north{}, east{}, vn{}, ve{}, down{}, vd{}, ad{}; // local NED, SI
 		bool xy{}, z{};
@@ -60,8 +73,10 @@ public:
 		QuadRateLoop::AngleTarget t{};
 		t.gain_scale = 1.;
 		t.yaw = yaw;
-		t.yaw_command = fabs(pilot.yaw) > .05 ? AngleTracker::YawCommand::Rate : AngleTracker::YawCommand::Lock;
-		t.angles = {pilot.roll * M_PI / 6., pilot.pitch * M_PI / 6., -pilot.yaw * M_PI / 2.};
+		const double pitch = z ? stick(pilot.pitch) : pilot.pitch;
+		const double roll = z ? stick(pilot.roll) : pilot.roll;
+		t.yaw_command = fabs(pilot.yaw) > (z ? neutral : .05) ? AngleTracker::YawCommand::Rate : AngleTracker::YawCommand::Lock;
+		t.angles = {roll * M_PI / 6., pitch * M_PI / 6., -pilot.yaw * M_PI / 2.};
 		t.pre_rp = t.pre_yaw = s.airborne;
 		HeightControl::Input height{};
 		if (!z) {
@@ -74,9 +89,11 @@ public:
 			height.acceleration = -100. * nav.ad;
 			height.home = height.goal = -100. * _anchor.down;
 
-			if (fabs(pilot.throttle) > .05) {
+			const double climb = stick(pilot.throttle);
+
+			if (fabs(climb) > 0.) {
 				height.command = HeightControl::Command::Velocity;
-				height.goal = 100. * pilot.throttle;
+				height.goal = 100. * climb;
 				_moving = true;
 
 			} else if (_moving) {
@@ -89,9 +106,9 @@ public:
 		horizontal.velocity = {nav.ve * 100., nav.vn * 100.};
 		horizontal.goal = {_anchor.east * 100., _anchor.north * 100.};
 
-		if (xy && (fabs(pilot.roll) > .05 || fabs(pilot.pitch) > .05)) {
+		if (xy && (fabs(pitch) > 0. || fabs(roll) > 0.)) {
 			// PX4 positive pitch: forward. MAX yaw is measured from East toward North.
-			const matrix::Vector2<double> body{pilot.pitch, -pilot.roll};
+			const matrix::Vector2<double> body{pitch, -roll};
 			horizontal.command = HorizontalControl::Command::Velocity;
 			horizontal.goal = matrix::Dcm2<double>(yaw) * body * (100. / fmax(1., body.norm()));
 			_translating = true;

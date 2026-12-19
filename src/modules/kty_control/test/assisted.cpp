@@ -26,7 +26,7 @@ static void fly(double hover, bool position, bool descend)
 		sample.time_us += 1250;
 		const bool lower = descend && tick >= 12200 && tick < 13000;
 		const double throttle = tick >= 1600 && tick < 5600 ? .5 : (lower ? -.3 : 0.);
-		sample.idle = throttle < .05;
+		sample.idle = Modes::idleStick(false, throttle);
 		const double accel = z > 0. || drive > hover ? 980.665 * (drive / hover - 1.) : 0.;
 		sample.up_acceleration = accel;
 		nav.down = -.01 * z;
@@ -38,7 +38,7 @@ static void fly(double hover, bool position, bool descend)
 		if (tick < 1600) { assert(!trace.flight.airborne && trace.allocation.collective == 0.); }
 		if (trace.flight.airborne && up < 0) { up = tick; }
 		if (up >= 0) { assert(trace.flight.airborne); }
-		if (tick == 9300 && translate) { assert(trace.horizontal.velocity(1) > 39.); }
+		if (tick == 9300 && translate) { assert(fabs(trace.horizontal.velocity(1) - 30.) < 1.); }
 		if (tick == 12000) { upper = z; }
 		if (tick == hold_tick) { held = z; }
 		if (tick > hold_tick) { drift = fmax(drift, fabs(z - held)); }
@@ -52,9 +52,102 @@ static void fly(double hover, bool position, bool descend)
 	assert(up >= 1600 && up < 5600 && z > 50. && drift < 3. && fabs(speed) < 1.);
 }
 
+// Same ideal ENU plant as position_loop, with the board pilot path and
+// allocation feedback. No sensors/transport in this control-only test.
+static void translate(double hover, double heading)
+{
+	using V = matrix::Vector3d;
+	using Q = matrix::Quatd;
+	using H = kty::HorizontalControl::Command;
+	constexpr double dt = 1. / 800.;
+	Modes modes;
+	Loop::Sample s{};
+	Loop::Trace out{};
+	Modes::Nav nav{};
+	nav.z = true;
+	V pos{}, vel{}, power{}, held{};
+	double drive{}, altitude{}, drift{};
+	Q q{matrix::Euler<double>{0., 0., heading}};
+	bool lift{}, detected{};
+	unsigned captures{};
+	for (int i = 0; i < 36000; ++i) {
+		s.time_us += 1250;
+		lift |= drive > hover;
+		const double yaw = 2. * atan2(q(3), q(0));
+		s.tilt = Q{matrix::Euler<double>{0., 0., -yaw}} * q;
+		const V up = q.rotateVector(V{0., 0., 1.});
+		s.cosine = up(2);
+		const V acc = lift ? up * (980.665 * drive / hover) - V{0., 0., 980.665} : V{};
+		s.up_acceleration = acc(2);
+		nav.xy = i >= 9600;
+		nav.north = pos(1) * .01;
+		nav.east = pos(0) * .01;
+		nav.vn = vel(1) * .01;
+		nav.ve = vel(0) * .01;
+		nav.down = pos(2) * -.01;
+		nav.vd = vel(2) * -.01;
+		nav.ad = acc(2) * -.01;
+
+		// Short horizontal impulses after brake and capture.
+		if (i == 16000 || i == 28000) {
+			vel(0) += 12.;
+			vel(1) -= 8.;
+		}
+		const bool forward = i >= 10400 && i < 13600;
+		const bool right = i >= 22400 && i < 25600;
+		const double throttle = i >= 1600 && i < 5600 ? .5 : .08;
+		s.idle = Modes::idleStick(false, throttle);
+		const auto prior = out.horizontal.mode;
+		const Modes::Pilot pilot{right ? .4 : .08, forward ? .4 : -.08, .08, throttle};
+		assert(modes.step(nav.xy ? Mode::Position : Mode::Altitude, pilot, nav, s, yaw, out, true));
+		if (i < 1600) { assert(out.allocation.collective == 0.); }
+		if (out.flight.airborne) { detected = true; }
+		assert(!out.flight.crash && (!detected || out.flight.airborne));
+		if (i == 9500) {
+			assert(detected);
+			altitude = pos(2);
+		}
+		if (i >= 9600) { drift = fmax(drift, fabs(pos(2) - altitude)); }
+		if (prior == H::Lock && out.horizontal.mode == H::Position) {
+			held = pos + vel * .5;
+			++captures;
+		}
+		if (i == 22000 || i == 35999) {
+			const double x = pos(0) * cos(heading) + pos(1) * sin(heading);
+			const double y = pos(0) * sin(heading) - pos(1) * cos(heading);
+			printf("hover %.0f yaw %.3f captures %u forward %.3f right %.3f driftZ %.3f speed %.4f\n",
+			       hover, heading, captures, x, y, drift, vel.norm());
+			assert(captures == (i == 22000 ? 1u : 2u));
+			assert(fabs(x - 120.) < 25. && fabs(y - (i == 22000 ? 0. : 120.)) < 25.);
+			assert((pos - held).norm() < 1. && vel.norm() < 1. && drift < 3.);
+		}
+		pos += vel * dt + acc * (.5 * dt * dt);
+		vel += acc * dt;
+		q = q * Q{matrix::AxisAngle<double>{s.gyro * dt}};
+		q.normalize();
+		s.gyro += power * dt;
+		for (int k = 0; k < 3; ++k) {
+			const double u = out.allocation.realized(k);
+			power(k) += k == 2 ? u - power(k) : dt / .07 * (5.5 * u - power(k));
+		}
+		drive += dt / .07 * (out.allocation.collective - drive);
+	}
+}
+
 int main()
 {
+	const double edge = Modes::neutral;
+	for (double sign : {-1., 1.}) {
+		assert(Modes::stick(sign * edge) == 0.);
+		assert(Modes::stick(sign * .08) == 0.);
+		const double above = sign * double(std::nextafter(.1f, 1.f));
+		assert(Modes::stick(above) * sign > 0.);
+		assert(Modes::idleStick(false, above) == (sign < 0.));
+	}
+
 	for (double hover : {25., 40., 55.}) {
+		translate(hover, 0.);
+		translate(hover, M_PI_2);
 		for (bool descend : {false, true}) {
 			fly(hover, false, descend);
 			fly(hover, true, descend);

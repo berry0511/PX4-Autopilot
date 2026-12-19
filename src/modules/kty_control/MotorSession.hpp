@@ -1,5 +1,6 @@
 #pragma once
 
+#include "BenchModes.hpp"
 #include <uORB/topics/actuator_armed.h>
 #include <uORB/topics/vehicle_status.h>
 #include <uORB/topics/manual_control_setpoint.h>
@@ -17,7 +18,7 @@ struct MotorSession {
 
 	static bool safe(const vehicle_status_s &v, const manual_control_setpoint_s &m)
 	{
-		return v.nav_state == vehicle_status_s::NAVIGATION_STATE_STAB ? m.throttle < -.8f : m.throttle <= .05f;
+		return BenchModes::idleStick(v.nav_state == vehicle_status_s::NAVIGATION_STATE_STAB, m.throttle);
 	}
 
 	bool allow(uint64_t now, const vehicle_status_s &v, const actuator_armed_s &a, const manual_control_setpoint_s &m)
@@ -43,21 +44,35 @@ struct MotorSession {
 		if (!a.armed && v.arming_state == vehicle_status_s::ARMING_STATE_DISARMED) {
 			epoch = 0;
 			ready_mode = v.nav_state;
-			ready = !v.armed_time && v.pre_flight_checks_pass && neutral;
+			ready = !v.armed_time && neutral;
 			return false;
 		}
 
-		// Commander publishes actuator_armed first. Wait for matching status.
-		if (!a.armed || v.arming_state != vehicle_status_s::ARMING_STATE_ARMED
-		    || !v.armed_time || v.armed_time > a.timestamp || v.armed_time > v.timestamp) {
-			if (epoch) { revoke(); }
+		// Commander publishes actuator_armed first. A high stick or a
+		// mode change during that split must also invalidate this start.
+		if (ready && (!neutral || ready_mode != v.nav_state)) {
+			revoke();
+			return false;
+		}
 
+		if (ready && a.armed && v.arming_state == vehicle_status_s::ARMING_STATE_DISARMED
+		    && !v.armed_time && a.timestamp >= v.timestamp) {
+			return false;
+		}
+
+		// Commander owns the arming decision. pre_flight_checks_pass is
+		// only a health snapshot, not a receipt for the arm request. Check
+		// the latest snapshot at entry, not also the previous disarmed one.
+		if (!a.armed || v.arming_state != vehicle_status_s::ARMING_STATE_ARMED
+		    || !v.armed_time || v.armed_time > a.timestamp || v.armed_time > v.timestamp
+		    || (ready && !v.pre_flight_checks_pass)) {
+			revoke();
 			return false;
 		}
 
 		if (ready && m.timestamp_sample >= v.armed_time) {
 			ready = false;
-			if (neutral && ready_mode == v.nav_state) { epoch = v.armed_time; }
+			epoch = v.armed_time;
 		}
 
 		if (epoch && epoch != v.armed_time) { revoke(); }
