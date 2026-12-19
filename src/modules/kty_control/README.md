@@ -54,6 +54,12 @@ Use the MAX detector with measured earth-up acceleration in Stabilized;
 publish achieved collective to land_detector, not an arming decision.
 Fresh complete allocations only (2500 us); 10 ms stale sample watchdog
 checked when the output driver runs, not a hardware timeout guarantee.
+The H743 work item may already have drained all history at a queued
+wake. Recheck session and receiver interlocks without advancing control,
+publishing or moving the prior timer. A new result still requires a fresh
+bin. With no new data the timer targets 5 ms from the last processing
+wake or the first microsecond over the 10 ms output limit, whichever
+comes first; actual execution also depends on queue latency.
 NaN commands STOP, zero is idle. Keep disarmed for Tools/kty/N10.md.
 
 ### H743 paired IMU path

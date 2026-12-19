@@ -21,6 +21,21 @@ struct MotorSession {
 		return BenchModes::idleStick(v.nav_state == vehicle_status_s::NAVIGATION_STATE_STAB, m.throttle);
 	}
 
+	// No new control tuple. A valid arm edge may be pending, but do not
+	// consume it, grant authority or prime an unready session here.
+	bool canWait(uint64_t now, const vehicle_status_s &v, const actuator_armed_s &a,
+		     const manual_control_setpoint_s &m) const
+	{
+		if (!epoch && !ready) { return false; }
+
+		auto check = *this;
+		const bool allowed = check.allow(now, v, a, m);
+
+		if (epoch) { return allowed && check.epoch == epoch; }
+
+		return check.ready || allowed;
+	}
+
 	bool allow(uint64_t now, const vehicle_status_s &v, const actuator_armed_s &a, const manual_control_setpoint_s &m)
 	{
 		const bool manual = v.nav_state == vehicle_status_s::NAVIGATION_STATE_STAB;

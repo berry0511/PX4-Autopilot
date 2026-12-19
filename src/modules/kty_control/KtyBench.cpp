@@ -150,6 +150,36 @@ private:
 		_modes.clear();
 	}
 
+	static bool receiverValid(const input_rc_s &rc, const manual_control_setpoint_s &m, uint64_t now)
+	{
+		return !rc.rc_failsafe && !rc.rc_lost && rc.channel_count >= 4
+		       && (rc.input_source == input_rc_s::RC_INPUT_SOURCE_PX4FMU_SBUS
+			   || rc.input_source == input_rc_s::RC_INPUT_SOURCE_PX4FMU_CRSF)
+		       && rc.timestamp_last_signal >= m.timestamp_sample && now - rc.timestamp_last_signal <= 250000;
+	}
+
+	// A queued wake can outlive the history entry consumed by the previous
+	// Run. Recheck interlocks on a copy: only a new tuple can arm or drive.
+	bool canWaitForHistory()
+	{
+		if (!_active || _status.load() || !_configured || _trace.flight.crash) { return false; }
+
+		vehicle_status_s v{};
+		actuator_armed_s armed{};
+		manual_control_setpoint_s m{};
+		input_rc_s rc{};
+
+		if (!_vehicle.copy(&v) || !_armed.copy(&armed) || !_manual.copy(&m) || !_receiver.copy(&rc)
+		    || rc.input_source != _source || !(fabsf(m.roll) <= 1.f && fabsf(m.pitch) <= 1.f && fabsf(m.yaw) <= 1.f)) {
+			return false;
+		}
+
+		const uint64_t now = hrt_absolute_time();
+		return now < _watchdog && (!_driving || now - _sent <= 10000)
+		       && receiverValid(rc, m, now) && m.timestamp_sample <= now
+		       && _session.canWait(now, v, armed, m);
+	}
+
 	void Run() override
 	{
 		if (should_exit()) {
@@ -160,7 +190,7 @@ private:
 			return;
 		}
 
-		ScheduleDelayed(5000);
+		const uint64_t wake = hrt_absolute_time();
 		parameter_update_s update{};
 
 		if (_params.update(&update) || !_checked) {
@@ -200,7 +230,11 @@ private:
 			}
 		}
 
-		if (code == 1) { clear(); }
+		if (code == 1) {
+			if (canWaitForHistory()) { return; }
+
+			clear();
+		}
 
 		if (_history.updated()) { ScheduleNow(); }
 		if (!code && (!_active || hrt_elapsed_time(&_last_bin) > kty::BenchGrid::max_age)) { code = 12; }
@@ -209,6 +243,14 @@ private:
 		const uint64_t now = hrt_absolute_time();
 
 		output(code, now);
+
+		// Empty wakes cannot move the watchdog. The 2.5 ms bin age
+		// constrains new results, not arrival of the next IMU pair.
+		_watchdog = wake + 5000;
+
+		if (_driving && _sent + 10001 < _watchdog) { _watchdog = _sent + 10001; }
+
+		ScheduleAt(_watchdog);
 
 		if (now - _log >= 1000000) {
 			_log = now;
@@ -313,10 +355,7 @@ private:
 		const bool had_epoch = _session.epoch != 0;
 		input_rc_s rc{};
 		_receiver.copy(&rc);
-		const bool receiver = !rc.rc_failsafe && !rc.rc_lost && rc.channel_count >= 4
-				      && (rc.input_source == input_rc_s::RC_INPUT_SOURCE_PX4FMU_SBUS
-					  || rc.input_source == input_rc_s::RC_INPUT_SOURCE_PX4FMU_CRSF)
-				      && rc.timestamp_last_signal >= m.timestamp_sample && now - rc.timestamp_last_signal <= 250000;
+		const bool receiver = receiverValid(rc, m, now);
 
 		if (!receiver || !_configured || _source != rc.input_source) {
 			_session.revoke();
@@ -387,7 +426,7 @@ private:
 	uORB::Publication<actuator_motors_s> _motors{ORB_ID(actuator_motors)};
 	uORB::Publication<vehicle_thrust_setpoint_s> _thrust{ORB_ID(vehicle_thrust_setpoint)};
 	px4::atomic<unsigned> _frames{0}, _revoked{0};
-	uint64_t _sent{}, _first_live{};
+	uint64_t _sent{}, _first_live{}, _watchdog{};
 	uint64_t _neutral_after{};
 	bool _driving{};
 	kty::BenchGrid _grid{};

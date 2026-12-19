@@ -24,7 +24,9 @@ int main()
 	actuator_armed_s a{};
 	a.timestamp = t;
 	kty::MotorSession session{};
+	assert(!session.canWait(t, v, a, m) && !session.ready);
 	assert(!session.allow(t, v, a, m) && session.ready);
+	assert(session.canWait(t, v, a, m) && !session.epoch && session.ready);
 	v.arming_state = V::ARMING_STATE_ARMED;
 	v.armed_time = v.timestamp = a.timestamp = t + 1;
 	a.armed = true;
@@ -38,6 +40,8 @@ int main()
 	assert(session.allow(t + 2, v, a, m));
 	m.throttle = 0.f;
 	assert(session.allow(t + 250002, v, a, m));
+	assert(session.canWait(t + 250002, v, a, m));
+	assert(!session.canWait(t + 250003, v, a, m));
 
 	for (int i = 0; i < 19; ++i) {
 		auto s = session;
@@ -66,6 +70,8 @@ int main()
 		case 18: status.is_vtol = true; break;
 		}
 
+		assert(!s.canWait(t + 250002, status, arm, rc));
+		assert(s.epoch == session.epoch);
 		assert(!s.allow(t + 250002, status, arm, rc));
 		assert(!s.allow(t + 250002, v, a, m));
 	}
@@ -125,6 +131,8 @@ int main()
 		auto high_rc = rc;
 		high_rc.throttle = .4f;
 		high_rc.timestamp_sample = t + 4;
+		assert(!split.canWait(t + 4, status, arm, high_rc));
+		assert(edge.canWait(t + 4, status, arm, rc));
 		assert(!split.allow(t + 4, status, arm, high_rc));
 		assert(!edge.allow(t + 4, status, arm, rc));
 		status.arming_state = V::ARMING_STATE_ARMED;
@@ -132,6 +140,8 @@ int main()
 		status.pre_flight_checks_pass = true;
 		assert(!edge.allow(t + 4, status, arm, rc));
 		rc.timestamp_sample = t + 5;
+		assert(edge.canWait(t + 5, status, arm, rc));
+		assert(!edge.epoch && edge.ready);
 		assert(edge.allow(t + 5, status, arm, rc));
 		assert(!split.allow(t + 5, status, arm, rc));
 		kty::MotorSession joined;
