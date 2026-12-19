@@ -38,6 +38,14 @@ public:
 		Command mode{Command::Position}; // next update
 	};
 
+	// On an in-flight enable MAX seeds braking from that sample, even
+	// when the next horizontal update is one observer tick later.
+	void seedVelocity(const V &velocity)
+	{
+		_expected = velocity;
+		_started = true;
+	}
+
 	bool advance(const Input &in, bool airborne, double yaw, double tracker_rate, Output &out)
 	{
 		out = {};
@@ -47,8 +55,7 @@ public:
 		}
 
 		if (!_started) {
-			_expected = in.velocity;
-			_started = true;
+			seedVelocity(in.velocity);
 		}
 
 		switch (in.command) {

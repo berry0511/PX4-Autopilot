@@ -82,7 +82,7 @@ static void fly(double hover, bool position, bool descend, int phase)
 
 // Same ideal ENU plant as position_loop, with the board pilot path and
 // allocation feedback. No sensors/transport in this control-only test.
-static void translate(double hover, double heading)
+static void translate(double hover, double heading, int phase)
 {
 	using V = matrix::Vector3d;
 	using Q = matrix::Quatd;
@@ -98,16 +98,35 @@ static void translate(double hover, double heading)
 	Q q{matrix::Euler<double>{0., 0., heading}};
 	bool lift{}, detected{};
 	unsigned captures{};
+	const int enable = 9600 + (phase > 0 ? phase : 0);
+	// Keep the original zero-impulse regression at its original stick times.
+	const int forward_start = phase < 0 ? 10400 : 13600;
+	V entry{}, entry_speed{}, origin{};
+	int brake_ticks{};
 	for (int i = 0; i < 36000; ++i) {
 		s.time_us += 1250;
 		lift |= drive > hover;
 		const double yaw = 2. * atan2(q(3), q(0));
 		s.tilt = Q{matrix::Euler<double>{0., 0., -yaw}} * q;
 		const V up = q.rotateVector(V{0., 0., 1.});
-		s.cosine = up(2);
+		// Same expression as KtyBench; rotating a unit vector can round above one.
+		s.cosine = 1. - 2. * (q(1) * q(1) + q(2) * q(2));
 		const V acc = lift ? up * (980.665 * drive / hover) - V{0., 0., 980.665} : V{};
 		s.up_acceleration = acc(2);
-		nav.xy = i >= 9600;
+		if (i == enable) {
+			// Enter Position while moving, on either an observer or a control tick.
+			entry = pos;
+			if (phase >= 0) {
+				vel(0) += 80.;
+				vel(1) -= 60.;
+			}
+			entry_speed = vel;
+		}
+		if (i == enable + 1 && phase == 0) {
+			// Distinguish enable-time velocity from the next 400 Hz sample.
+			vel(0) -= 5.;
+		}
+		nav.xy = i >= enable;
 		nav.north = pos(1) * .01;
 		nav.east = pos(0) * .01;
 		nav.vn = vel(1) * .01;
@@ -117,11 +136,11 @@ static void translate(double hover, double heading)
 		nav.ad = acc(2) * -.01;
 
 		// Short horizontal impulses after brake and capture.
-		if (i == 16000 || i == 28000) {
+		if (i == (phase < 0 ? 16000 : 18200) || i == 28000) {
 			vel(0) += 12.;
 			vel(1) -= 8.;
 		}
-		const bool forward = i >= 10400 && i < 13600;
+		const bool forward = i >= forward_start && i < forward_start + 3200;
 		const bool right = i >= 22400 && i < 25600;
 		const double throttle = i >= 1600 && i < 5600 ? .5 : .08;
 		s.idle = Modes::idleStick(false, throttle);
@@ -136,16 +155,36 @@ static void translate(double hover, double heading)
 			altitude = pos(2);
 		}
 		if (i >= 9600) { drift = fmax(drift, fabs(pos(2) - altitude)); }
+		if (i == 9601) {
+			assert(out.horizontal.mode == H::Lock);
+			assert(fabs(out.horizontal.velocity(0) - entry_speed(0)) < 1.e-8);
+			assert(fabs(out.horizontal.velocity(1) - entry_speed(1)) < 1.e-8);
+		}
+		if (i >= enable && !captures && out.allocation_time == s.time_us) { ++brake_ticks; }
 		if (prior == H::Lock && out.horizontal.mode == H::Position) {
+			assert(out.allocation_time == s.time_us);
 			held = pos + vel * .5;
 			++captures;
 		}
+		if (i == forward_start - 1) {
+			assert(captures == 1 && (pos - held).norm() < 1. && vel.norm() < 1.);
+			if (phase < 0) {
+				assert(brake_ticks == 400);
+			} else {
+				assert(brake_ticks == 526);
+				assert((held - entry).dot(entry_speed) > 1000.);
+				origin = held;
+			}
+			printf("entry phase %d hover %.0f heading %.3f brake ticks %d travel %.4f cm residual %.4f cm\n",
+			       phase, hover, heading, brake_ticks, (held - entry).norm(), (pos - held).norm());
+		}
 		if (i == 22000 || i == 35999) {
-			const double x = pos(0) * cos(heading) + pos(1) * sin(heading);
-			const double y = pos(0) * sin(heading) - pos(1) * cos(heading);
+			const V delta = pos - origin;
+			const double x = delta(0) * cos(heading) + delta(1) * sin(heading);
+			const double y = delta(0) * sin(heading) - delta(1) * cos(heading);
 			printf("hover %.0f yaw %.3f captures %u forward %.3f right %.3f driftZ %.3f speed %.4f\n",
 			       hover, heading, captures, x, y, drift, vel.norm());
-			assert(captures == (i == 22000 ? 1u : 2u));
+			assert(captures == (i == 22000 ? 2u : 3u));
 			assert(fabs(x - 120.) < 25. && fabs(y - (i == 22000 ? 0. : 120.)) < 25.);
 			assert((pos - held).norm() < 1. && vel.norm() < 1. && drift < 3.);
 		}
@@ -174,8 +213,10 @@ int main()
 	}
 
 	for (double hover : {25., 40., 55.}) {
-		translate(hover, 0.);
-		translate(hover, M_PI_2);
+		for (int phase : {-1, 0, 1}) {
+			translate(hover, 0., phase);
+			translate(hover, M_PI_2, phase);
+		}
 		for (bool descend : {false, true}) {
 			for (int phase : {0, 1}) {
 				fly(hover, false, descend, phase);

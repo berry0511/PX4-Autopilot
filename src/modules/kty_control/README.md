@@ -12,6 +12,10 @@ on ground recheck neutral after changing modes. Ground launch uses the MAX
 20 percentage-point/s ramp on positive stick: do not hold the stick high
 on a bench or a restrained aircraft. In flight center brakes and holds Z.
 Position adds body-relative horizontal velocity, braking and hold.
+A centered in-flight Position entry starts the MAX XY brake using the
+entry velocity. After the velocity ramp and the one-second settling
+counter the horizontal controller captures its own projected point;
+subsequent neutral requests never rewrite it with the switch position.
 After a climb/descent command, release starts Z braking at the first
 400 Hz control update. Only the repeated ZLock request runs at the MAX
 M32 rate (50 Hz); tracking continues in between. The 800 Hz observer

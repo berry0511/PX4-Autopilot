@@ -90,7 +90,7 @@ public:
 	bool airborne() const { return _flight.flags().airborne; }
 	bool controlDue() const { return _due; }
 
-	void assist(bool height, bool horizontal, double up, double speed)
+	void assist(bool height, bool horizontal, double up, double speed, const matrix::Vector2<double> &velocity_xy)
 	{
 		if (_height_mode != height) {
 			_height = {};
@@ -100,6 +100,9 @@ public:
 		}
 		if (_horizontal_mode != horizontal) {
 			_horizontal = {};
+			if (horizontal) {
+				_horizontal.seedVelocity(velocity_xy);
+			}
 			_horizontal_output = {};
 			_horizontal_mode = horizontal;
 		}

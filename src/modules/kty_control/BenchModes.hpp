@@ -38,7 +38,8 @@ public:
 		const bool xy = mode == Mode::Position;
 		trace = {};
 
-		if ((z && !nav.z) || (xy && !nav.xy) || mode > Mode::Position ||
+		if ((z && !nav.z) || (xy && (!nav.xy || !std::isfinite(nav.ve) || !std::isfinite(nav.vn)))
+		    || mode > Mode::Position ||
 		    !(fabs(pilot.roll) <= 1. && fabs(pilot.pitch) <= 1. && fabs(pilot.yaw) <= 1. && fabs(pilot.throttle) <= 1.)) {
 			clear();
 			return false;
@@ -51,23 +52,21 @@ public:
 				return false;
 			}
 
-			_anchor = nav;
-			_moving = _translating = false;
+			_anchor_down = nav.down;
+			_moving = false;
 			_started = true;
 		} else if (mode != _mode) {
-			_loop.assist(z, xy, -100. * nav.down, -100. * nav.vd);
+			_loop.assist(z, xy, -100. * nav.down, -100. * nav.vd,
+				     {100. * nav.ve, 100. * nav.vn});
 			if (_mode == Mode::Stabilized || !z) {
-				_anchor.down = nav.down;
+				_anchor_down = nav.down;
 				_moving = false;
 			}
-			_anchor.north = nav.north;
-			_anchor.east = nav.east;
-			_translating = false;
 		}
 		_mode = mode;
 		if (board && (!_loop.airborne() && (s.stopped || s.idle))) {
-			_anchor = nav;
-			_moving = _translating = false;
+			_anchor_down = nav.down;
+			_moving = false;
 		}
 
 		QuadRateLoop::AngleTarget t{};
@@ -87,7 +86,7 @@ public:
 			height.position = -100. * nav.down;
 			height.velocity = -100. * nav.vd;
 			height.acceleration = -100. * nav.ad;
-			height.home = height.goal = -100. * _anchor.down;
+			height.home = height.goal = -100. * _anchor_down;
 
 			const double climb = stick(pilot.throttle);
 
@@ -117,15 +116,16 @@ public:
 		HorizontalControl::Input horizontal{};
 		horizontal.position = {nav.east * 100., nav.north * 100.};
 		horizontal.velocity = {nav.ve * 100., nav.vn * 100.};
-		horizontal.goal = {_anchor.east * 100., _anchor.north * 100.};
 
 		if (xy && (fabs(pitch) > 0. || fabs(roll) > 0.)) {
 			// PX4 positive pitch: forward. MAX yaw is measured from East toward North.
 			const matrix::Vector2<double> body{pitch, -roll};
 			horizontal.command = HorizontalControl::Command::Velocity;
 			horizontal.goal = matrix::Dcm2<double>(yaw) * body * (100. / fmax(1., body.norm()));
-			_translating = true;
-		} else if (xy && _translating) {
+
+		} else if (xy) {
+			// MAX XYLock brakes on entry. Once captured, repeated
+			// requests leave the horizontal controller's target intact.
 			horizontal.command = HorizontalControl::Command::Lock;
 		}
 
@@ -139,9 +139,9 @@ public:
 
 private:
 	QuadRateLoop _loop{};
-	Nav _anchor{};
+	double _anchor_down{};
 	Mode _mode{Mode::Stabilized};
-	bool _started{}, _moving{}, _translating{};
+	bool _started{}, _moving{};
 	uint8_t _lock_skip{};
 };
 }
