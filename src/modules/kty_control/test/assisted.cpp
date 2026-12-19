@@ -20,6 +20,7 @@ static void fly(double hover, bool position, bool descend, int phase)
 	kty::HeightControl reference;
 	kty::HeightControl::Output expected{};
 	double previous{};
+	float down = NAN;
 	int release = -1;
 	bool in_flight{};
 	double z{}, speed{}, drive{}, held{}, drift{}, upper{};
@@ -40,6 +41,16 @@ static void fly(double hover, bool position, bool descend, int phase)
 		const auto mode = position != (tick >= 8600 && tick < 12200) ? Mode::Position : Mode::Altitude;
 		const bool translate = mode == Mode::Position && (tick >= 9000 && tick < 9500);
 		assert(modes.step(mode, {0., translate ? .4 : 0., 0., throttle}, nav, sample, M_PI_2, trace, true));
+		if (trace.allocation_time == sample.time_us) {
+			down = throttle > .1 ? -.4f : lower ? .2f : 0.f;
+		}
+
+		if (tick == 0) {
+			assert(std::isnan(modes.allocationDown()));
+		} else {
+			assert(fabsf(modes.allocationDown() - down) < 1.e-6f);
+		}
+
 		// Independent schedule: issue ZLock at the first consumption
 		// after release, then once per eight 400 Hz updates (MAX M32).
 		if (tick % 2) {

@@ -33,6 +33,20 @@ Commander owns arming. Require a disarmed, safe input and an armed
 health snapshot, not a separate preflight pass one publication earlier.
 A high stick while the two arm messages disagree invalidates the start.
 
+In assisted manual modes the H743 path also reports the climb command
+to the native land detector through trajectory_setpoint.velocity[2]
+(NED m/s). It reflects the actual pilot intent after the neutral gate,
+not the reference tracker velocity. Only successful fresh allocations
+can send a finite target. Report changes and refresh on the first
+allocation at or after 20 ms. Center/lock reports zero; unused axes,
+Stabilized and stop use NaN. No synthetic descent for gentle stick input.
+This affects native contact and automatic disarm; MAX in-air status
+does not own arming. The detector latches the last command: two failed
+clear attempts on exit can leave it stale. Do not assume timeout or
+arbitration with external writers. Offboard is not a KTY pilot mode;
+a new external owner must supply its own setpoint. Do not qualify with
+a zero descent threshold, where even neutral can satisfy the comparison.
+
 For a spring-centred throttle that should command zero climb when released,
 map each desired manual height slot to Altitude (COM_FLTMODEn=1), and the
 GPS-assisted slot to Position (2). Check the active slot while disarmed.

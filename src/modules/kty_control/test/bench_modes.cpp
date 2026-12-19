@@ -42,6 +42,9 @@ int main()
 
 				if (mode == Modes::Mode::Stabilized) {
 					assert(trace.height.throttle == 0.);
+					assert(std::isnan(m.allocationDown()));
+				} else {
+					assert(m.allocationDown() == 0.f);
 				}
 			}
 		}
@@ -54,6 +57,7 @@ int main()
 		s.time_us = t += 2500;
 		assert(!m.step(mode, {}, nav, s, 0., trace));
 		assert(!trace.allocation_time);
+		assert(std::isnan(m.allocationDown()));
 	}
 
 	nav = {};

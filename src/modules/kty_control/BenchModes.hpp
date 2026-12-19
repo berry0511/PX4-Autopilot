@@ -29,7 +29,11 @@ public:
 		bool xy{}, z{};
 	};
 
-	void clear() { _started = false; }
+	void clear() { _started = false; _allocation_down = NAN; }
+
+	// Manual NED velocity intent for the completed allocation, not the
+	// filtered vertical velocity or the output of the tracker.
+	float allocationDown() const { return _allocation_down; }
 
 	bool step(Mode mode, const Pilot &pilot, const Nav &nav, QuadRateLoop::Sample s, double yaw,
 		  QuadRateLoop::Trace &trace, bool board = false, uint64_t position_entry = 0)
@@ -143,10 +147,20 @@ public:
 			return false;
 		}
 
+		if (trace.allocation_time == s.time_us) {
+			_allocation_down = NAN;
+
+			if (z && !s.stopped) {
+				_allocation_down = height.command == HeightControl::Command::Velocity
+						   ? static_cast<float>(-.01 * height.goal) : 0.f;
+			}
+		}
+
 		return true;
 	}
 
 private:
+	float _allocation_down{NAN};
 	QuadRateLoop _loop{};
 	double _anchor_down{};
 	Mode _mode{Mode::Stabilized};

@@ -2,6 +2,7 @@
 #include "MotorSession.hpp"
 #include "X500Shadow.hpp"
 #include <uORB/topics/vehicle_thrust_setpoint.h>
+#include <uORB/topics/trajectory_setpoint.h>
 #include <uORB/topics/input_rc.h>
 #include <uORB/topics/parameter_update.h>
 #include <parameters/param.h>
@@ -58,6 +59,7 @@ public:
 	{
 		PX4_INFO("H743 Quad X; RC attitude/height/position output. ESO samples %u, status %u", unsigned(_count.load()), unsigned(_status.load()));
 		PX4_INFO("rejected tuples %u, timing %u", _rejected.load(), _timing.load());
+		PX4_INFO("vertical intent publish failures %u", _intent_errors.load());
 		PX4_INFO("motor frames %u, revocations %u", _frames.load(), _revoked.load());
 		return PX4_OK;
 	}
@@ -86,6 +88,44 @@ private:
 		       && param_get(param_find("DSHOT_MIN"), &minimum) == PX4_OK && minimum >= 0.f && minimum <= .055f;
 	}
 
+	// The native land detector latches the last descent command. Mirror
+	// only assisted manual Z, never synthesize a descent to force landing.
+	void publishVerticalIntent(uint64_t now, float down)
+	{
+		const bool valid = PX4_ISFINITE(down);
+
+		if (!valid && !_intent_stamp) { return; }
+
+		if (valid && _intent_stamp && now - _intent_stamp < 20000
+		    && !(down < _intent_down || down > _intent_down)) { return; }
+
+		// The shared topic belongs to the external source after handover.
+		vehicle_status_s status{};
+
+		if (_vehicle.copy(&status) && (status.accepts_offboard_setpoints
+					       || status.nav_state == vehicle_status_s::NAVIGATION_STATE_OFFBOARD)) {
+			_intent_stamp = 0;
+			return;
+		}
+
+		trajectory_setpoint_s msg{now, {NAN, NAN, NAN}, {NAN, NAN, down},
+			{NAN, NAN, NAN}, {NAN, NAN, NAN}, NAN, NAN};
+
+		if (!_trajectory.publish(msg)) {
+			_intent_errors.fetch_add(1);
+
+			// One bounded retry, including on exit. Do not turn a reporting
+			// failure into motor revocation or record a failed write as sent.
+			if (!_trajectory.publish(msg)) {
+				_intent_errors.fetch_add(1);
+				return;
+			}
+		}
+
+		_intent_stamp = valid ? now : 0;
+		_intent_down = down;
+	}
+
 	void stop(uint64_t now)
 	{
 		if (_driving) { _revoked.fetch_add(1); }
@@ -100,6 +140,7 @@ private:
 		vehicle_thrust_setpoint_s zero{};
 		zero.timestamp = now;
 		_thrust.publish(zero);
+		publishVerticalIntent(now, NAN);
 	}
 
 	void output(unsigned code, uint64_t now)
@@ -112,6 +153,8 @@ private:
 			stop(now);
 			return;
 		}
+
+		if (_mode == Modes::Mode::Stabilized) { publishVerticalIntent(now, NAN); }
 
 		const auto sample = _trace.allocation_time;
 		// 800 Hz observer / 400 Hz allocation. No history backfill.
@@ -138,6 +181,8 @@ private:
 		_sent = sample;
 		_driving = true;
 		_frames.fetch_add(1);
+
+		if (_mode != Modes::Mode::Stabilized) { publishVerticalIntent(now, _modes.allocationDown()); }
 	}
 
 	void clear()
@@ -424,6 +469,10 @@ private:
 	uint8_t _source{};
 	uORB::Subscription _armed{ORB_ID(actuator_armed)};
 	uORB::Publication<actuator_motors_s> _motors{ORB_ID(actuator_motors)};
+	uORB::Publication<trajectory_setpoint_s> _trajectory{ORB_ID(trajectory_setpoint)};
+	px4::atomic<unsigned> _intent_errors{0};
+	uint64_t _intent_stamp{};
+	float _intent_down{};
 	uORB::Publication<vehicle_thrust_setpoint_s> _thrust{ORB_ID(vehicle_thrust_setpoint)};
 	px4::atomic<unsigned> _frames{0}, _revoked{0};
 	uint64_t _sent{}, _first_live{}, _watchdog{};
