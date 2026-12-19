@@ -156,8 +156,50 @@ static void entry(unsigned gyro, unsigned accel)
 	printf("PASS Altitude -> Position, no early XY or allocation, current loss rejected: %u/%u\n", gyro, accel);
 }
 
+// A covered, fresh allocation before the edge must survive if XY was
+// already valid. Otherwise the next two late allocations can let the
+// existing 10 ms output watchdog expire.
+static void fresh_entry()
+{
+	using Modes = kty::BenchModes;
+	using Mode = Modes::Mode;
+	Modes modes;
+	kty::QuadRateLoop::Sample s{};
+	kty::QuadRateLoop::Trace t{};
+	s.cosine = 1.;
+	s.idle = true;
+	Modes::Nav nav{};
+	nav.z = nav.xy = true;
+	Grid grid;
+	constexpr uint64_t start = 100000;
+	for (unsigned i = 0; i < 2; ++i) {
+		s.time_us = start - 1250 + 1250 * i;
+		assert(modes.step(Mode::Altitude, {}, nav, s, 0., t, true));
+	}
+	assert(t.allocation_time == start);
+	unsigned last_g = 0, last_a = 0;
+	unsigned inputs[][3] = {{0, 0, 0}, {472, 41, 1622}, {1971, 2527, 3650}, {3470, 3770, 4500},
+		{4969, 5013, 5500}, {6468, 6256, 7600}, {7967, 7499, 8300}, {9466, 9985, 10600}};
+	for (auto &r : inputs) {
+		const unsigned g = r[0], a = r[1], now = r[2];
+		const bool pos = g >= 3470;
+		Imu imu{start + g, g ? g - last_g : 1499, a ? a - last_a : 1243};
+		last_g = g;
+		last_a = a;
+		assert(!grid.push(imu, start + a, {{}, nav}, start + now, [&](const Grid::Bin &bin) {
+			s.time_us = bin.end;
+			s.observer_only = start + now - bin.end > Grid::max_age;
+			return modes.step(pos ? Mode::Position : Mode::Altitude, {}, bin.pose.nav, s, 0., t, true,
+					  pos ? start + 3470 : 0);
+		}));
+		assert(t.allocation_time == start + (pos ? 2500 : 0));
+	}
+	puts("PASS already-valid XY: preserved 2500 us allocation; no stale replacement");
+}
+
 int main()
 {
+	fresh_entry();
 	entry(1250, 1250);
 	entry(1499, 1499);
 	entry(1499, 1243);

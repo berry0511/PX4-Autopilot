@@ -342,7 +342,7 @@ private:
 		if (!drive || _neutral_after) { pilot = {0., 0., 0., _mode == Modes::Mode::Stabilized ? -1. : 0.}; }
 
 		// Date the Altitude -> Position upgrade to its first accepted
-		// sensor tuple. Never backdate the new mode into an older IMU bin.
+		// sensor tuple. Missing XY before that edge is not a current loss.
 		if (_mode != Modes::Mode::Position) {
 			_position_entry = 0;
 		} else if (_active && previous_mode == Modes::Mode::Altitude) {

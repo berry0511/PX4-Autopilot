@@ -34,10 +34,11 @@ public:
 	bool step(Mode mode, const Pilot &pilot, const Nav &nav, QuadRateLoop::Sample s, double yaw,
 		  QuadRateLoop::Trace &trace, bool board = false, uint64_t position_entry = 0)
 	{
-		// Only complete older history in the mode that owned it. No
-		// allocation, no post-entry fallback on a missing XY sample.
+		// Only a bin missing XY from before acquisition belongs to
+		// Altitude history. Do not skip a valid, fresh allocation or
+		// fall back on a missing XY sample at/after entry.
 		if (board && _started && _mode == Mode::Altitude && mode == Mode::Position
-		    && s.time_us < position_entry) {
+		    && !nav.xy && s.time_us < position_entry) {
 			mode = Mode::Altitude;
 			s.observer_only = true;
 		}

@@ -16,7 +16,7 @@ A centered in-flight Position entry starts the MAX XY brake using the
 entry velocity. After the velocity ramp and the one-second settling
 counter the horizontal controller captures its own projected point;
 subsequent neutral requests never rewrite it with the switch position.
-For Altitude -> Position only, grid samples ending before the accepted
+For Altitude -> Position only, bins missing XY from before the accepted
 entry tuple advance the prior mode without a new allocation. An exact
 sample uses its own navigation fields; interpolation still requires
 both endpoints. No fallback for a current loss of positioning.
