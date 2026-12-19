@@ -94,10 +94,23 @@ public:
 			if (fabs(climb) > 0.) {
 				height.command = HeightControl::Command::Velocity;
 				height.goal = 100. * climb;
-				_moving = true;
+				if (_loop.controlDue()) {
+					_moving = true;
+					_lock_skip = 0;
+				}
 
-			} else if (_moving) {
-				height.command = HeightControl::Command::Lock;
+			} else if (_moving && _loop.controlDue()) {
+				// MAX M32 sends ZLock at 50 Hz. Each call re-anchors
+				// tracker position, even after braking. Leave the 400 Hz
+				// controller running between requests; never delay release.
+				if (_lock_skip == 0) {
+					height.command = HeightControl::Command::Lock;
+					_lock_skip = 7;
+
+				} else {
+					height.command = HeightControl::Command::Continue;
+					--_lock_skip;
+				}
 			}
 		}
 
@@ -129,5 +142,6 @@ private:
 	Nav _anchor{};
 	Mode _mode{Mode::Stabilized};
 	bool _started{}, _moving{}, _translating{};
+	uint8_t _lock_skip{};
 };
 }

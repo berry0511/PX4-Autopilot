@@ -9,7 +9,7 @@ using Mode = Modes::Mode;
 using Loop = kty::QuadRateLoop;
 
 // One vertical degree of freedom; driven by the completed allocation, no attitude plant.
-static void fly(double hover, bool position, bool descend)
+static void fly(double hover, bool position, bool descend, int phase)
 {
 	Modes modes;
 	Loop::Sample sample{};
@@ -17,6 +17,11 @@ static void fly(double hover, bool position, bool descend)
 	Modes::Nav nav{};
 	nav.xy = nav.z = true;
 	sample.cosine = 1.;
+	kty::HeightControl reference;
+	kty::HeightControl::Output expected{};
+	double previous{};
+	int release = -1;
+	bool in_flight{};
 	double z{}, speed{}, drive{}, held{}, drift{}, upper{};
 	constexpr double dt = 1. / 800.;
 	// Keep the original pre-transition window for uninterrupted holds.
@@ -24,8 +29,8 @@ static void fly(double hover, bool position, bool descend)
 	int up = -1;
 	for (int tick = 0; tick < 20800; ++tick) {
 		sample.time_us += 1250;
-		const bool lower = descend && tick >= 12200 && tick < 13000;
-		const double throttle = tick >= 1600 && tick < 5600 ? .5 : (lower ? -.3 : 0.);
+		const bool lower = descend && tick >= 12200 && tick < 13000 + phase;
+		const double throttle = tick >= 1600 && tick < 5600 + phase ? .5 : (lower ? -.3 : 0.);
 		sample.idle = Modes::idleStick(false, throttle);
 		const double accel = z > 0. || drive > hover ? 980.665 * (drive / hover - 1.) : 0.;
 		sample.up_acceleration = accel;
@@ -35,6 +40,29 @@ static void fly(double hover, bool position, bool descend)
 		const auto mode = position != (tick >= 8600 && tick < 12200) ? Mode::Position : Mode::Altitude;
 		const bool translate = mode == Mode::Position && (tick >= 9000 && tick < 9500);
 		assert(modes.step(mode, {0., translate ? .4 : 0., 0., throttle}, nav, sample, M_PI_2, trace, true));
+		// Independent schedule: issue ZLock at the first consumption
+		// after release, then once per eight 400 Hz updates (MAX M32).
+		if (tick % 2) {
+			using Command = kty::HeightControl::Command;
+			kty::HeightControl::Input h{};
+			h.position = -100. * nav.down;
+			h.velocity = -100. * nav.vd;
+			h.acceleration = -100. * nav.ad;
+			if (fabs(throttle) > .1) {
+				h.command = Command::Velocity;
+				h.goal = 100. * Modes::stick(throttle);
+				release = -1;
+			} else if (in_flight) {
+				if (release < 0) { release = tick; }
+				h.command = (tick - release) % 16 == 0 ? Command::Lock : Command::Continue;
+			}
+			assert(reference.advance(h, trace.vertical, 1., in_flight, previous, expected));
+			assert(trace.height.mode == expected.mode);
+			assert(fabs(trace.height.trajectory.value - expected.trajectory.value) < 1.e-8);
+			assert(fabs(trace.height.throttle - expected.throttle) < 1.e-8);
+			in_flight = trace.flight.airborne;
+			previous = trace.allocation.collective;
+		}
 		if (tick < 1600) { assert(!trace.flight.airborne && trace.allocation.collective == 0.); }
 		if (trace.flight.airborne && up < 0) { up = tick; }
 		if (up >= 0) { assert(trace.flight.airborne); }
@@ -149,8 +177,10 @@ int main()
 		translate(hover, 0.);
 		translate(hover, M_PI_2);
 		for (bool descend : {false, true}) {
-			fly(hover, false, descend);
-			fly(hover, true, descend);
+			for (int phase : {0, 1}) {
+				fly(hover, false, descend, phase);
+				fly(hover, true, descend, phase);
+			}
 		}
 	}
 }

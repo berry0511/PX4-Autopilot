@@ -88,6 +88,7 @@ public:
 
 	// The pilot changes outer loops, not the IMU epoch or actuator session.
 	bool airborne() const { return _flight.flags().airborne; }
+	bool controlDue() const { return _due; }
 
 	void assist(bool height, bool horizontal, double up, double speed)
 	{

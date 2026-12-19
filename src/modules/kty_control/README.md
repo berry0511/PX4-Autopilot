@@ -12,6 +12,10 @@ on ground recheck neutral after changing modes. Ground launch uses the MAX
 20 percentage-point/s ramp on positive stick: do not hold the stick high
 on a bench or a restrained aircraft. In flight center brakes and holds Z.
 Position adds body-relative horizontal velocity, braking and hold.
+After a climb/descent command, release starts Z braking at the first
+400 Hz control update. Only the repeated ZLock request runs at the MAX
+M32 rate (50 Hz); tracking continues in between. The 800 Hz observer
+and the input freshness checks do not run at the pilot-request rate.
 For Altitude/Position the MAX neutral band (50 +/- 5 on 0..100)
 maps to +/-0.1 on the normalized receiver. Subtract it on roll, pitch
 and climb; lock yaw inside it. Retain the existing bench command scales,
