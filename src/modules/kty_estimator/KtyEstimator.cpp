@@ -1156,19 +1156,24 @@ private:
 		_errors->vertical_origin = false;
 	}
 
-	void readBaro(uint64_t now)
+	uint64_t updateBaro()
 	{
 		vehicle_air_data_s a{};
+		const bool updated = _air_data.update(&a);
+		// A report published during the copy must not look future-dated.
+		// Use one post-copy time for expiry and this navigation cycle.
+		const auto now = hrt_absolute_time();
+
 		if (_air.timestamp_sample && now - _air.timestamp_sample > 250000) { resetBaro(); }
 
-		if (!_air_data.update(&a)) { return; }
+		if (!updated) { return now; }
 
 		if (!a.baro_device_id || !a.timestamp_sample || a.timestamp_sample < _epoch
 		    || a.timestamp_sample > a.timestamp || a.timestamp > now || now - a.timestamp_sample > 250000
 		    || !(a.baro_pressure_pa > 0.f) || !PX4_ISFINITE(a.baro_pressure_pa)
 		    || !PX4_ISFINITE(a.baro_alt_meter) || a.timestamp_sample <= _air.timestamp_sample) {
 			resetBaro();
-			return;
+			return now;
 		}
 
 		if (_air.timestamp_sample && (a.baro_device_id != _air.baro_device_id
@@ -1185,6 +1190,7 @@ private:
 		}
 
 		_air = a;
+		return now;
 	}
 
 	// The same MAX bank owns prediction, delayed observations, Z then XY
@@ -1192,8 +1198,7 @@ private:
 	bool navigate(double dt, const matrix::Quatd &attitude, const matrix::Vector3d &force)
 	{
 		auto &nav = *_errors;
-		const auto now = hrt_absolute_time();
-		readBaro(now);
+		const auto now = updateBaro();
 		if (!_cycle.predictPx4(nav, _prediction, attitude, force, dt)) { return false; }
 
 		const double hz = 1. / dt;
