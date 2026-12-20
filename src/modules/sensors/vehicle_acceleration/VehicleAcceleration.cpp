@@ -128,6 +128,7 @@ void VehicleAcceleration::CheckAndUpdateFilters()
 	}
 }
 
+#if !defined(CONFIG_MODULES_KTY_ESTIMATOR)
 void VehicleAcceleration::SensorBiasUpdate(bool force)
 {
 	// find corresponding estimated sensor bias
@@ -152,6 +153,7 @@ void VehicleAcceleration::SensorBiasUpdate(bool force)
 		}
 	}
 }
+#endif
 
 bool VehicleAcceleration::SensorSelectionUpdate(bool force)
 {
@@ -219,7 +221,9 @@ void VehicleAcceleration::Run()
 
 	_calibration.SensorCorrectionsUpdate(selection_updated);
 
+#if !defined(CONFIG_MODULES_KTY_ESTIMATOR)
 	SensorBiasUpdate(selection_updated);
+#endif
 
 	// require valid sensor sample rate to run
 	if (!PX4_ISFINITE(_filter_sample_rate)) {

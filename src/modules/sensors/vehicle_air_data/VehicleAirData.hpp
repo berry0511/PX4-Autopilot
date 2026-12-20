@@ -55,8 +55,10 @@
 #include <uORB/topics/sensor_baro.h>
 #include <uORB/topics/sensors_status.h>
 #include <uORB/topics/vehicle_air_data.h>
+#if !defined(CONFIG_MODULES_KTY_ESTIMATOR)
 #include <uORB/topics/estimator_status_flags.h>
 #include <uORB/topics/sensor_gps.h>
+#endif
 
 using namespace time_literals;
 
@@ -87,8 +89,10 @@ private:
 	void CheckFailover(const hrt_abstime &time_now_us);
 	bool ParametersUpdate(bool force = false);
 	void UpdateStatus();
+#if !defined(CONFIG_MODULES_KTY_ESTIMATOR)
 	bool UpdateRelativeCalibrations(hrt_abstime time_now_us);
 	bool BaroGNSSAltitudeOffset();
+#endif
 
 	static constexpr int MAX_SENSOR_COUNT = 4;
 
@@ -100,7 +104,9 @@ private:
 
 	uORB::Subscription _differential_pressure_sub{ORB_ID(differential_pressure)};
 
+#if !defined(CONFIG_MODULES_KTY_ESTIMATOR)
 	uORB::Subscription _estimator_status_flags_sub{ORB_ID(estimator_status_flags)};
+#endif
 
 	uORB::SubscriptionCallbackWorkItem _sensor_sub[MAX_SENSOR_COUNT] {
 		{this, ORB_ID(sensor_baro), 0},
@@ -109,7 +115,9 @@ private:
 		{this, ORB_ID(sensor_baro), 3},
 	};
 
+#if !defined(CONFIG_MODULES_KTY_ESTIMATOR)
 	uORB::Subscription _vehicle_gps_position_sub{ORB_ID(vehicle_gps_position)};
+#endif
 
 	calibration::Barometer _calibration[MAX_SENSOR_COUNT];
 
@@ -136,6 +144,7 @@ private:
 
 	int8_t _selected_sensor_sub_index{-1};
 
+#if !defined(CONFIG_MODULES_KTY_ESTIMATOR)
 	bool _last_status_baro_fault{false};
 
 	bool _relative_calibration_done{false};
@@ -144,6 +153,7 @@ private:
 	AlphaFilter<float> _delta_baro_gnss_lpf{};
 	float _baro_gnss_offset_t1{NAN};
 	uint64_t _t_first_gnss_sample{0};
+#endif
 
 	DEFINE_PARAMETERS(
 		(ParamFloat<px4::params::SENS_BARO_QNH>) _param_sens_baro_qnh,

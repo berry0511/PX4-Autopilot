@@ -144,8 +144,10 @@ void VehicleAirData::Run()
 
 	const bool parameter_update = ParametersUpdate();
 
+#if !defined(CONFIG_MODULES_KTY_ESTIMATOR)
 	estimator_status_flags_s estimator_status_flags;
 	const bool estimator_status_flags_updated = _estimator_status_flags_sub.update(&estimator_status_flags);
+#endif
 
 	bool updated[MAX_SENSOR_COUNT] {};
 
@@ -202,10 +204,12 @@ void VehicleAirData::Run()
 						ParametersUpdate(true);
 					}
 
+#if !defined(CONFIG_MODULES_KTY_ESTIMATOR)
 					if (estimator_status_flags_updated && _selected_sensor_sub_index >= 0 && _selected_sensor_sub_index == uorb_index
 					    && estimator_status_flags.cs_baro_fault && !_last_status_baro_fault) {
 						_priority[uorb_index] = 1; // 1 is min priority while still being enabled
 					}
+#endif
 
 					// pressure corrected with offset (if available)
 					_calibration[uorb_index].SensorCorrectionsUpdate();
@@ -228,9 +232,11 @@ void VehicleAirData::Run()
 		}
 	}
 
+#if !defined(CONFIG_MODULES_KTY_ESTIMATOR)
 	if (estimator_status_flags_updated) {
 		_last_status_baro_fault = estimator_status_flags.cs_baro_fault;
 	}
+#endif
 
 	// check for the current best sensor
 	int best_index = 0;
@@ -254,6 +260,7 @@ void VehicleAirData::Run()
 		}
 	}
 
+#if !defined(CONFIG_MODULES_KTY_ESTIMATOR)
 	estimator_status_flags_s latest_estimator_status_flags;
 
 	if (_estimator_status_flags_sub.copy(&latest_estimator_status_flags) && !latest_estimator_status_flags.cs_in_air) {
@@ -264,6 +271,7 @@ void VehicleAirData::Run()
 			_baro_gnss_calibration_done = BaroGNSSAltitudeOffset();
 		}
 	}
+#endif
 
 	// Publish
 	if (_param_sens_baro_rate.get() > 0) {
@@ -341,6 +349,7 @@ void VehicleAirData::Run()
 	perf_end(_cycle_perf);
 }
 
+#if !defined(CONFIG_MODULES_KTY_ESTIMATOR)
 bool VehicleAirData::UpdateRelativeCalibrations(const hrt_abstime time_now_us)
 {
 	// delay calibration to allow all drivers to start up
@@ -369,6 +378,7 @@ bool VehicleAirData::UpdateRelativeCalibrations(const hrt_abstime time_now_us)
 
 	return false;
 }
+#endif
 
 void VehicleAirData::CheckFailover(const hrt_abstime &time_now_us)
 {
@@ -481,6 +491,7 @@ void VehicleAirData::PrintStatus()
 	}
 }
 
+#if !defined(CONFIG_MODULES_KTY_ESTIMATOR)
 bool VehicleAirData::BaroGNSSAltitudeOffset()
 {
 	static constexpr float kEpvReq = 8.f;
@@ -570,5 +581,6 @@ bool VehicleAirData::BaroGNSSAltitudeOffset()
 
 	return true;
 }
+#endif
 
 }; // namespace sensors

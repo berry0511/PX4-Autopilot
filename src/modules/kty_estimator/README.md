@@ -1,6 +1,13 @@
 # kty_estimator: IMU diagnostics and bench navigation
 
-The KTY targets exclude EKF2, ATT and LPE. No fallback. H743-v2 multicopter
+The KTY targets exclude EKF2, ATT and LPE. No fallback.
+KTY builds also exclude estimator bias/selector inputs to vehicle acceleration
+and angular velocity, and estimator fault feedback to vehicle air data. The
+estimator-dependent relative and GNSS barometer autocalibration paths are not
+built for KTY, regardless of SENS_BAR_AUTOCAL. Native sensor voting and stored
+sensor calibrations remain; verify their provenance before bench use.
+
+H743-v2 multicopter
 bench startup invokes -b, publishing KTY navigation with fresh magnetic aid.
 H743 -b uses the existing NavigationCycle, calibrated vehicle_air_data,
 and qualified PVT for horizontal positioning. Z is relative to the initial

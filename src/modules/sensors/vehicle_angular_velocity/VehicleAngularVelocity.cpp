@@ -204,6 +204,7 @@ void VehicleAngularVelocity::ResetFilters(const hrt_abstime &time_now_us)
 	}
 }
 
+#if !defined(CONFIG_MODULES_KTY_ESTIMATOR)
 void VehicleAngularVelocity::SensorBiasUpdate(bool force)
 {
 	// find corresponding estimated sensor bias
@@ -226,6 +227,7 @@ void VehicleAngularVelocity::SensorBiasUpdate(bool force)
 		}
 	}
 }
+#endif
 
 bool VehicleAngularVelocity::SensorSelectionUpdate(const hrt_abstime &time_now_us, bool force)
 {
@@ -812,7 +814,9 @@ void VehicleAngularVelocity::Run()
 
 	_calibration.SensorCorrectionsUpdate(selection_updated);
 
+#if !defined(CONFIG_MODULES_KTY_ESTIMATOR)
 	SensorBiasUpdate(selection_updated);
+#endif
 
 	if (_reset_filters) {
 		ResetFilters(time_now_us);

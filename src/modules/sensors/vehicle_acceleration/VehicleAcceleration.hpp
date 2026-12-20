@@ -44,8 +44,10 @@
 #include <uORB/Publication.hpp>
 #include <uORB/Subscription.hpp>
 #include <uORB/SubscriptionCallback.hpp>
+#if !defined(CONFIG_MODULES_KTY_ESTIMATOR)
 #include <uORB/topics/estimator_selector_status.h>
 #include <uORB/topics/estimator_sensor_bias.h>
+#endif
 #include <uORB/topics/parameter_update.h>
 #include <uORB/topics/sensor_accel.h>
 #include <uORB/topics/sensor_selection.h>
@@ -72,15 +74,19 @@ private:
 
 	void CheckAndUpdateFilters();
 	void ParametersUpdate(bool force = false);
+#if !defined(CONFIG_MODULES_KTY_ESTIMATOR)
 	void SensorBiasUpdate(bool force = false);
+#endif
 	bool SensorSelectionUpdate(bool force = false);
 
 	static constexpr int MAX_SENSOR_COUNT = 4;
 
 	uORB::Publication<vehicle_acceleration_s> _vehicle_acceleration_pub{ORB_ID(vehicle_acceleration)};
 
+#if !defined(CONFIG_MODULES_KTY_ESTIMATOR)
 	uORB::Subscription _estimator_selector_status_sub{ORB_ID(estimator_selector_status)};
 	uORB::Subscription _estimator_sensor_bias_sub{ORB_ID(estimator_sensor_bias)};
+#endif
 
 	uORB::SubscriptionInterval _parameter_update_sub{ORB_ID(parameter_update), 1_s};
 
