@@ -251,7 +251,7 @@ private:
 			const bool gap = _have_generation && generation != _generation + 1u;
 			_generation = generation;
 			_have_generation = true;
-			code = gap ? 8 : process(hrt_absolute_time());
+			code = gap ? 8 : process();
 
 			if (code) {
 				clear();
@@ -331,12 +331,45 @@ private:
 		}
 	}
 
-	unsigned process(uint64_t now)
+	unsigned process()
 	{
 		const auto &a = _h.attitude;
 		const auto &l = _h.local;
 		const auto &imu = _h.imu;
 		const uint64_t stamp = a.timestamp_sample;
+
+		// A publisher can preempt any copy. Date all freshness checks after
+		// the reads, including the history age and the first live output.
+		vehicle_status_s v{};
+		manual_control_setpoint_s m{};
+		actuator_armed_s armed{};
+		input_rc_s rc{};
+
+		for (unsigned attempt = 0; ; ++attempt) {
+			if (!_vehicle.copy(&v) || v.failsafe) { return 3; }
+
+			if (!_manual.copy(&m) || !m.valid || !(fabsf(m.roll) <= 1.f && fabsf(m.pitch) <= 1.f
+				&& fabsf(m.yaw) <= 1.f && fabsf(m.throttle) <= 1.f)) { return 4; }
+
+			_armed.copy(&armed);
+			_receiver.copy(&rc);
+
+			// Single-slot topics: require the first three copies to still
+			// describe the instant of the last read. Never spin on churn,
+			// or retry past an observed stop or disarm.
+			if (!_vehicle.updated() && !_manual.updated() && !_armed.updated()) { break; }
+
+			const uint64_t check = hrt_absolute_time();
+
+			// Allow one interleaved publication from each earlier topic.
+			if (attempt == 3 || !receiverValid(rc, m, check)
+			    || ((_session.ready || _session.epoch)
+				&& (rc.input_source != _source || !_session.canWait(check, v, armed, m)))) {
+				return 3;
+			}
+		}
+
+		const uint64_t now = hrt_absolute_time();
 
 		if (!stamp || stamp != l.timestamp_sample || stamp != imu.timestamp_sample
 		    || stamp > _h.timestamp || _h.timestamp > now || now - stamp > kty::BenchGrid::max_age
@@ -345,14 +378,9 @@ private:
 
 		if (imu.delta_angle_clipping || imu.delta_velocity_clipping || !l.heading_good_for_control) { return 9; }
 
-		vehicle_status_s v{};
-		manual_control_setpoint_s m{};
+		if (!v.timestamp || v.timestamp > now || now - v.timestamp > 1500000) { return 3; }
 
-		// Arming alone neither interrupts observer history nor grants actuator authority.
-		if (!_vehicle.copy(&v) || !v.timestamp || v.timestamp > now || now - v.timestamp > 1500000
-		    || v.failsafe) { return 3; }
-
-		if (!_manual.copy(&m) || !m.valid || !m.timestamp_sample || m.timestamp_sample > now
+		if (!m.timestamp_sample || m.timestamp_sample > now
 		    || now - m.timestamp_sample > 250000) { return 4; }
 
 		const auto previous_mode = _mode;
@@ -392,14 +420,7 @@ private:
 
 		Modes::Pilot pilot{m.roll, m.pitch, m.yaw, m.throttle};
 
-		if (!(fabs(pilot.roll) <= 1. && fabs(pilot.pitch) <= 1. && fabs(pilot.yaw) <= 1.
-		      && fabs(pilot.throttle) <= 1.)) { return 4; }
-
-		actuator_armed_s armed{};
-		_armed.copy(&armed);
 		const bool had_epoch = _session.epoch != 0;
-		input_rc_s rc{};
-		_receiver.copy(&rc);
 		const bool receiver = receiverValid(rc, m, now);
 
 		if (!receiver || !_configured || _source != rc.input_source) {
