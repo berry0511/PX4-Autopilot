@@ -1219,7 +1219,12 @@ private:
 
 		const auto result = _cycle.stepPx4(nav, _prediction, now, hz, 0., *_history,
 						  1.e6 / _last_gyro_dt_us, _frames, _alignment);
-		nav.z.index = result.z.correct && _gate[2].outer && _peer[2].stability.axis[2].stable ? 4 : -1;
+		// MS_Position +0x50f8: a wide Z source need not keep the offset
+		// stability latch set. Publish only its current, selected correction.
+		const auto &vertical = _cycle.vertical;
+		const bool baro_ready = result.z.correct && _gate[2].outer && vertical.acquired
+					&& vertical.primary == 4 && _peer[2].stability.axis[2].present;
+		nav.z.index = baro_ready ? 4 : -1;
 		_output->relative_height = true;
 		const int selected = _cycle.horizontal.selected - 6;
 		nav.xy.index = -1;

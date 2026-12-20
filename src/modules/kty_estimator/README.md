@@ -5,8 +5,11 @@ bench startup invokes -b, publishing KTY navigation with fresh magnetic aid.
 H743 -b uses the existing NavigationCycle, calibrated vehicle_air_data,
 and qualified PVT for horizontal positioning. Z is relative to the initial
 barometric sample, not MSL. Require increasing device-bound samples, valid
-pressure, MAX vertical acquisition and stable rate envelope. Reset on
-250 ms outage, device/calibration change or a >2 m single-step discontinuity.
+pressure and current correction from the acquired wide Z source (slot 4).
+The spread check for initial capture stays in VerticalSelection. The separate
+offset stability flag does not revoke an already selected wide source.
+Reset on sample age >250 ms, device/calibration change or a >2 m single-step
+discontinuity.
 Reacquisition establishes a new local Z datum. GPS is not needed for Z.
 MSL metadata needs an actual qualified GNSS altitude anchor; it is not
 a source of local Z corrections. Horizontal uncertainty uses the receiver
