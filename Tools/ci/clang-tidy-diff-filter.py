@@ -11,15 +11,9 @@ actually analyze against the current compilation database:
     compiled. Feeding them to clang-tidy-diff produces spurious
     "header not found" errors (gtest/gtest.h in particular).
 
-  - C++ headers (.hpp, .hxx) pass through. clang-tidy-diff parses each
-    one on its own, with flags borrowed from a nearby source file.
-    Those under boards/ or platforms/nuttx/ are dropped: they are not
-    built for SITL, so the borrowed flags are not theirs.
-
-  - .h headers are dropped. Many are shared with C or are board/NuttX
-    configuration, and parsed alone as C++ they draw findings that do
-    not apply. The gating clang-tidy run's header filter only matches
-    .hpp, so it never lints them either.
+  - Header files (.h, .hpp, .hxx) always pass through. clang-tidy
+    analyzes header changes via the TUs that include them; there is
+    no separate TU for a header to match against the database.
 
   - All other files (CMakeLists.txt, .yml, .md, etc.) are dropped.
 
@@ -31,7 +25,6 @@ Used by .github/workflows/clang-tidy.yml as a pre-filter for the
 """
 
 import argparse
-import importlib.util
 import json
 import os
 import subprocess
@@ -39,8 +32,7 @@ import sys
 
 
 SOURCE_EXTS = {'.c', '.cpp', '.cc', '.cxx', '.m', '.mm'}
-HEADER_EXTS = {'.hpp', '.hxx'}
-EXCLUDED_HEADER_DIRS = ('boards/', 'platforms/nuttx/')
+HEADER_EXTS = {'.h', '.hpp', '.hxx'}
 
 
 def load_db_files(build_dir):
@@ -61,15 +53,6 @@ def load_db_files(build_dir):
     return paths
 
 
-def vendored_dirs():
-    """Vendored directories, from the gating run's list, matched on a '/' boundary."""
-    path = os.path.join(os.path.dirname(os.path.abspath(__file__)), 'run-clang-tidy-pr.py')
-    spec = importlib.util.spec_from_file_location('run_clang_tidy_pr', path)
-    module = importlib.util.module_from_spec(spec)
-    spec.loader.exec_module(module)
-    return tuple(d.rstrip('/') + '/' for d in module.VENDORED)
-
-
 def changed_files(base_ref):
     out = subprocess.check_output(
         ['git', 'diff', '--name-only', '{}...HEAD'.format(base_ref)],
@@ -78,13 +61,11 @@ def changed_files(base_ref):
     return [line.strip() for line in out.splitlines() if line.strip()]
 
 
-def keep_file(path, db_files, vendored):
+def keep_file(path, db_files):
     """Decide whether to keep this path in the filtered diff."""
-    if path.startswith(vendored):
-        return False
     ext = os.path.splitext(path)[1].lower()
     if ext in HEADER_EXTS:
-        return not path.startswith(EXCLUDED_HEADER_DIRS)
+        return True
     if ext in SOURCE_EXTS:
         return path in db_files
     return False
@@ -110,14 +91,13 @@ def main():
     db_files = load_db_files(args.build_dir)
     changed = changed_files(args.base_ref)
 
-    vendored = vendored_dirs()
-    keep = [p for p in changed if keep_file(p, db_files, vendored)]
+    keep = [p for p in changed if keep_file(p, db_files)]
     dropped = [p for p in changed if p not in keep]
 
     print('clang-tidy-diff-filter: kept {} of {} changed files'.format(
         len(keep), len(changed)))
     if dropped:
-        print('  dropped (vendored, not in compile_commands.json, or not source/header):')
+        print('  dropped (not in compile_commands.json or not source/header):')
         for p in dropped:
             print('    {}'.format(p))
 

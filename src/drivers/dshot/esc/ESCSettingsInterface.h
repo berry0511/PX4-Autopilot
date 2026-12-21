@@ -48,7 +48,6 @@ public:
 	virtual bool decodeInfoResponse(const uint8_t *buf, int size) = 0;
 	virtual int getExpectedResponseSize() = 0;
 	virtual void publish_latest() { /* no-op */};
-	virtual void invalidate() { /* no-op */};
 
 	// TODO: function to read data
 	// TODO: function to write data

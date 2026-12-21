@@ -78,10 +78,7 @@ public:
 		if (uORB::SubscriptionCallbackWorkItem::update(&sensor_gnss_relative)) {
 			ardupilot::gnss::RelPosHeading rel_pos_heading{};
 
-			// 0 is UNKNOWN: the receiver latency is then applied by the autopilot
-			if (sensor_gnss_relative.timestamp_sample != 0) {
-				rel_pos_heading.timestamp.usec = bus_timestamp_usec(getNode(), sensor_gnss_relative.timestamp_sample);
-			}
+			rel_pos_heading.timestamp.usec = bus_timestamp_usec(getNode(), sensor_gnss_relative.timestamp_sample);
 
 			const bool heading_valid = sensor_gnss_relative.heading_valid && PX4_ISFINITE(sensor_gnss_relative.heading);
 

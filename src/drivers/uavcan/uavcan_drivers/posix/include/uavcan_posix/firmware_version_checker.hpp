@@ -57,16 +57,15 @@ class FirmwareVersionChecker : public uavcan::IFirmwareVersionChecker
 		uint8_t unique_id[16];
 	};
 
-	// Dynamic allocation is acceptable here: nodes are only added while disarmed.
-	// A node that no longer needs an update is removed in any arming state.
-	// The list is cleared in the destructor.
+	// Dynamic allocation is acceptable here: firmware updates only occur before arming
+	// (shouldRequestFirmwareUpdate returns false when armed), so nodes are added and
+	// removed only during the pre-arm phase. The list is cleared in the destructor.
 	List<UpdatingNode *> _updating_nodes;
 
 	bool _armed = false;
 
 	BasePathString base_path_;
 	BasePathString alt_base_path_;
-	BasePathString nfs_base_path_;
 
 	static void addSlash(BasePathString &path)
 	{
@@ -113,6 +112,10 @@ protected:
 	{
 		using namespace std;
 
+		if (_armed) {
+			return false;
+		}
+
 		// per spec: all-zeros unique_id is undefined; node cannot be reliably identified
 		const uint8_t zero_uid[16] {};
 
@@ -156,14 +159,6 @@ protected:
 				found = getFileInfo(bin_file_path, descriptor) == 0;
 			}
 
-			if (!found && !nfs_base_path_.empty()) {
-				snprintf(bin_file_name, sizeof(bin_file_name), "%u.bin", board_id);
-				snprintf(bin_file_path, sizeof(bin_file_path), "%s/%s",
-					 nfs_base_path_.c_str(), bin_file_name);
-
-				found = getFileInfo(bin_file_path, descriptor) == 0;
-			}
-
 			if (found && (node_info.software_version.image_crc == 0 ||
 				      (node_info.software_version.major == 0 && node_info.software_version.minor == 0) ||
 				      descriptor.image_crc != node_info.software_version.image_crc)) {
@@ -177,7 +172,7 @@ protected:
 			return memcmp(node->unique_id, uid, 16) == 0;
 		});
 
-		if (rv && !_armed) {
+		if (rv) {
 			if (!existing) {
 				UpdatingNode *new_node = new UpdatingNode();
 
@@ -187,13 +182,13 @@ protected:
 				}
 			}
 
-		} else if (!rv) {
+		} else {
 			if (existing) {
 				_updating_nodes.deleteNode(existing);
 			}
 		}
 
-		return rv && !_armed;
+		return rv;
 	}
 
 	/**
@@ -310,13 +305,6 @@ out_close:
 	bool hasUpdatingNodes() const
 	{
 		return !_updating_nodes.empty();
-	}
-
-	const BasePathString &getFirmwareNfsBasePath() const { return nfs_base_path_; }
-
-	void setFirmwareNfsBasePath(const char *path)
-	{
-		nfs_base_path_ = path;
 	}
 
 	static char getPathSeparator()

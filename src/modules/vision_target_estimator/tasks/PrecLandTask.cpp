@@ -135,7 +135,7 @@ bool PrecLandTask::updateMissionSetpoint()
 	navigator_mission_item_s navigator_mission_item{};
 
 	// The live triplet is rewritten by precland once the task starts, while navigator_mission_item
-	// keeps publishing the logical land item selected by mission or Return. Prefer that stable source
+	// keeps publishing the logical land item selected by mission or RTL. Prefer that stable source
 	// and keep the triplet as a fallback for paths that do not publish navigator mission items.
 	if (_navigator_mission_item_sub.copy(&navigator_mission_item) && cacheMissionSetpoint(navigator_mission_item)) {
 		return true;
@@ -161,8 +161,7 @@ bool PrecLandTask::cacheMissionSetpoint(const navigator_mission_item_s &mission_
 
 	float altitude_amsl = mission_item.altitude;
 
-	if (mission_item.frame == navigator_mission_item_s::FRAME_GLOBAL_RELATIVE_ALT
-	    || mission_item.frame == navigator_mission_item_s::FRAME_GLOBAL_RELATIVE_ALT_INT) {
+	if (mission_item.altitude_is_relative) {
 		home_position_s home_position{};
 
 		if (!_home_position_sub.copy(&home_position) || !PX4_ISFINITE(home_position.alt)) {

@@ -70,7 +70,7 @@ BATT_SMBUS::BATT_SMBUS(const I2CSPIDriverConfig &config, SMBus *interface) :
 
 	_interface->init();
 	// unseal() here to allow an external config script to write to protected flash.
-	// This is necessary to avoid bus errors due to using standard i2c mode instead of SMbus mode.
+	// This is neccessary to avoid bus errors due to using standard i2c mode instead of SMbus mode.
 	// The external config script should then seal() the device.
 	unseal();
 }
@@ -130,7 +130,7 @@ void BATT_SMBUS::RunImpl()
 
 	new_report.current_average_a = average_current;
 
-	// If current is high, turn under voltage protection off. This is necessary to prevent
+	// If current is high, turn under voltage protection off. This is neccessary to prevent
 	// a battery from cutting off while flying with high current near the end of the packs capacity.
 	set_undervoltage_protection(average_current);
 
@@ -658,42 +658,24 @@ extern "C" __EXPORT int batt_smbus_main(int argc, char *argv[])
 	}
 	if (!strcmp(verb, "write_flash")) {
 		cli.custom1 = 6;
+		if (argc >= 3) {
+			uint16_t address = atoi(argv[1]);
+			unsigned length = atoi(argv[2]);
+			uint8_t tx_buf[33];
+			cli.custom_data = &tx_buf;
 
-		// Locate the verb in argv because px4_getopt reorders options ahead of positional arguments.
-		int verb_idx = 1;
-
-		while (verb_idx < argc && argv[verb_idx] != verb) {
-			verb_idx++;
-		}
-
-		const int remaining_argc = argc - verb_idx;
-		char **remaining_argv = &argv[verb_idx];
-
-		if (remaining_argc >= 3) {
-			uint16_t address = atoi(remaining_argv[1]);
-			int length = atoi(remaining_argv[2]);
-
-			if (length <= 0 || length > MAC_DATA_BUFFER_SIZE) {
-				PX4_WARN("Data length out of range: 1..%d bytes", MAC_DATA_BUFFER_SIZE);
+			if (length > 32) {
+				PX4_WARN("Data length out of range: Max 32 bytes");
 				return 1;
 			}
 
-			if (remaining_argc < 3 + length) {
-				PX4_ERR("Not enough data bytes: expected %d, got %d", length, remaining_argc - 3);
-				ThisDriver::print_usage();
-				return -1;
-			}
-
-			uint8_t tx_buf[MAC_DATA_BUFFER_SIZE + 1] {};
-			cli.custom_data = tx_buf;
-
-			tx_buf[0] = (uint8_t)length;
-
+			tx_buf[0] = length;
 			// Data needs to be fed in 1 byte (0x01) at a time.
-			for (int i = 0; i < length; i++) {
-				tx_buf[i + 1] = (uint8_t)atoi(remaining_argv[3 + i]);
+			for (unsigned i = 0; i < length; i++) {
+				if ((unsigned)argc <= 3 + i) {
+					tx_buf[i+1] = atoi(argv[3 + i]);
+				}
 			}
-
 			cli.custom2 = address;
 			return ThisDriver::module_custom_method(cli, iterator);
 		}

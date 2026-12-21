@@ -5,7 +5,7 @@ namespace sensor_simulator
 namespace sensor
 {
 
-Flow::Flow(std::shared_ptr<Ekf> ekf, uint8_t instance): Sensor(ekf), _instance(instance)
+Flow::Flow(std::shared_ptr<Ekf> ekf): Sensor(ekf)
 {
 }
 
@@ -15,8 +15,8 @@ Flow::~Flow()
 
 void Flow::send(uint64_t time)
 {
-	_flow_data.time_us = time - _latency_us;
-	_ekf->setOpticalFlowData(_flow_data, _instance);
+	_flow_data.time_us = time;
+	_ekf->setOpticalFlowData(_flow_data);
 }
 
 void Flow::setData(const flowSample &flow)

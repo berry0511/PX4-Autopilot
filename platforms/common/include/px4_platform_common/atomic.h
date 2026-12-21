@@ -74,9 +74,7 @@
 #if defined(__PX4_NUTTX)
 # include <nuttx/config.h>
 # include <nuttx/irq.h>
-#elif defined(__PX4_ZEPHYR)
-# include <zephyr/irq.h>
-#endif
+#endif // __PX4_NUTTX
 
 // On a single-core NuttX build the hardware memory barrier (`dmb`) a seq_cst atomic
 // emits is unnecessary for inter-thread ordering; a compiler-only fence is sufficient
@@ -95,32 +93,32 @@ class atomic
 {
 public:
 
-#if defined(__PX4_POSIX) && !defined(__PX4_ZEPHYR)
+#if defined(__PX4_POSIX)
 	// Ensure that all operations are lock-free, so that 'atomic' can be used from
 	// IRQ handlers. This might not be required everywhere though.
 	static_assert(__atomic_always_lock_free(sizeof(T), 0), "atomic is not lock-free for the given type T");
 #endif // __PX4_POSIX
 
 	atomic() = default;
-	explicit constexpr atomic(T value) : _value(value) {}
+	explicit atomic(T value) : _value(value) {}
 
 	/**
 	 * Atomically read the current value
 	 */
 	inline T load() const
 	{
-#if defined(__PX4_NUTTX) || defined(__PX4_ZEPHYR)
+#if defined(__PX4_NUTTX)
 
 		if (!__atomic_always_lock_free(sizeof(T), 0)) {
 			// Not lock-free (e.g. 64-bit on a 32-bit core): a critical section
 			// provides both atomicity and full ordering.
-			const auto flags = lock();
+			irqstate_t flags = enter_critical_section();
 			T val = _value;
-			unlock(flags);
+			leave_critical_section(flags);
 			return val;
 		}
 
-#endif // __PX4_NUTTX || __PX4_ZEPHYR
+#endif // __PX4_NUTTX
 
 #if PX4_ATOMIC_SINGLE_CORE
 		// Single core: a relaxed load (a plain, non-tearing ldr) plus a
@@ -141,16 +139,16 @@ public:
 	 */
 	inline void store(T value)
 	{
-#if defined(__PX4_NUTTX) || defined(__PX4_ZEPHYR)
+#if defined(__PX4_NUTTX)
 
 		if (!__atomic_always_lock_free(sizeof(T), 0)) {
-			const auto flags = lock();
+			irqstate_t flags = enter_critical_section();
 			_value = value;
-			unlock(flags);
+			leave_critical_section(flags);
 			return;
 		}
 
-#endif // __PX4_NUTTX || __PX4_ZEPHYR
+#endif // __PX4_NUTTX
 
 #if PX4_ATOMIC_SINGLE_CORE
 		__atomic_signal_fence(__ATOMIC_SEQ_CST);
@@ -166,17 +164,17 @@ public:
 	 */
 	inline T fetch_add(T num)
 	{
-#if defined(__PX4_NUTTX) || defined(__PX4_ZEPHYR)
+#if defined(__PX4_NUTTX)
 
 		if (!__atomic_always_lock_free(sizeof(T), 0)) {
-			const auto flags = lock();
+			irqstate_t flags = enter_critical_section();
 			T ret = _value;
 			_value += num;
-			unlock(flags);
+			leave_critical_section(flags);
 			return ret;
 		}
 
-#endif // __PX4_NUTTX || __PX4_ZEPHYR
+#endif // __PX4_NUTTX
 
 #if PX4_ATOMIC_SINGLE_CORE
 		__atomic_signal_fence(__ATOMIC_SEQ_CST);
@@ -194,17 +192,17 @@ public:
 	 */
 	inline T fetch_sub(T num)
 	{
-#if defined(__PX4_NUTTX) || defined(__PX4_ZEPHYR)
+#if defined(__PX4_NUTTX)
 
 		if (!__atomic_always_lock_free(sizeof(T), 0)) {
-			const auto flags = lock();
+			irqstate_t flags = enter_critical_section();
 			T ret = _value;
 			_value -= num;
-			unlock(flags);
+			leave_critical_section(flags);
 			return ret;
 		}
 
-#endif // __PX4_NUTTX || __PX4_ZEPHYR
+#endif // __PX4_NUTTX
 
 #if PX4_ATOMIC_SINGLE_CORE
 		__atomic_signal_fence(__ATOMIC_SEQ_CST);
@@ -222,17 +220,17 @@ public:
 	 */
 	inline T fetch_and(T num)
 	{
-#if defined(__PX4_NUTTX) || defined(__PX4_ZEPHYR)
+#if defined(__PX4_NUTTX)
 
 		if (!__atomic_always_lock_free(sizeof(T), 0)) {
-			const auto flags = lock();
+			irqstate_t flags = enter_critical_section();
 			T val = _value;
 			_value &= num;
-			unlock(flags);
+			leave_critical_section(flags);
 			return val;
 		}
 
-#endif // __PX4_NUTTX || __PX4_ZEPHYR
+#endif // __PX4_NUTTX
 
 #if PX4_ATOMIC_SINGLE_CORE
 		__atomic_signal_fence(__ATOMIC_SEQ_CST);
@@ -250,17 +248,17 @@ public:
 	 */
 	inline T fetch_xor(T num)
 	{
-#if defined(__PX4_NUTTX) || defined(__PX4_ZEPHYR)
+#if defined(__PX4_NUTTX)
 
 		if (!__atomic_always_lock_free(sizeof(T), 0)) {
-			const auto flags = lock();
+			irqstate_t flags = enter_critical_section();
 			T val = _value;
 			_value ^= num;
-			unlock(flags);
+			leave_critical_section(flags);
 			return val;
 		}
 
-#endif // __PX4_NUTTX || __PX4_ZEPHYR
+#endif // __PX4_NUTTX
 
 #if PX4_ATOMIC_SINGLE_CORE
 		__atomic_signal_fence(__ATOMIC_SEQ_CST);
@@ -278,17 +276,17 @@ public:
 	 */
 	inline T fetch_or(T num)
 	{
-#if defined(__PX4_NUTTX) || defined(__PX4_ZEPHYR)
+#if defined(__PX4_NUTTX)
 
 		if (!__atomic_always_lock_free(sizeof(T), 0)) {
-			const auto flags = lock();
+			irqstate_t flags = enter_critical_section();
 			T val = _value;
 			_value |= num;
-			unlock(flags);
+			leave_critical_section(flags);
 			return val;
 		}
 
-#endif // __PX4_NUTTX || __PX4_ZEPHYR
+#endif // __PX4_NUTTX
 
 #if PX4_ATOMIC_SINGLE_CORE
 		__atomic_signal_fence(__ATOMIC_SEQ_CST);
@@ -306,17 +304,17 @@ public:
 	 */
 	inline T fetch_nand(T num)
 	{
-#if defined(__PX4_NUTTX) || defined(__PX4_ZEPHYR)
+#if defined(__PX4_NUTTX)
 
 		if (!__atomic_always_lock_free(sizeof(T), 0)) {
-			const auto flags = lock();
+			irqstate_t flags = enter_critical_section();
 			T ret = _value;
 			_value = ~(_value & num);
-			unlock(flags);
+			leave_critical_section(flags);
 			return ret;
 		}
 
-#endif // __PX4_NUTTX || __PX4_ZEPHYR
+#endif // __PX4_NUTTX
 
 #if PX4_ATOMIC_SINGLE_CORE
 		__atomic_signal_fence(__ATOMIC_SEQ_CST);
@@ -338,24 +336,24 @@ public:
 	 */
 	inline bool compare_exchange(T *expected, T desired)
 	{
-#if defined(__PX4_NUTTX) || defined(__PX4_ZEPHYR)
+#if defined(__PX4_NUTTX)
 
 		if (!__atomic_always_lock_free(sizeof(T), 0)) {
-			const auto flags = lock();
+			irqstate_t flags = enter_critical_section();
 
 			if (_value == *expected) {
 				_value = desired;
-				unlock(flags);
+				leave_critical_section(flags);
 				return true;
 
 			} else {
 				*expected = _value;
-				unlock(flags);
+				leave_critical_section(flags);
 				return false;
 			}
 		}
 
-#endif // __PX4_NUTTX || __PX4_ZEPHYR
+#endif // __PX4_NUTTX
 
 #if PX4_ATOMIC_SINGLE_CORE
 		__atomic_signal_fence(__ATOMIC_SEQ_CST);
@@ -368,14 +366,6 @@ public:
 	}
 
 private:
-
-#if defined(__PX4_NUTTX)
-	static irqstate_t lock() { return enter_critical_section(); }
-	static void unlock(irqstate_t flags) { leave_critical_section(flags); }
-#elif defined(__PX4_ZEPHYR)
-	static unsigned int lock() { return irq_lock(); }
-	static void unlock(unsigned int key) { irq_unlock(key); }
-#endif
 
 	T _value {};
 };

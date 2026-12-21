@@ -7,7 +7,7 @@ const { site } = useData();
 
 <div v-if="site.title !== 'PX4 Guide (main)'">
   <div class="custom-block danger">
-    <p class="custom-block-title">This page may be out of date. <a href="https://docs.px4.io/main/en/test_and_ci/test_flights" target="_self">See the latest version</a>.</p>
+    <p class="custom-block-title">This page may be out of date. <a href="https://docs.px4.io/main/en/test_and_ci/test_flights">See the latest version</a>.</p>
   </div>
 </div>
 
@@ -34,7 +34,6 @@ These are run by the test team as part of release testing, and for more signific
 - [MC_08 - DSHOT ESC](../test_cards/mc_08_dshot.md)
 - [MC_09 - VIO (Visual-Inertial Odometry)](../test_cards/mc_09_vio.md)
 - [MC_10 - Optical Flow / GPS Mixed](../test_cards/mc_10_optical_flow_gps_mixed.md)
-- [MC_11 - Companion Computer (ROS 2 External Mode)](../test_cards/mc_11_companion_ros2_external_mode.md)
 
 ### Fixed Wing
 

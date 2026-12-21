@@ -32,6 +32,10 @@
  ****************************************************************************/
 
 #include "VehicleIMU.hpp"
+#if defined(CONFIG_ARCH_BOARD_PX4_SITL) && defined(CONFIG_MODULES_KTY_ESTIMATOR)
+#include <cstdlib>
+#include <cstring>
+#endif
 
 #include <px4_platform_common/log.h>
 #include <px4_platform_common/events.h>
@@ -50,7 +54,11 @@ namespace sensors
 VehicleIMU::VehicleIMU(int instance, uint8_t accel_index, uint8_t gyro_index, const px4::wq_config_t &config) :
 	ModuleParams(nullptr),
 	ScheduledWorkItem(MODULE_NAME, config),
+#if defined(CONFIG_ARCH_BOARD_MICOAIR_H743_V2) && defined(CONFIG_MODULES_KTY_ESTIMATOR) && defined(CONFIG_MODULES_KTY_CONTROL)
+	_sensor_accel_sub(this, ORB_ID(sensor_accel), accel_index),
+#else
 	_sensor_accel_sub(ORB_ID(sensor_accel), accel_index),
+#endif
 	_sensor_gyro_sub(this, ORB_ID(sensor_gyro), gyro_index),
 	_instance(instance)
 {
@@ -71,6 +79,15 @@ VehicleIMU::VehicleIMU(int instance, uint8_t accel_index, uint8_t gyro_index, co
 #endif
 	// advertise immediately to ensure consistent ordering
 	_vehicle_imu_pub.advertise();
+#if defined(CONFIG_ARCH_BOARD_PX4_SITL) && defined(CONFIG_MODULES_KTY_ESTIMATOR)
+	const char *stop = std::getenv("PX4_KTY_X500_STOP");
+	const char *model = std::getenv("PX4_SIM_MODEL");
+	const char *flight = std::getenv("PX4_KTY_X500_FLIGHT");
+	_kty_buffer = _instance == 0 && model && !strcmp(model, "gz_x500")
+		      && ((stop && !strcmp(stop, "1")) || (flight && !strcmp(flight, "1")));
+#elif defined(CONFIG_ARCH_BOARD_MICOAIR_H743_V2) && defined(CONFIG_MODULES_KTY_ESTIMATOR)
+	_kty_pub.advertise();
+#endif
 	_vehicle_imu_status_pub.advertise();
 }
 
@@ -99,6 +116,9 @@ void VehicleIMU::Stop()
 {
 	// clear all registered callbacks
 	_sensor_gyro_sub.unregisterCallback();
+#if defined(CONFIG_ARCH_BOARD_MICOAIR_H743_V2) && defined(CONFIG_MODULES_KTY_ESTIMATOR) && defined(CONFIG_MODULES_KTY_CONTROL)
+	_sensor_accel_sub.unregisterCallback();
+#endif
 
 	Deinit();
 }
@@ -124,7 +144,7 @@ bool VehicleIMU::ParametersUpdate(bool force)
 		_accel_calibration.ParametersUpdate();
 		_gyro_calibration.ParametersUpdate();
 
-		_notify_clipping = _param_sens_imu_clpnoti.get();
+		_notify_clipping = _param_sens_imu_notify_clipping.get();
 
 		if (accel_calibration_count != _accel_calibration.calibration_count()) {
 			// if calibration changed reset any existing learned calibration
@@ -174,6 +194,9 @@ void VehicleIMU::Run()
 
 	if (!_accel_calibration.enabled() || !_gyro_calibration.enabled()) {
 		_sensor_gyro_sub.unregisterCallback();
+#if defined(CONFIG_ARCH_BOARD_MICOAIR_H743_V2) && defined(CONFIG_MODULES_KTY_ESTIMATOR) && defined(CONFIG_MODULES_KTY_CONTROL)
+		_sensor_accel_sub.unregisterCallback();
+#endif
 		ScheduleDelayed(1_s);
 		return;
 	}
@@ -195,6 +218,19 @@ void VehicleIMU::Run()
 
 	int sensor_sub_updates = 0;
 
+#if defined(CONFIG_ARCH_BOARD_PX4_SITL) && defined(CONFIG_MODULES_KTY_ESTIMATOR)
+	// KTY history needs each 800 Hz pair, not a single integral over the backlog.
+	// Decide at entry: never switch a skewed or partially accumulated callback mid-run.
+	const bool aligned_entry = _kty_buffer && _intervals_configured && !_update_integrator_config
+				   && _imu_integration_interval_us == 1250 && _gyro_integrator.get_reset_samples() == 1
+				   && _accel_integrator.get_reset_samples() == 1 && _gyro_timestamp_sample_last != 0
+				   && _gyro_timestamp_sample_last == _accel_timestamp_sample_last
+				   && _gyro_integrator.integral_dt() < sensors::Integrator::DT_MIN
+				   && _accel_integrator.integral_dt() < sensors::Integrator::DT_MIN;
+#else
+	constexpr bool aligned_entry = false;
+#endif
+
 	while ((_sensor_gyro_sub.updated() || _sensor_accel_sub.updated())
 	       && (sensor_sub_updates < math::max(sensor_accel_s::ORB_QUEUE_LENGTH, sensor_gyro_s::ORB_QUEUE_LENGTH))) {
 		sensor_sub_updates++;
@@ -202,9 +238,10 @@ void VehicleIMU::Run()
 		bool updated = false;
 
 		bool consume_all_gyro = !_intervals_configured || _data_gap;
+		const bool paired = aligned_entry && !_data_gap && _gyro_timestamp_sample_last == _accel_timestamp_sample_last;
 
 		// monitor scheduling latency and force catch up with latest gyro if falling behind
-		if (_intervals_configured && !consume_all_gyro && _sensor_gyro_sub.updated()
+		if (!paired && _intervals_configured && !consume_all_gyro && _sensor_gyro_sub.updated()
 		    && _gyro_publish_latency_mean_us.valid() && _gyro_mean_interval_us.valid()
 		    && (_gyro_publish_latency_mean_us.mean() > _gyro_mean_interval_us.mean())
 		   ) {
@@ -224,14 +261,25 @@ void VehicleIMU::Run()
 			}
 		}
 
+#if defined(CONFIG_ARCH_BOARD_MICOAIR_H743_V2) && defined(CONFIG_MODULES_KTY_ESTIMATOR) && defined(CONFIG_MODULES_KTY_CONTROL)
+		// Subtract integer timestamps before comparing with a fractional sample period.
+		const auto accel_behind = [this]() {
+			return _gyro_timestamp_sample_last > _accel_timestamp_sample_last
+			       && (_gyro_timestamp_sample_last - _accel_timestamp_sample_last) > 0.5f * _accel_interval_us;
+		};
 
+#else
+		const auto accel_behind = [this]() {
+			return _accel_timestamp_sample_last < (_gyro_timestamp_sample_last - 0.5f * _accel_interval_us);
+		};
+#endif
 		// update accel until integrator ready and caught up to gyro
 		int sensor_accel_sub_updates = 0;
 
 		while (_sensor_accel_sub.updated()
 		       && (sensor_accel_sub_updates < sensor_accel_s::ORB_QUEUE_LENGTH)
 		       && (!_accel_integrator.integral_ready() || !_intervals_configured || _data_gap
-			   || !AccelCaughtUp(_accel_timestamp_sample_last, _gyro_timestamp_sample_last, _accel_interval_us))
+			   || accel_behind())
 		      ) {
 
 			sensor_accel_sub_updates++;
@@ -253,7 +301,26 @@ void VehicleIMU::Run()
 
 		// publish if both accel & gyro integrators are ready
 		if (_intervals_configured && _accel_integrator.integral_ready() && _gyro_integrator.integral_ready()) {
+#if defined(CONFIG_ARCH_BOARD_MICOAIR_H743_V2) && defined(CONFIG_MODULES_KTY_ESTIMATOR) && defined(CONFIG_MODULES_KTY_CONTROL)
+			// The last complete accel may be almost a full period behind. Keep the
+			// integrals intact until the closer real sample wakes us. Never wait
+			// through another gyro update, a raw gap or a failed registration.
+			if (_sensor_accel_sub.registered() && !_data_gap && !_sensor_gyro_sub.updated() && accel_behind()) {
+				break;
+			}
+#endif
 			if (Publish()) {
+#if defined(CONFIG_ARCH_BOARD_MICOAIR_H743_V2) && defined(CONFIG_MODULES_KTY_ESTIMATOR) && defined(CONFIG_MODULES_KTY_CONTROL)
+				if (_sensor_accel_sub.registered() && _sensor_gyro_sub.updated()) {
+					ScheduleNow();
+				}
+#endif
+				// Drain only complete pairs, within the existing queue-length budget.
+				if (paired && !_data_gap && _gyro_timestamp_sample_last == _accel_timestamp_sample_last
+				    && _sensor_gyro_sub.updated() && _sensor_accel_sub.updated()) {
+					continue;
+				}
+
 				break;
 			}
 		}
@@ -288,6 +355,9 @@ bool VehicleIMU::UpdateAccel()
 	if (_sensor_accel_sub.update(&accel)) {
 		if (_sensor_accel_sub.get_last_generation() != _accel_last_generation + 1) {
 			_data_gap = true;
+#if defined(CONFIG_ARCH_BOARD_MICOAIR_H743_V2) && defined(CONFIG_MODULES_KTY_ESTIMATOR)
+			_kty_gap = true;
+#endif
 			perf_count(_accel_generation_gap_perf);
 
 		} else {
@@ -327,7 +397,7 @@ bool VehicleIMU::UpdateAccel()
 
 		_accel_last_generation = _sensor_accel_sub.get_last_generation();
 
-		_accel_calibration.set_device_id(accel.device_id, accel.is_external);
+		_accel_calibration.set_device_id(accel.device_id);
 
 		if (accel.error_count != _status.accel_error_count) {
 			_publish_status = true;
@@ -417,6 +487,9 @@ bool VehicleIMU::UpdateGyro()
 	if (_sensor_gyro_sub.update(&gyro)) {
 		if (_sensor_gyro_sub.get_last_generation() != _gyro_last_generation + 1) {
 			_data_gap = true;
+#if defined(CONFIG_ARCH_BOARD_MICOAIR_H743_V2) && defined(CONFIG_MODULES_KTY_ESTIMATOR)
+			_kty_gap = true;
+#endif
 			perf_count(_gyro_generation_gap_perf);
 
 		} else {
@@ -461,7 +534,7 @@ bool VehicleIMU::UpdateGyro()
 		_gyro_timestamp_sample_last = gyro.timestamp_sample;
 		_gyro_timestamp_last = gyro.timestamp;
 
-		_gyro_calibration.set_device_id(gyro.device_id, gyro.is_external);
+		_gyro_calibration.set_device_id(gyro.device_id);
 
 		if (gyro.error_count != _status.gyro_error_count) {
 			_publish_status = true;
@@ -662,6 +735,25 @@ bool VehicleIMU::Publish()
 			imu.gyro_calibration_count = _gyro_calibration.calibration_count();
 			imu.timestamp = hrt_absolute_time();
 			_vehicle_imu_pub.publish(imu);
+#if defined(CONFIG_ARCH_BOARD_MICOAIR_H743_V2) && defined(CONFIG_MODULES_KTY_ESTIMATOR)
+			kty_imu_s packet{};
+			packet.timestamp = imu.timestamp;
+			packet.imu = imu;
+			packet.accel_end = _accel_timestamp_sample_last;
+			packet.sequence = ++_kty_sequence;
+			packet.data_gap = _kty_gap;
+			_kty_gap = !_kty_pub.publish(packet);
+#elif defined(CONFIG_ARCH_BOARD_PX4_SITL) && defined(CONFIG_MODULES_KTY_ESTIMATOR)
+			if (_kty_buffer) {
+				kty_imu_s packet{};
+				packet.timestamp = imu.timestamp;
+				packet.imu = imu;
+				packet.accel_end = _accel_timestamp_sample_last;
+				packet.sequence = ++_kty_sequence;
+				_kty_pub.publish(packet);
+			}
+
+#endif
 
 			// reset clip counts
 			_delta_angle_clipping = 0;
@@ -693,12 +785,15 @@ void VehicleIMU::UpdateIntegratorConfiguration()
 			gyro_integral_samples = math::max(1, (int)roundf(_imu_integration_interval_us / gyro_interval_us / 2) * 2);
 		}
 
-		// The gyro defines the integration window and the scheduling. The accel has no fixed sample count: it keeps
-		// integrating until it has caught up with the end of the gyro window (see Run()). A fixed count would stall
-		// publication whenever the two sensors' intervals don't fill the same window. Example: BMI088 at 800 Hz has a
-		// 4.5 ms gyro window (3 x 1500 us), but 4 accel samples take 5 ms (4 x 1250 us).
-		_accel_integrator.set_reset_interval(roundf(0.5f * accel_interval_us));
-		_accel_integrator.set_reset_samples(1);
+		uint32_t integration_interval_us = roundf(gyro_integral_samples * gyro_interval_us);
+
+		// accel follows gyro as closely as possible
+		uint8_t accel_integral_samples = math::max(1, (int)roundf(integration_interval_us / accel_interval_us));
+
+		// let the gyro set the configuration and scheduling
+		// relaxed minimum integration time required
+		_accel_integrator.set_reset_interval(roundf((accel_integral_samples - 0.5f) * accel_interval_us));
+		_accel_integrator.set_reset_samples(accel_integral_samples);
 
 		_gyro_integrator.set_reset_interval(roundf((gyro_integral_samples - 0.5f) * gyro_interval_us));
 		_gyro_integrator.set_reset_samples(gyro_integral_samples);
@@ -719,15 +814,26 @@ void VehicleIMU::UpdateIntegratorConfiguration()
 					_backup_schedule_timeout_us = (n + 1) * gyro_interval_us;
 				}
 
+#if defined(CONFIG_ARCH_BOARD_MICOAIR_H743_V2) && defined(CONFIG_MODULES_KTY_ESTIMATOR) && defined(CONFIG_MODULES_KTY_CONTROL)
+				// A faster, independent accel can complete a pending gyro pair between gyro callbacks.
+				// Leave synchronous and multi-sample configurations on their original schedule.
+				if (_imu_integration_interval_us == 1250 && gyro_integral_samples == 1 && accel_integral_samples == 1
+				    && gyro_interval_us > 1.05f * accel_interval_us) {
+					_sensor_accel_sub.registerCallback();
+
+				} else {
+					_sensor_accel_sub.unregisterCallback();
+				}
+#endif
 				_sensor_gyro_sub.set_required_updates(n);
 				_sensor_gyro_sub.registerCallback();
 
 				_intervals_configured = true;
 				_update_integrator_config = false;
 
-				PX4_DEBUG("accel (%" PRIu32 "), gyro (%" PRIu32 "), gyro samples: %" PRIu8
+				PX4_DEBUG("accel (%" PRIu32 "), gyro (%" PRIu32 "), accel samples: %" PRIu8 ", gyro samples: %" PRIu8
 					  ", accel interval: %.1f, gyro interval: %.1f sub samples: %d",
-					  _accel_calibration.device_id(), _gyro_calibration.device_id(), gyro_integral_samples,
+					  _accel_calibration.device_id(), _gyro_calibration.device_id(), accel_integral_samples, gyro_integral_samples,
 					  (double)accel_interval_us, (double)_gyro_interval_us, n);
 
 				_accel_interval_us = accel_interval_us;

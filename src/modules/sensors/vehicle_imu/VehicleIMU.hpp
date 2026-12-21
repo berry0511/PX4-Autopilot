@@ -56,6 +56,10 @@
 #include <uORB/topics/sensor_gyro.h>
 #include <uORB/topics/vehicle_control_mode.h>
 #include <uORB/topics/vehicle_imu.h>
+#if defined(CONFIG_MODULES_KTY_ESTIMATOR)
+#include <uORB/topics/kty_imu.h>
+#include <uORB/Publication.hpp>
+#endif
 #include <uORB/topics/vehicle_imu_status.h>
 
 using namespace time_literals;
@@ -75,19 +79,6 @@ public:
 	void Stop();
 
 	void PrintStatus();
-
-	/**
-	 * True once no further accel sample can fall inside the gyro window, i.e. the latest accel sample is less than one
-	 * accel interval behind the latest gyro sample. A small margin absorbs timestamp jitter, so with a shared FIFO
-	 * (same timestamps) the matching accel sample is still consumed.
-	 * Uses integer timestamp differences, since floats lose precision on large absolute timestamps.
-	 */
-	static bool AccelCaughtUp(hrt_abstime accel_timestamp_sample, hrt_abstime gyro_timestamp_sample, float accel_interval_us)
-	{
-		const int64_t accel_lag_us = static_cast<int64_t>(gyro_timestamp_sample) - static_cast<int64_t>(accel_timestamp_sample);
-		const int64_t margin_us = math::min(static_cast<int64_t>(0.25f * accel_interval_us), static_cast<int64_t>(200));
-		return accel_lag_us < static_cast<int64_t>(accel_interval_us) - margin_us;
-	}
 
 private:
 	bool ParametersUpdate(bool force = false);
@@ -109,6 +100,15 @@ private:
 	// return the square of two floating point numbers
 	static constexpr float sq(float var) { return var * var; }
 
+#if defined(CONFIG_ARCH_BOARD_PX4_SITL) && defined(CONFIG_MODULES_KTY_ESTIMATOR)
+	uORB::Publication<kty_imu_s> _kty_pub{ORB_ID(kty_imu)};
+	uint32_t _kty_sequence{};
+	bool _kty_buffer{};
+#elif defined(CONFIG_ARCH_BOARD_MICOAIR_H743_V2) && defined(CONFIG_MODULES_KTY_ESTIMATOR)
+	uORB::PublicationMulti<kty_imu_s> _kty_pub{ORB_ID(kty_imu)};
+	uint32_t _kty_sequence{};
+	bool _kty_gap{};
+#endif
 	uORB::PublicationMulti<vehicle_imu_s> _vehicle_imu_pub{ORB_ID(vehicle_imu)};
 	uORB::PublicationMulti<vehicle_imu_status_s> _vehicle_imu_status_pub{ORB_ID(vehicle_imu_status)};
 
@@ -119,7 +119,11 @@ private:
 	// Used to check, save and use learned magnetometer biases
 	uORB::SubscriptionMultiArray<estimator_sensor_bias_s> _estimator_sensor_bias_subs{ORB_ID::estimator_sensor_bias};
 
+#if defined(CONFIG_ARCH_BOARD_MICOAIR_H743_V2) && defined(CONFIG_MODULES_KTY_ESTIMATOR) && defined(CONFIG_MODULES_KTY_CONTROL)
+	uORB::SubscriptionCallbackWorkItem _sensor_accel_sub;
+#else
 	uORB::Subscription _sensor_accel_sub;
+#endif
 	uORB::SubscriptionCallbackWorkItem _sensor_gyro_sub;
 
 	uORB::Subscription _vehicle_control_mode_sub{ORB_ID(vehicle_control_mode)};
@@ -214,7 +218,7 @@ private:
 	DEFINE_PARAMETERS(
 		(ParamInt<px4::params::IMU_INTEG_RATE>) _param_imu_integ_rate,
 		(ParamBool<px4::params::SENS_IMU_AUTOCAL>) _param_sens_imu_autocal,
-		(ParamBool<px4::params::SENS_IMU_CLPNOTI>) _param_sens_imu_clpnoti
+		(ParamBool<px4::params::SENS_IMU_CLPNOTI>) _param_sens_imu_notify_clipping
 	)
 };
 

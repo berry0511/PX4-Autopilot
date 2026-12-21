@@ -44,6 +44,5 @@ px4_add_module(
 		battery
 		conversion
 		drivers__device
-		InstanceParam
 		mathlib
 	)

@@ -84,7 +84,7 @@ parameters:
         unit: norm
         min: 0
         max: 1
-        decimal: 2
+        decimal: 0
         increment: 0.01
         default: 0.1
 

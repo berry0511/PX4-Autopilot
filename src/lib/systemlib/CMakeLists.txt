@@ -36,7 +36,6 @@ set(SRCS
 	mavlink_log.cpp
 	mavlink_log.h
 	px4_macros.h
-	system_time_source.h
 )
 
 if(${PX4_PLATFORM} STREQUAL "nuttx")
@@ -49,3 +48,4 @@ endif()
 
 px4_add_library(systemlib ${SRCS})
 set_property(GLOBAL APPEND PROPERTY PX4_MODULE_CONFIG_FILES ${CMAKE_CURRENT_SOURCE_DIR}/system_params.yaml)
+target_compile_options(systemlib PRIVATE ${MAX_CUSTOM_OPT_LEVEL})

@@ -1,0 +1,107 @@
+#include "../PvtInput.hpp"
+#include <cassert>
+
+struct Packet {
+	uint64_t timestamp{100}, receiver_epoch{1};
+	uint32_t device_id{42};
+	bool has_pvt{true};
+	uint8_t fix_type{3}, flags{131}, num_sv{5};
+	uint32_t h_acc_mm{800}, v_acc_mm{2500};
+	int32_t latitude_e7{}, longitude_e7{}, altitude_msl_mm{10000}, velocity_ned_mm_s[3]{100, -200, 300};
+};
+
+int main()
+{
+	using P = kty::PvtInput;
+	assert(P::freshFlight(100, 101, 100, 100, 2600));
+	assert(!P::freshFlight(100, 101, 100, 100, 2601));
+	assert(!P::freshFlight(0, 101, 100, 100, 101));
+	assert(!P::freshFlight(100, 101, 101, 101, 102));
+	assert(!P::freshFlight(100, 101, 1, 99, 102));
+	assert(!P::freshFlight(100, 103, 1, 101, 102));
+	assert(!P::freshFlight(100, 99, 1, 101, 102));
+	assert(!P::freshFlight(100, 101, 1, 103, 102));
+
+	// Only retention of an ordinary receiver changes with MAX flight state.
+	auto retain = [](unsigned mm, bool mobile, bool airborne, bool valid = true) {
+		P::Receiver r{};
+		r.valid = valid;
+		Packet pack{};
+		pack.h_acc_mm = mm;
+		return r.sample(pack, 100, mobile, airborne).available;
+	};
+	assert(retain(3500, false, false) && !retain(3501, false, false));
+	assert(retain(15000, false, true) && !retain(15001, false, true));
+	assert(!retain(3501, true, true) && !retain(3501, false, true, false));
+
+	kty::PvtInput s{};
+	s.device = 42;
+	Packet p{};
+	auto feed = [&](uint64_t t) {
+		p.timestamp = t;
+		s.observe(p, t, 100, false, false);
+	};
+	feed(99);
+	assert(!s.receipt);
+	feed(100);
+	assert(!s.state.seeded && !s.result.xyz && s.result.alt == 0.);
+	p.v_acc_mm = 249;
+	feed(1000100);
+	assert(s.state.seeded && s.result.precise && !s.result.xyz && s.result.alt == 1000.);
+	feed(3000100);
+	assert(!s.result.available && s.result.xyz);
+	p.longitude_e7 = 1799999990;
+	feed(3000101);
+	assert(s.local.initialized && s.local.east == 0. && s.local.changed == 3000101);
+	assert(s.local.interval == 1.e-6 && s.targetDelay() == double(0.1f) + 0.5e-6);
+	assert(s.result.available && s.result.east == -20. && s.result.north == 10. && s.result.up == -30.);
+	p.flags = 0;
+	feed(3000101);
+	feed(3000100);
+	p.device_id = 43;
+	feed(3000102);
+	p.device_id = 42;
+	s.observe(p, 3000101, 100, false, false);
+	assert(s.result.available);
+	s.expire(5000101);
+	assert(s.result.available);
+	s.expire(5000102);
+	assert(!s.result.available && !s.state.seeded);
+	p.flags = 131;
+	feed(6000000);
+	assert(!s.result.available);
+	p.has_pvt = false;
+	feed(6000000);
+	p.has_pvt = true;
+	feed(6000001);
+	assert(s.closed && !s.state.last);
+	p.receiver_epoch = 6000001;
+	feed(6000002);
+	assert(!s.closed && s.state.last == 6000002 && !s.result.available);
+	p.receiver_epoch = 1;
+	p.has_pvt = false;
+	feed(6000003);
+	assert(!s.closed);
+	s.resetTracking();
+	assert(!s.state.last && s.receipt == 6000002);
+	p.receiver_epoch = 7000000;
+	p.has_pvt = true;
+	feed(7100000);
+	feed(9100000);
+	feed(10100001);
+	assert(s.local.initialized && s.local.east == 0.);
+	p.flags = 0;
+	p.longitude_e7 = -1799999990;
+	feed(10200000);
+	assert(!s.result.available && s.local.initialized && s.local.east == 0.);
+	p.flags = 131;
+	feed(10300000);
+	feed(12300000);
+	feed(13300001);
+	assert(s.result.available && s.local.east > 22.2 && s.local.east < 22.3);
+	s.expire(15300002);
+	assert(!s.local.initialized && !s.result.available);
+	p.longitude_e7 = 1800000001;
+	feed(16000000);
+	assert(!s.state.last && !s.local.initialized);
+}

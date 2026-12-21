@@ -82,7 +82,6 @@ void Ekf::controlGravityFusion(const imuSample &imu)
 
 	// update the states and covariance using sequential fusion
 	bool fused[3] {};
-	VectorState state_correction;
 
 	for (uint8_t index = 0; index <= 2; index++) {
 		// Calculate Kalman gains and observation jacobians
@@ -93,24 +92,31 @@ void Ekf::controlGravityFusion(const imuSample &imu)
 			// recalculate innovation variance because state covariances have changed due to previous fusion (linearise using the same initial state for all axes)
 			sym::ComputeGravityYInnovVarAndH(state_vector, P, measurement_var, &_aid_src_gravity.innovation_variance[index], &H);
 
+			// recalculate innovation using the updated state
+			_aid_src_gravity.innovation[index] = _state.quat_nominal.rotateVectorInverse(Vector3f(0.f, 0.f,
+							     -1.f))(index) - measurement(index);
+
 		} else if (index == 2) {
 			// recalculate innovation variance because state covariances have changed due to previous fusion (linearise using the same initial state for all axes)
 			sym::ComputeGravityZInnovVarAndH(state_vector, P, measurement_var, &_aid_src_gravity.innovation_variance[index], &H);
+
+			// recalculate innovation using the updated state
+			_aid_src_gravity.innovation[index] = _state.quat_nominal.rotateVectorInverse(Vector3f(0.f, 0.f,
+							     -1.f))(index) - measurement(index);
 		}
+
+		VectorState K = P * H / _aid_src_gravity.innovation_variance[index];
 
 		const bool accel_clipping = imu.delta_vel_clipping[0] || imu.delta_vel_clipping[1] || imu.delta_vel_clipping[2];
 
 		if (_control_status.flags.gravity_vector && !_aid_src_gravity.innovation_rejected && !accel_clipping) {
-			VectorState K = computeKalmanGain(H, _aid_src_gravity.innovation_variance[index]);
 
-			fused[index] = accumulateMeasurementUpdate(K, H, _aid_src_gravity.observation_variance[index],
-					_aid_src_gravity.innovation[index], state_correction);
+			fused[index] = measurementUpdate(K, H,
+							 _aid_src_gravity.observation_variance[index], _aid_src_gravity.innovation[index]);
 		}
 	}
 
 	if (fused[0] && fused[1] && fused[2]) {
-		applyStateCorrection(state_correction);
-
 		_aid_src_gravity.fused = true;
 		_aid_src_gravity.time_last_fuse = imu.time_us;
 

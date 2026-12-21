@@ -38,7 +38,6 @@
 #include <string.h>
 #include <errno.h>
 
-#include <containers/LockGuard.hpp>
 #include <mathlib/mathlib.h>
 #include <px4_platform_common/posix.h>
 #include <px4_platform_common/log.h>
@@ -218,13 +217,7 @@ bool LogWriterFile::start_log(LogType type, const char *filename)
 		}
 	}
 
-	{
-		// The writer thread may already run for the other log type and reads the buffer state under the lock
-		LockGuard lg{_mtx};
-
-		if (!_buffers[(int)type].start_log(filename)) {
-			return false;
-		}
+	if (_buffers[(int)type].start_log(filename)) {
 
 #if PX4_CRYPTO
 		bool enc_init = init_logfile_encryption(type);
@@ -232,23 +225,25 @@ bool LogWriterFile::start_log(LogType type, const char *filename)
 		if (!enc_init) {
 			PX4_ERR("Failed to start encrypted logging");
 			_crypto.close();
-			_buffers[(int)type]._should_run.store(false);
+			_buffers[(int)type]._should_run = false;
 			_buffers[(int)type].close_file();
 			_buffers[(int)type].reset();
 			return false;
 		}
 
 #endif
+
+		PX4_INFO("Opened %s log file: %s", log_type_str(type), filename);
+		notify();
+		return true;
 	}
 
-	PX4_INFO("Opened %s log file: %s", log_type_str(type), filename);
-	notify();
-	return true;
+	return false;
 }
 
 int LogWriterFile::hardfault_store_filename(const char *log_file)
 {
-#if defined(__PX4_NUTTX) && defined(px4_savepanic) && defined(HARDFAULT_ULOG_PATH)
+#if defined(__PX4_NUTTX) && defined(px4_savepanic)
 	int fd = open(HARDFAULT_ULOG_PATH, O_TRUNC | O_WRONLY | O_CREAT);
 
 	if (fd < 0) {
@@ -281,7 +276,7 @@ int LogWriterFile::hardfault_store_filename(const char *log_file)
 void LogWriterFile::stop_log(LogType type)
 {
 	lock();
-	_buffers[(int)type]._should_run.store(false);
+	_buffers[(int)type]._should_run = false;
 	unlock();
 	notify();
 }
@@ -299,7 +294,7 @@ int LogWriterFile::thread_start()
 #ifdef CONFIG_FS_LITTLEFS
 	pthread_attr_setstacksize(&thr_attr, PX4_STACK_ADJUSTED(1800));  /* littlefs needs more stack */
 #else
-	pthread_attr_setstacksize(&thr_attr, PX4_STACK_ADJUSTED(1400));
+	pthread_attr_setstacksize(&thr_attr, PX4_STACK_ADJUSTED(1170));
 #endif
 
 	int ret = pthread_create(&_thread, &thr_attr, &LogWriterFile::run_helper, this);
@@ -313,8 +308,7 @@ void LogWriterFile::thread_stop()
 	// this will terminate the main loop of the writer thread
 	lock();
 	_exit_thread.store(true);
-	_buffers[0]._should_run.store(false);
-	_buffers[1]._should_run.store(false);
+	_buffers[0]._should_run = _buffers[1]._should_run = false;
 	unlock();
 
 	notify();
@@ -344,7 +338,7 @@ void LogWriterFile::run()
 			bool start = false;
 			pthread_mutex_lock(&_mtx);
 			pthread_cond_wait(&_cv, &_mtx);
-			start = _buffers[0]._should_run.load() || _buffers[1]._should_run.load();
+			start = _buffers[0]._should_run || _buffers[1]._should_run;
 			pthread_mutex_unlock(&_mtx);
 
 			if (start) {
@@ -366,7 +360,7 @@ void LogWriterFile::run()
 			const hrt_abstime now = hrt_absolute_time();
 
 			/* call fsync periodically to minimize potential loss of data */
-			const bool call_fsync = ++poll_count >= 100 || (now > last_fsync + 1_s) || _want_fsync.load();
+			const bool call_fsync = ++poll_count >= 100 || now - last_fsync > 1_s || _want_fsync.load();
 			_want_fsync.store(false);
 
 			if (call_fsync) {
@@ -394,7 +388,7 @@ void LogWriterFile::run()
 #endif // PX4_CRYPTO
 
 				/* if sufficient data available or partial read or terminating, write data */
-				if (available >= min_available[i] || is_part || (!buffer._should_run.load() && available > 0)) {
+				if (available >= min_available[i] || is_part || (!buffer._should_run && available > 0)) {
 					pthread_mutex_unlock(&_mtx);
 
 #if defined(PX4_CRYPTO)
@@ -439,7 +433,7 @@ void LogWriterFile::run()
 						/* subtract bytes written from number in buffer (count -= written) */
 						buffer.mark_read(written);
 
-						if (!buffer._should_run.load() && written == static_cast<int>(available) && !is_part) {
+						if (!buffer._should_run && written == static_cast<int>(available) && !is_part) {
 							/* Stop only when all data written */
 							pthread_mutex_unlock(&_mtx);
 							buffer.close_file();
@@ -450,19 +444,19 @@ void LogWriterFile::run()
 					} else {
 						PX4_ERR("write failed (%i)", errno);
 						buffer._had_write_error.store(true);
-						buffer._should_run.store(false);
+						buffer._should_run = false;
 						pthread_mutex_unlock(&_mtx);
 						buffer.close_file();
 						pthread_mutex_lock(&_mtx);
 						buffer.reset();
 					}
 
-				} else if (call_fsync && buffer._should_run.load()) {
+				} else if (call_fsync && buffer._should_run) {
 					pthread_mutex_unlock(&_mtx);
 					buffer.fsync();
 					pthread_mutex_lock(&_mtx);
 
-				} else if (available == 0 && !buffer._should_run.load()) {
+				} else if (available == 0 && !buffer._should_run) {
 					pthread_mutex_unlock(&_mtx);
 					buffer.close_file();
 					pthread_mutex_lock(&_mtx);
@@ -493,7 +487,7 @@ void LogWriterFile::run()
 			 * not an issue because notify() is called regularly.
 			 * If the logger was switched off in the meantime, do not wait for data, instead run this loop
 			 * once more to write remaining data and close the file. */
-			if (_buffers[0]._should_run.load() || _buffers[1]._should_run.load()) {
+			if (_buffers[0]._should_run || _buffers[1]._should_run) {
 				pthread_cond_wait(&_cv, &_mtx);
 			}
 		}
@@ -668,7 +662,7 @@ bool LogWriterFile::LogFileBuffer::start_log(const char *filename)
 						    (ssize_t)_buffer_size_min);
 
 		if ((reduced_buffer_size > 0) && ((ssize_t)_buffer_size > reduced_buffer_size)) {
-			PX4_WARN("requested buffer size %zuB limited to available %zdB (available plus 1 kB margin)",
+			PX4_WARN("requested buffer size %dB limited to available %dB (available plus 1 kB margin)",
 				 _buffer_size, reduced_buffer_size);
 
 			_buffer_size = reduced_buffer_size;
@@ -691,7 +685,7 @@ bool LogWriterFile::LogFileBuffer::start_log(const char *filename)
 	_count = 0;
 	_total_written.store(0);
 
-	_should_run.store(true);
+	_should_run = true;
 
 	return true;
 }

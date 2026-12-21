@@ -55,7 +55,7 @@ namespace device
 {
 
 I2C::I2C(uint8_t device_type, const char *name, const int bus, const uint16_t address, const uint32_t frequency) :
-	Device(name)
+	CDev(name, nullptr)
 {
 	// fill in _device_id fields for a I2C device
 	_device_id.devid_s.devtype = device_type;
@@ -67,7 +67,6 @@ I2C::I2C(uint8_t device_type, const char *name, const int bus, const uint16_t ad
 I2C::I2C(const I2CSPIDriverConfig &config)
 	: I2C(config.devid_driver_index, config.module_name, config.bus, config.i2c_address, config.bus_frequency)
 {
-	set_external(config.external);
 }
 
 I2C::~I2C()
@@ -107,10 +106,10 @@ I2C::init()
 	}
 
 	// do base class init, which will create device node, etc
-	ret = Device::init();
+	ret = CDev::init();
 
 	if (ret != OK) {
-		DEVICE_DEBUG("init failed");
+		DEVICE_DEBUG("cdev init failed");
 		goto out;
 	}
 

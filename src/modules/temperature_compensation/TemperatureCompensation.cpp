@@ -322,7 +322,7 @@ bool TemperatureCompensation::calc_thermal_offsets_1D(SensorCalData1D &coef, flo
 
 	}
 
-	// calculate the offset
+	// calulate the offset
 	float temp_var = delta_temp;
 	offset = coef.x0 + coef.x1 * temp_var;
 	temp_var *= delta_temp;
@@ -358,7 +358,7 @@ bool TemperatureCompensation::calc_thermal_offsets_3D(const SensorCalData3D &coe
 
 	}
 
-	// calculate the offsets
+	// calulate the offsets
 	float delta_temp_2 = delta_temp * delta_temp;
 	float delta_temp_3 = delta_temp_2 * delta_temp;
 

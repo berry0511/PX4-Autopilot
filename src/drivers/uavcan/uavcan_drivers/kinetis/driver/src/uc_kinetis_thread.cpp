@@ -51,9 +51,7 @@ bool BusEvent::wait(uavcan::MonotonicDuration duration)
 
 void BusEvent::signalFromInterrupt()
 {
-	int semcount;
-
-	if (sem_getvalue(&sem_, &semcount) == 0 && semcount <= 0) {
+	if (sem_.semcount <= 0) {
 		(void)sem_post(&sem_);
 	}
 

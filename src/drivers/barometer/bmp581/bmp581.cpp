@@ -36,7 +36,7 @@
 
 BMP581::BMP581(const I2CSPIDriverConfig &config, IBMP581 *interface) :
 	I2CSPIDriver(config),
-	_px4_baro{interface->get_device_id(), config.external},
+	_px4_baro{interface->get_device_id()},
 	_interface(interface),
 	_sample_perf(perf_alloc(PC_ELAPSED, MODULE_NAME": read")),
 	_measure_perf(perf_alloc(PC_ELAPSED, MODULE_NAME": measure")),
@@ -147,17 +147,14 @@ int BMP581::collect()
 
 	int_status = get_interrupt_status();
 
-	if (!(int_status & BMP5_INT_ASSERTED_DRDY)) {
-		perf_cancel(_sample_perf);
-		return -EAGAIN;
-	}
+	if (int_status & BMP5_INT_ASSERTED_DRDY) {
+		ret = get_sensor_data(&data);
 
-	ret = get_sensor_data(&data);
-
-	if (ret != PX4_OK) {
-		perf_count(_comms_errors);
-		perf_cancel(_sample_perf);
-		return -EIO;
+		if (ret != PX4_OK) {
+			perf_count(_comms_errors);
+			perf_cancel(_sample_perf);
+			return -EIO;
+		}
 	}
 
 	//publish

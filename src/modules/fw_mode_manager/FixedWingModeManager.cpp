@@ -99,11 +99,11 @@ FixedWingModeManager::parameters_update()
 
 	_directional_guidance.setPeriod(_param_npfg_period.get());
 	_directional_guidance.setDamping(_param_npfg_damping.get());
-	_directional_guidance.enablePeriodLB(_param_npfg_lb_period.get());
-	_directional_guidance.enablePeriodUB(_param_npfg_ub_period.get());
-	_directional_guidance.setRollTimeConst(_param_npfg_roll_tc.get());
-	_directional_guidance.setSwitchDistanceMultiplier(_param_npfg_sw_dst_mlt.get());
-	_directional_guidance.setPeriodSafetyFactor(_param_npfg_period_sf.get());
+	_directional_guidance.enablePeriodLB(_param_npfg_en_period_lb.get());
+	_directional_guidance.enablePeriodUB(_param_npfg_en_period_ub.get());
+	_directional_guidance.setRollTimeConst(_param_npfg_roll_time_const.get());
+	_directional_guidance.setSwitchDistanceMultiplier(_param_npfg_switch_distance_multiplier.get());
+	_directional_guidance.setPeriodSafetyFactor(_param_npfg_period_safety_factor.get());
 }
 
 void
@@ -123,9 +123,7 @@ FixedWingModeManager::vehicle_control_mode_poll()
 
 			// only follow setpoints received in this Offboard session, not what an earlier mode left behind
 			if (!was_offboard && _control_mode.flag_control_offboard_enabled) {
-				_position_setpoint_previous_valid = false;
 				_position_setpoint_current_valid = false;
-				_position_setpoint_next_valid = false;
 			}
 		}
 	}
@@ -205,7 +203,7 @@ FixedWingModeManager::wind_poll(const hrt_abstime now)
 
 	} else {
 		// invalidate wind estimate usage (and correspondingly NPFG, if enabled) after subscription timeout
-		_wind_valid = _wind_valid && (now < _time_wind_last_received + WIND_EST_TIMEOUT);
+		_wind_valid = _wind_valid && (now - _time_wind_last_received) < WIND_EST_TIMEOUT;
 	}
 
 	if (!_wind_valid) {
@@ -356,11 +354,11 @@ FixedWingModeManager::getManualHeightRateSetpoint()
 
 	if (_manual_control_setpoint_for_height_rate >= FLT_EPSILON) {
 		height_rate_setpoint = math::interpolate<float>(math::deadzone(_manual_control_setpoint_for_height_rate,
-				       kStickDeadBand), 0, 1.f, 0.f, -_param_fw_t_sink_r_sp.get());
+				       kStickDeadBand), 0, 1.f, 0.f, -_param_sinkrate_target.get());
 
 	} else {
 		height_rate_setpoint = math::interpolate<float>(math::deadzone(_manual_control_setpoint_for_height_rate,
-				       kStickDeadBand), -1., 0.f, _param_fw_t_clmb_r_sp.get(), 0.f);
+				       kStickDeadBand), -1., 0.f, _param_climbrate_target.get(), 0.f);
 	}
 
 	return height_rate_setpoint;
@@ -489,7 +487,7 @@ FixedWingModeManager::set_control_mode_current(const hrt_abstime &now)
 			// we handle loss of position control during backtransition as a special case
 			_control_mode_current = FW_POSCTRL_MODE_TRANSITION_TO_HOVER_HEADING_HOLD;
 
-		} else if (hrt_elapsed_time(&_time_in_fixed_bank_loiter) < (_param_fw_gpsf_lt.get() * 1_s)
+		} else if (hrt_elapsed_time(&_time_in_fixed_bank_loiter) < (_param_nav_gpsf_lt.get() * 1_s)
 			   && !_vehicle_status.in_transition_mode) {
 			if (previous_position_control_mode != FW_POSCTRL_MODE_AUTO_ALTITUDE) {
 				// Need to init because last loop iteration was in a different mode
@@ -695,7 +693,7 @@ FixedWingModeManager::control_auto_fixed_bank_alt_hold()
 
 	fixed_wing_lateral_setpoint_s lateral_ctrl_sp = empty_lateral_control_setpoint;
 	lateral_ctrl_sp.timestamp = hrt_absolute_time();
-	const float roll_body = math::radians(_param_fw_gpsf_r.get()); // open loop loiter bank angle
+	const float roll_body = math::radians(_param_nav_gpsf_r.get()); // open loop loiter bank angle
 	lateral_ctrl_sp.lateral_acceleration = rollAngleToLateralAccel(roll_body);
 	_lateral_ctrl_sp_pub.publish(lateral_ctrl_sp);
 }
@@ -725,7 +723,7 @@ FixedWingModeManager::control_auto_descend()
 
 	fixed_wing_lateral_setpoint_s lateral_ctrl_sp = empty_lateral_control_setpoint;
 	lateral_ctrl_sp.timestamp = now;
-	const float roll_body = math::radians(_param_fw_gpsf_r.get()); // open loop loiter bank angle
+	const float roll_body = math::radians(_param_nav_gpsf_r.get()); // open loop loiter bank angle
 	lateral_ctrl_sp.lateral_acceleration = rollAngleToLateralAccel(roll_body);
 	_lateral_ctrl_sp_pub.publish(lateral_ctrl_sp);
 }
@@ -815,9 +813,39 @@ FixedWingModeManager::control_auto_position(const float control_interval, const 
 	const float target_airspeed = pos_sp_curr.cruising_speed > FLT_EPSILON ? pos_sp_curr.cruising_speed : NAN;
 
 	// waypoint is a plain navigation waypoint
-	_foh_altitude_active = true;
-	const float position_sp_alt = calculateFirstOrderHoldAltitude(pos_sp_curr.lat, pos_sp_curr.lon, pos_sp_curr.alt,
-				      _current_latitude, _current_longitude, _current_altitude, acc_rad, _foh_altitude_state);
+	float position_sp_alt = pos_sp_curr.alt;
+
+	// Altitude first order hold (FOH)
+	if (_position_setpoint_previous_valid &&
+	    ((pos_sp_prev.type == position_setpoint_s::SETPOINT_TYPE_POSITION) ||
+	     (pos_sp_prev.type == position_setpoint_s::SETPOINT_TYPE_LOITER))
+	   ) {
+		const float d_curr_prev = get_distance_to_next_waypoint(pos_sp_curr.lat, pos_sp_curr.lon, pos_sp_prev.lat,
+					  pos_sp_prev.lon);
+
+		// Do not try to find a solution if the last waypoint is inside the acceptance radius of the current one
+		if (d_curr_prev > math::max(acc_rad, fabsf(pos_sp_curr.loiter_radius))) {
+			// Calculate distance to current waypoint
+			const float d_curr = get_distance_to_next_waypoint(pos_sp_curr.lat, pos_sp_curr.lon, _current_latitude,
+					     _current_longitude);
+
+			// Save distance to waypoint if it is the smallest ever achieved, however make sure that
+			// _min_current_sp_distance_xy is never larger than the distance between the current and the previous wp
+			_min_current_sp_distance_xy = math::min(d_curr, _min_current_sp_distance_xy, d_curr_prev);
+
+			// if the minimal distance is smaller than the acceptance radius, we should be at waypoint alt
+			// navigator will soon switch to the next waypoint item (if there is one) as soon as we reach this altitude
+			if (_min_current_sp_distance_xy > math::max(acc_rad, fabsf(pos_sp_curr.loiter_radius))) {
+				// The setpoint is set linearly and such that the system reaches the current altitude at the acceptance
+				// radius around the current waypoint
+				const float delta_alt = (pos_sp_curr.alt - pos_sp_prev.alt);
+				const float grad = -delta_alt / (d_curr_prev - math::max(acc_rad, fabsf(pos_sp_curr.loiter_radius)));
+				const float a = pos_sp_prev.alt - grad * d_curr_prev;
+
+				position_sp_alt = a + grad * _min_current_sp_distance_xy;
+			}
+		}
+	}
 
 	const fixed_wing_longitudinal_setpoint_s fw_longitudinal_control_sp = {
 		.timestamp = hrt_absolute_time(),
@@ -916,18 +944,11 @@ FixedWingModeManager::control_auto_loiter(const float control_interval, const Ve
 		loiter_direction_ccw = _param_nav_loiter_rad.get() < -FLT_EPSILON;
 	}
 
-	// Smoothly ramp the altitude setpoint from the current altitude such that the loiter altitude is reached
-	// by the time the vehicle arrives at the loiter circle.
-	const float acc_rad = _directional_guidance.switchDistance(500.0f) + loiter_radius;
-	_foh_altitude_active = true;
-	const float position_sp_alt = calculateFirstOrderHoldAltitude(pos_sp_curr.lat, pos_sp_curr.lon, pos_sp_curr.alt,
-				      _current_latitude, _current_longitude, _current_altitude, acc_rad, _foh_altitude_state);
-
 	Vector2f curr_pos_local{_local_pos.x, _local_pos.y};
 	Vector2f curr_wp_local{_global_local_proj_ref.project(curr_wp(0), curr_wp(1))};
 	Vector2f vehicle_to_loiter_center{curr_wp_local - curr_pos_local};
 
-	const bool close_to_circle = vehicle_to_loiter_center.norm() < acc_rad;
+	const bool close_to_circle = vehicle_to_loiter_center.norm() < loiter_radius + _directional_guidance.switchDistance(500);
 
 	bool enforce_low_height{false};
 
@@ -984,7 +1005,7 @@ FixedWingModeManager::control_auto_loiter(const float control_interval, const Ve
 
 	const fixed_wing_longitudinal_setpoint_s fw_longitudinal_control_sp = {
 		.timestamp = hrt_absolute_time(),
-		.altitude = position_sp_alt,
+		.altitude = pos_sp_curr.alt,
 		.height_rate = NAN,
 		.equivalent_airspeed = target_airspeed,
 		.pitch_direct = NAN,
@@ -1055,7 +1076,7 @@ void FixedWingModeManager::publishFigureEightStatus(const position_setpoint_s &p
 	figure_eight_status.major_radius = pos_sp.loiter_radius * (pos_sp.loiter_direction_counter_clockwise ? -1.f : 1.f);
 	figure_eight_status.minor_radius = pos_sp.loiter_minor_radius;
 	figure_eight_status.orientation = pos_sp.loiter_orientation;
-	figure_eight_status.frame = 0; // MAV_FRAME::MAV_FRAME_GLOBAL
+	figure_eight_status.frame = 5; //MAV_FRAME_GLOBAL_INT
 	figure_eight_status.x = static_cast<int32_t>(pos_sp.lat * 1e7);
 	figure_eight_status.y = static_cast<int32_t>(pos_sp.lon * 1e7);
 	figure_eight_status.z = pos_sp.alt;
@@ -1173,17 +1194,13 @@ FixedWingModeManager::control_auto_takeoff(const hrt_abstime &now, const float c
 		_ctrl_configuration_handler.setLateralAccelMax(rollAngleToLateralAccel(roll_wingtip_strike));
 
 		const float pitch_max = _runway_takeoff.getMaxPitch(math::radians(_param_fw_p_lim_max.get()));
-		const float pitch_min = _runway_takeoff.getMinPitch(math::radians(_param_fw_tko_pitch_min.get()),
+		const float pitch_min = _runway_takeoff.getMinPitch(math::radians(_takeoff_pitch_min.get()),
 					math::radians(_param_fw_p_lim_min.get()));
-
-		// a time based climbout has to keep climbing for the whole window, so command the climb rate
-		// instead of capturing the clearance altitude
-		const bool time_based_climbout = _param_fw_tko_clmb_t.get() > FLT_EPSILON;
 
 		const fixed_wing_longitudinal_setpoint_s fw_longitudinal_control_sp = {
 			.timestamp = now,
-			.altitude = time_based_climbout ? NAN : altitude_setpoint_amsl,
-			.height_rate = time_based_climbout ? _param_fw_t_clmb_max.get() : NAN,
+			.altitude = altitude_setpoint_amsl,
+			.height_rate = NAN,
 			.equivalent_airspeed = takeoff_airspeed,
 			.pitch_direct = _runway_takeoff.getPitch(),
 			.throttle_direct = _runway_takeoff.getThrottle(_param_fw_thr_idle.get())
@@ -1207,8 +1224,6 @@ FixedWingModeManager::control_auto_takeoff(const hrt_abstime &now, const float c
 		fw_runway_control.timestamp = now;
 		fw_runway_control.runway_takeoff_state = _runway_takeoff.getState();
 		fw_runway_control.wheel_steering_enabled = true;
-		// keep the nose aligned with the runway bearing towards the takeoff waypoint during the ground roll
-		fw_runway_control.wheel_steering_yaw_setpoint = takeoff_bearing;
 		fw_runway_control.wheel_steering_nudging_rate = _param_rwto_nudge.get() ? _sticks.getYaw() : 0.f;
 
 		_fixed_wing_runway_control_pub.publish(fw_runway_control);
@@ -1260,35 +1275,19 @@ FixedWingModeManager::control_auto_takeoff(const hrt_abstime &now, const float c
 		if (_launchDetector.getLaunchDetected() > launch_detection_status_s::STATE_WAITING_FOR_LAUNCH) {
 			/* Launch has been detected, hence we have to control the plane. */
 
+			const DirectionalGuidanceOutput sp = navigateLine(launch_local_position, takeoff_bearing, local_2D_position,
+							     ground_speed,
+							     _wind_vel);
+
 			fixed_wing_lateral_setpoint_s fw_lateral_ctrl_sp{empty_lateral_control_setpoint};
 			fw_lateral_ctrl_sp.timestamp = now;
-
-			const bool in_launch_climbout = (_current_altitude - _takeoff_ground_alt) < _param_fw_laun_clr_alt.get();
-
-			if (in_launch_climbout) {
-				// hold the launch bearing (course, wind-compensated) during the initial climbout, without the extra
-				// line-following feedforward, until we're above FW_LAUN_CLR_ALT
-				fw_lateral_ctrl_sp.course = takeoff_bearing;
-				fw_lateral_ctrl_sp.lateral_acceleration = 0.f;
-
-			} else {
-				const DirectionalGuidanceOutput sp = navigateLine(launch_local_position, takeoff_bearing, local_2D_position,
-								     ground_speed,
-								     _wind_vel);
-				fw_lateral_ctrl_sp.course = sp.course_setpoint;
-				fw_lateral_ctrl_sp.lateral_acceleration = sp.lateral_acceleration_feedforward;
-			}
+			fw_lateral_ctrl_sp.course = sp.course_setpoint;
+			fw_lateral_ctrl_sp.lateral_acceleration = sp.lateral_acceleration_feedforward;
 
 			_lateral_ctrl_sp_pub.publish(fw_lateral_ctrl_sp);
 
-			float roll_limit = getMaxRollAngleNearGround(_current_altitude, _takeoff_ground_alt);
-
-			const float launch_clr_alt = math::max(_param_fw_laun_clr_alt.get(), FLT_EPSILON);
-			const float launch_climbout_ratio = math::constrain((_current_altitude - _takeoff_ground_alt) / launch_clr_alt,
-							    0.f, 1.f);
-			roll_limit = math::min(roll_limit, launch_climbout_ratio * math::radians(_param_fw_r_lim.get()));
-
-			_ctrl_configuration_handler.setLateralAccelMax(rollAngleToLateralAccel(roll_limit));
+			const float roll_wingtip_strike = getMaxRollAngleNearGround(_current_altitude, _takeoff_ground_alt);
+			_ctrl_configuration_handler.setLateralAccelMax(rollAngleToLateralAccel(roll_wingtip_strike));
 
 			const float max_takeoff_throttle = (_launchDetector.getLaunchDetected() < launch_detection_status_s::STATE_FLYING) ?
 							   _param_fw_thr_idle.get() : NAN;
@@ -1303,11 +1302,10 @@ FixedWingModeManager::control_auto_takeoff(const hrt_abstime &now, const float c
 
 			_longitudinal_ctrl_sp_pub.publish(fw_longitudinal_control_sp);
 
-			_ctrl_configuration_handler.setPitchMin(radians(_param_fw_tko_pitch_min.get()));
+			_ctrl_configuration_handler.setPitchMin(radians(_takeoff_pitch_min.get()));
 			_ctrl_configuration_handler.setThrottleMax(max_takeoff_throttle);
 			_ctrl_configuration_handler.setClimbRateTarget(_param_fw_t_clmb_max.get());
 			_ctrl_configuration_handler.setDisableUnderspeedProtection(true);
-			_ctrl_configuration_handler.setThrottleMin(getLaunchThrottleMin());
 
 			//float yaw_body = _yaw; // yaw is not controlled, so set setpoint to current yaw
 
@@ -1320,7 +1318,7 @@ FixedWingModeManager::control_auto_takeoff(const hrt_abstime &now, const float c
 
 			fixed_wing_longitudinal_setpoint_s long_control_sp{empty_longitudinal_control_setpoint};
 			long_control_sp.timestamp = now;
-			long_control_sp.pitch_direct = radians(_param_fw_tko_pitch_min.get());
+			long_control_sp.pitch_direct = radians(_takeoff_pitch_min.get());
 			long_control_sp.throttle_direct = _param_fw_thr_idle.get();
 			_longitudinal_ctrl_sp_pub.publish(long_control_sp);
 		}
@@ -1335,11 +1333,6 @@ FixedWingModeManager::control_auto_takeoff(const hrt_abstime &now, const float c
 	}
 
 	_flaps_setpoint = _param_fw_flaps_to_scl.get();
-
-	const bool waiting_for_launch = _runway_takeoff.runwayTakeoffEnabled()
-					? _runway_takeoff.getState() < RunwayTakeoffState::CLIMBOUT
-					: _launchDetector.getLaunchDetected() == launch_detection_status_s::STATE_WAITING_FOR_LAUNCH;
-	publishTakeoffStatus(waiting_for_launch, clearance_altitude_amsl);
 
 	if (!_vehicle_status.in_transition_to_fw) {
 		publishLocalPositionSetpoint(pos_sp_curr);
@@ -1380,7 +1373,7 @@ FixedWingModeManager::control_auto_takeoff_no_nav(const hrt_abstime &now, const 
 		_lateral_ctrl_sp_pub.publish(fw_lateral_ctrl_sp);
 
 		const float pitch_max = _runway_takeoff.getMaxPitch(math::radians(_param_fw_p_lim_max.get()));
-		const float pitch_min = _runway_takeoff.getMinPitch(math::radians(_param_fw_tko_pitch_min.get()),
+		const float pitch_min = _runway_takeoff.getMinPitch(math::radians(_takeoff_pitch_min.get()),
 					math::radians(_param_fw_p_lim_min.get()));
 
 		const fixed_wing_longitudinal_setpoint_s fw_longitudinal_control_sp = {
@@ -1409,8 +1402,6 @@ FixedWingModeManager::control_auto_takeoff_no_nav(const hrt_abstime &now, const 
 		fw_runway_control.timestamp = now;
 		fw_runway_control.runway_takeoff_state = _runway_takeoff.getState();
 		fw_runway_control.wheel_steering_enabled = true;
-		// no navigation reference available: hold the heading captured when steering engaged
-		fw_runway_control.wheel_steering_yaw_setpoint = NAN;
 		fw_runway_control.wheel_steering_nudging_rate = _param_rwto_nudge.get() ? _sticks.getYaw() : 0.f;
 
 		_fixed_wing_runway_control_pub.publish(fw_runway_control);
@@ -1457,11 +1448,10 @@ FixedWingModeManager::control_auto_takeoff_no_nav(const hrt_abstime &now, const 
 
 		_longitudinal_ctrl_sp_pub.publish(fw_longitudinal_control_sp);
 
-		_ctrl_configuration_handler.setPitchMin(radians(_param_fw_tko_pitch_min.get()));
+		_ctrl_configuration_handler.setPitchMin(radians(_takeoff_pitch_min.get()));
 		_ctrl_configuration_handler.setThrottleMax(max_takeoff_throttle);
 		_ctrl_configuration_handler.setClimbRateTarget(_param_fw_t_clmb_max.get());
 		_ctrl_configuration_handler.setDisableUnderspeedProtection(true);
-		_ctrl_configuration_handler.setThrottleMin(getLaunchThrottleMin());
 
 		launch_detection_status_s launch_detection_status;
 		launch_detection_status.timestamp = now;
@@ -1473,11 +1463,6 @@ FixedWingModeManager::control_auto_takeoff_no_nav(const hrt_abstime &now, const 
 	}
 
 	_flaps_setpoint = _param_fw_flaps_to_scl.get();
-
-	const bool waiting_for_launch = _runway_takeoff.runwayTakeoffEnabled()
-					? _runway_takeoff.getState() < RunwayTakeoffState::CLIMBOUT
-					: _launchDetector.getLaunchDetected() == launch_detection_status_s::STATE_WAITING_FOR_LAUNCH;
-	publishTakeoffStatus(waiting_for_launch, current_setpoint_altitude_amsl);
 }
 
 void
@@ -1498,14 +1483,6 @@ FixedWingModeManager::control_auto_landing_straight(const hrt_abstime &now, cons
 	// touchdown may get nudged by manual inputs
 	local_land_point = calculateTouchdownPosition(control_interval, local_land_point);
 	const Vector2f landing_approach_vector = calculateLandingApproachVector();
-
-	const bool parachute_landing_active = _param_fw_lnd_para_en.get() && !_parachute_release_commanded
-					      && !_vehicle_status.is_vtol;
-
-	const float parachute_release_floor = parachuteReleaseFloor(_param_fw_lnd_para_sink.get());
-
-	const float parachute_release_alt = parachuteReleaseAltitude(_param_fw_lnd_para_alt.get(),
-					    _param_fw_lnd_para_sink.get());
 
 	// calculate the altitude setpoint based on the landing glide slope
 	const float along_track_dist_to_touchdown = -landing_approach_vector.unit_or_zero().dot(
@@ -1529,13 +1506,6 @@ FixedWingModeManager::control_auto_landing_straight(const hrt_abstime &now, cons
 	const float glide_slope_reference_alt = (_param_fw_lnd_useter.get() ==
 						TerrainEstimateUseOnLanding::kFollowTerrainRelativeLandingGlideSlope) ? terrain_alt : pos_sp_curr.alt;
 
-	if (parachute_landing_active && _wind_valid) {
-		// compensate the crosswind drift under canopy by aiming upwind of the landing point
-		local_land_point -= parachuteCrosswindAimShift(_wind_vel, landing_approach_vector.unit_or_zero(),
-				    _current_altitude - terrain_alt, parachute_release_alt, parachute_release_floor,
-				    _param_fw_lnd_para_sink.get());
-	}
-
 	float altitude_setpoint;
 
 	if (_current_altitude > glide_slope_reference_alt + glide_slope_rel_alt) {
@@ -1547,48 +1517,12 @@ FixedWingModeManager::control_auto_landing_straight(const hrt_abstime &now, cons
 		altitude_setpoint = _current_altitude;
 	}
 
-	if (parachute_landing_active) {
-		// follow the normal landing approach down to the release altitude, then continue level
-		// towards the landing point until the release condition below is met
-		altitude_setpoint = math::max(altitude_setpoint, terrain_alt + parachute_release_alt);
-	}
-
-	// parachute landing: release once the predicted touchdown point under canopy reaches the landing
-	// point, by triggering flight termination. the vehicle is carried forward by its ground speed
-	// while the parachute deploys, and drifts with the wind while descending under canopy.
-	if (parachute_landing_active && !_flare_states.flaring
-	    && _landing_abort_status == position_controller_landing_status_s::NOT_ABORTED) {
-
-		const float altitude_above_ground = math::max(_current_altitude - terrain_alt, 0.f);
-
-		const float release_distance = parachuteReleaseDistance(ground_speed, _wind_vel, _wind_valid,
-					       landing_approach_vector.unit_or_zero(), altitude_above_ground,
-					       _param_fw_lnd_para_sink.get());
-
-		if (along_track_dist_to_touchdown <= release_distance) {
-			terminateForParachuteLanding(now);
-			_parachute_release_commanded = true;
-
-		} else if (altitude_above_ground <= parachute_release_floor) {
-			// too low to wait for the release point: the canopy needs room to open. Release now,
-			// short of the landing point (e.g. a motor-less glider that cannot hold the release
-			// altitude, or an approach arriving below the minimum release altitude)
-			terminateForParachuteLanding(now);
-			_parachute_release_commanded = true;
-
-			events::send(events::ID("fw_mode_manager_parachute_release_floor"), events::Log::Warning,
-				     "Releasing parachute at minimum altitude");
-		}
-	}
-
 	// flare at the maximum of the altitude determined by the time before touchdown and a minimum flare altitude
 	const float flare_rel_alt = math::max(_param_fw_lnd_fl_time.get() * _local_pos.vz, _param_fw_lnd_flalt.get());
 
-	// flare disabled if flare altitude or time is negative: land on the glide slope
-	const bool flare_enabled = _param_fw_lnd_flalt.get() >= 0.f && _param_fw_lnd_fl_time.get() >= 0.f;
 
 	// the terrain estimate (if enabled) is always used to determine the flaring altitude
-	if ((flare_enabled && _current_altitude < terrain_alt + flare_rel_alt) || _flare_states.flaring) {
+	if ((_current_altitude < terrain_alt + flare_rel_alt) || _flare_states.flaring) {
 		// flare and land with minimal speed
 
 		// flaring is a "point of no return"
@@ -1619,7 +1553,7 @@ FixedWingModeManager::control_auto_landing_straight(const hrt_abstime &now, cons
 		fw_lateral_ctrl_sp.lateral_acceleration = sp.lateral_acceleration_feedforward;
 		_lateral_ctrl_sp_pub.publish(fw_lateral_ctrl_sp);
 
-		const float roll_wingtip_strike = getMaxRollAngleNearGround(_current_altitude, terrain_alt);
+		const float roll_wingtip_strike = getMaxRollAngleNearGround(_current_altitude, _takeoff_ground_alt);
 		_ctrl_configuration_handler.setLateralAccelMax(rollAngleToLateralAccel(roll_wingtip_strike));
 
 		/* longitudinal guidance */
@@ -1695,7 +1629,7 @@ FixedWingModeManager::control_auto_landing_straight(const hrt_abstime &now, cons
 		// Open the desired max sink rate to encompass the glide slope.
 		// x/sqrt(x^2+1) = sin(arctan(x))
 		const float glide_slope_sink_rate = airspeed_land * glide_slope / sqrtf(glide_slope * glide_slope + 1.0f);
-		const float desired_max_sinkrate = math::max(glide_slope_sink_rate, _param_fw_t_sink_r_sp.get());
+		const float desired_max_sinkrate = math::max(glide_slope_sink_rate, _param_sinkrate_target.get());
 
 		const fixed_wing_longitudinal_setpoint_s fw_longitudinal_control_sp = {
 			.timestamp = hrt_absolute_time(),
@@ -1717,8 +1651,6 @@ FixedWingModeManager::control_auto_landing_straight(const hrt_abstime &now, cons
 	fw_runway_control.timestamp = now;
 	fw_runway_control.runway_takeoff_state = fixed_wing_runway_control_s::STATE_FLYING; // not in takeoff, use FLYING as default
 	fw_runway_control.wheel_steering_enabled = true;
-	// during landing rollout hold the heading captured at touchdown
-	fw_runway_control.wheel_steering_yaw_setpoint = NAN;
 	fw_runway_control.wheel_steering_nudging_rate = _param_fw_lnd_nudge.get() > LandingNudgingOption::kNudgingDisabled ?
 			_sticks.getYaw() : 0.f;
 
@@ -1768,9 +1700,6 @@ FixedWingModeManager::control_auto_landing_circular(const hrt_abstime &now, cons
 	// flare at the maximum of the altitude determined by the time before touchdown and a minimum flare altitude
 	const float flare_rel_alt = math::max(_param_fw_lnd_fl_time.get() * _local_pos.vz, _param_fw_lnd_flalt.get());
 
-	// flare disabled if flare altitude or time is negative: land on the descent orbit
-	const bool flare_enabled = _param_fw_lnd_flalt.get() >= 0.f && _param_fw_lnd_fl_time.get() >= 0.f;
-
 	float loiter_radius = fabsf(pos_sp_curr.loiter_radius);
 	bool loiter_direction_ccw = pos_sp_curr.loiter_direction_counter_clockwise;
 
@@ -1779,7 +1708,7 @@ FixedWingModeManager::control_auto_landing_circular(const hrt_abstime &now, cons
 		loiter_direction_ccw = _param_nav_loiter_rad.get() < -FLT_EPSILON;
 	}
 
-	if ((flare_enabled && _current_altitude < terrain_alt + flare_rel_alt) || _flare_states.flaring) {
+	if ((_current_altitude < terrain_alt + flare_rel_alt) || _flare_states.flaring) {
 		// flare and land with minimal speed
 
 		// flaring is a "point of no return"
@@ -1873,7 +1802,7 @@ FixedWingModeManager::control_auto_landing_circular(const hrt_abstime &now, cons
 		// x/sqrt(x^2+1) = sin(arctan(x))
 		const float glide_slope = math::radians(_param_fw_lnd_ang.get());
 		const float glide_slope_sink_rate = airspeed_land * glide_slope / sqrtf(glide_slope * glide_slope + 1.0f);
-		const float desired_max_sinkrate = math::max(glide_slope_sink_rate, _param_fw_t_sink_r_sp.get());
+		const float desired_max_sinkrate = math::max(glide_slope_sink_rate, _param_sinkrate_target.get());
 
 		const fixed_wing_longitudinal_setpoint_s fw_longitudinal_control_sp = {
 			.timestamp = now,
@@ -1895,8 +1824,6 @@ FixedWingModeManager::control_auto_landing_circular(const hrt_abstime &now, cons
 	fw_runway_control.timestamp = now;
 	fw_runway_control.runway_takeoff_state = fixed_wing_runway_control_s::STATE_FLYING; // not in takeoff, use FLYING as default
 	fw_runway_control.wheel_steering_enabled = true;
-	// during landing rollout hold the heading captured at touchdown
-	fw_runway_control.wheel_steering_yaw_setpoint = NAN;
 	fw_runway_control.wheel_steering_nudging_rate = _param_fw_lnd_nudge.get() > LandingNudgingOption::kNudgingDisabled ?
 			_sticks.getYaw() : 0.f;
 
@@ -2017,7 +1944,7 @@ FixedWingModeManager::control_manual_position(const hrt_abstime now, const float
 
 			// if there's a reset-by-fusion, the ekf needs some time to converge,
 			// therefore we go into track holiding for 2 seconds
-			if (now < _time_last_xy_reset + 2_s) {
+			if (now - _time_last_xy_reset < 2_s) {
 				_hdg_hold_position = curr_pos_local;
 			}
 
@@ -2125,10 +2052,6 @@ FixedWingModeManager::Run()
 		// mode is active
 		_ctrl_configuration_handler.resetLastPublishTime();
 
-		// The controller (and thus the altitude FOH) does not run while an external mode is active. Mark the FOH
-		// as inactive so that returning to an internal auto mode starts a fresh ramp instead of resuming stale state.
-		_foh_altitude_active = false;
-
 	} else if (_local_pos_sub.update(&_local_pos)) {
 
 		const hrt_abstime now = _local_pos.timestamp;
@@ -2210,8 +2133,6 @@ FixedWingModeManager::Run()
 			if (_trajectory_setpoint_sub.update(&trajectory_setpoint)) {
 				bool valid_setpoint = false;
 				_pos_sp_triplet = {}; // clear any existing
-				_position_setpoint_previous_valid = false;
-				_position_setpoint_next_valid = false;
 				_pos_sp_triplet.timestamp = trajectory_setpoint.timestamp;
 				_pos_sp_triplet.current.timestamp = trajectory_setpoint.timestamp;
 				_pos_sp_triplet.current.cruising_speed = NAN; // ignored
@@ -2291,9 +2212,8 @@ FixedWingModeManager::Run()
 								&& PX4_ISFINITE(_pos_sp_triplet.next.lon)
 								&& PX4_ISFINITE(_pos_sp_triplet.next.alt);
 
-				// The altitude first order hold (FOH) restarts its ramp itself whenever the target altitude
-				// changes, so it must not be reset here: a new triplet that keeps the same target altitude
-				// (e.g. a lat/lon-only update) has to leave the ongoing ramp progressing.
+				// reset the altitude foh (first order hold) logic
+				_min_current_sp_distance_xy = FLT_MAX;
 
 				_go_direct_to_destination = false;
 			}
@@ -2338,7 +2258,7 @@ FixedWingModeManager::Run()
 		_spoilers_setpoint = 0.f;
 
 		// by default set speed weight to the param value, can be overwritten inside the methods below
-		_ctrl_configuration_handler.setSpeedWeight(_param_fw_t_spdweight.get());
+		_ctrl_configuration_handler.setSpeedWeight(_param_t_spdweight.get());
 
 		if (_control_mode_current != FW_POSCTRL_MODE_AUTO_LANDING_STRAIGHT
 		    && _control_mode_current != FW_POSCTRL_MODE_AUTO_LANDING_CIRCULAR) {
@@ -2349,17 +2269,6 @@ FixedWingModeManager::Run()
 		    && _control_mode_current != FW_POSCTRL_MODE_AUTO_TAKEOFF_NO_NAV) {
 			reset_takeoff_state();
 		}
-
-		if (!_foh_altitude_active) {
-			// The altitude first order hold only runs for AUTO position/loiter waypoints. Whenever it did not run
-			// on the previous cycle (any other mode, but also AUTO sub-types like velocity/idle/course-hold that
-			// skip it) its ramp state is stale, so reset it here. (Re-)engaging FOH then starts a fresh ramp from
-			// the current altitude instead of a last-commanded setpoint that went stale while it was not running.
-			_foh_altitude_state = FirstOrderHoldAltitudeState{};
-		}
-
-		// Cleared here every cycle and set again by the FOH call sites when they actually run this cycle.
-		_foh_altitude_active = false;
 
 		int8_t old_landing_gear_position = _new_landing_gear_position;
 		_new_landing_gear_position = landing_gear_s::GEAR_KEEP; // is overwritten in Takeoff and Land
@@ -2484,66 +2393,7 @@ FixedWingModeManager::reset_takeoff_state()
 
 	_time_launch_detected = 0;
 
-	_time_climbout_started = 0;
-
 	_takeoff_ground_alt = _current_altitude;
-}
-
-float
-FixedWingModeManager::getLaunchThrottleMin() const
-{
-	// TECS throttle follows its height-rate reference, which ramps up to FW_T_CLMB_MAX at FW_T_VERT_ACC from launch
-	// detection: hold full throttle while that ramp runs, then TECS takes over
-	const float ramp_time_s = _param_fw_t_clmb_max.get() / _param_fw_t_vert_acc.get();
-	const bool flying = _launchDetector.getLaunchDetected() == launch_detection_status_s::STATE_FLYING;
-	const bool ramping = hrt_elapsed_time(&_time_launch_detected) < ramp_time_s * 1_s;
-
-	return (flying && ramping) ? _param_fw_thr_max.get() : NAN;
-}
-
-void
-FixedWingModeManager::publishTakeoffStatus(const bool waiting_for_launch, const float clearance_altitude_amsl)
-{
-	const hrt_abstime now = hrt_absolute_time();
-
-	if (!waiting_for_launch && _time_climbout_started == 0) {
-		// the vehicle just started climbing, either off the launcher or off the runway
-		_time_climbout_started = now;
-	}
-
-	bool climbout_completed = false;
-
-	if (!waiting_for_launch) {
-		if (_param_fw_tko_clmb_t.get() > FLT_EPSILON) {
-			climbout_completed = hrt_elapsed_time(&_time_climbout_started) >= _param_fw_tko_clmb_t.get() * 1_s;
-
-		} else {
-			climbout_completed = _current_altitude >= clearance_altitude_amsl;
-		}
-	}
-
-	fixed_wing_takeoff_status_s fixed_wing_takeoff_status{};
-	fixed_wing_takeoff_status.timestamp = now;
-	fixed_wing_takeoff_status.climbout_completed = climbout_completed;
-
-	_fixed_wing_takeoff_status_pub.publish(fixed_wing_takeoff_status);
-}
-
-void
-FixedWingModeManager::terminateForParachuteLanding(const hrt_abstime &now)
-{
-	events::send(events::ID("fw_mode_manager_parachute_landing_release"), events::Log::Info,
-		     "Releasing parachute, terminating flight");
-
-	vehicle_command_s vehicle_command{};
-	vehicle_command.timestamp = now;
-	vehicle_command.command = vehicle_command_s::VEHICLE_CMD_DO_FLIGHTTERMINATION;
-	vehicle_command.param1 = 1.f;
-	vehicle_command.target_system = _vehicle_status.system_id;
-	vehicle_command.target_component = _vehicle_status.component_id;
-	vehicle_command.source_system = _vehicle_status.system_id;
-	vehicle_command.source_component = _vehicle_status.component_id;
-	_vehicle_command_pub.publish(vehicle_command);
 }
 
 void
@@ -2555,8 +2405,6 @@ FixedWingModeManager::reset_landing_state()
 
 	_local_landing_orbit_center.setNaN();
 	_lateral_touchdown_position_offset = 0.0f;
-
-	_parachute_release_commanded = false;
 
 	_last_time_terrain_alt_was_valid = 0;
 
@@ -2708,7 +2556,7 @@ FixedWingModeManager::getLandingTerrainAltitudeEstimate(const hrt_abstime &now, 
 
 		if (_last_time_terrain_alt_was_valid == 0) {
 
-			const bool terrain_first_measurement_timed_out = now > _time_started_landing + TERRAIN_ALT_FIRST_MEASUREMENT_TIMEOUT;
+			const bool terrain_first_measurement_timed_out = (now - _time_started_landing) > TERRAIN_ALT_FIRST_MEASUREMENT_TIMEOUT;
 
 			if (terrain_first_measurement_timed_out && abort_on_terrain_measurement_timeout) {
 				updateLandingAbortStatus(position_controller_landing_status_s::TERRAIN_NOT_FOUND);
@@ -2719,7 +2567,7 @@ FixedWingModeManager::getLandingTerrainAltitudeEstimate(const hrt_abstime &now, 
 
 		if (!_local_pos.dist_bottom_valid) {
 
-			const bool terrain_timed_out = now > _last_time_terrain_alt_was_valid + TERRAIN_ALT_TIMEOUT;
+			const bool terrain_timed_out = (now - _last_time_terrain_alt_was_valid) > TERRAIN_ALT_TIMEOUT;
 
 			if (terrain_timed_out && abort_on_terrain_timeout) {
 				updateLandingAbortStatus(position_controller_landing_status_s::TERRAIN_TIMEOUT);

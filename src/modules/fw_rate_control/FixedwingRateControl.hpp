@@ -138,7 +138,7 @@ private:
 
 	hrt_abstime _last_run{0};
 
-	static constexpr hrt_abstime _kAirspeedFilterTimeConstant{1_s};
+	static constexpr float _kAirspeedFilterTimeConstant{1.f};
 	AlphaFilter<float> _airspeed_filter_for_torque_scaling{_kAirspeedFilterTimeConstant};
 
 	float _airspeed_scaling{1.0f};
@@ -186,9 +186,6 @@ private:
 		(ParamFloat<px4::params::FW_DTRIM_Y_VMAX>) _param_fw_dtrim_y_vmax,
 		(ParamFloat<px4::params::FW_DTRIM_Y_VMIN>) _param_fw_dtrim_y_vmin,
 
-		(ParamBool<px4::params::FW_GC_EN>) _param_fw_gc_en,
-		(ParamFloat<px4::params::FW_GC_GAIN_MIN>) _param_fw_gc_gain_min,
-
 		(ParamFloat<px4::params::FW_MAN_P_SC>) _param_fw_man_p_sc,
 		(ParamFloat<px4::params::FW_MAN_R_SC>) _param_fw_man_r_sc,
 		(ParamFloat<px4::params::FW_MAN_Y_SC>) _param_fw_man_y_sc,
@@ -221,7 +218,7 @@ private:
 	)
 
 	RateControl _rate_control; ///< class for rate control calculations
-	GainCompression3d _gain_compression;
+	GainCompression3d _gain_compression{this};
 
 	void updateActuatorControlsStatus(float dt);
 

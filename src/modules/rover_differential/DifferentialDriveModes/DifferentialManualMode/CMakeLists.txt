@@ -36,4 +36,3 @@ px4_add_library(DifferentialManualMode
 )
 
 target_include_directories(DifferentialManualMode PUBLIC ${CMAKE_CURRENT_SOURCE_DIR})
-target_link_libraries(DifferentialManualMode PUBLIC Sticks)

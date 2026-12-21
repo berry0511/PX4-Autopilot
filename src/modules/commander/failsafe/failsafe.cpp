@@ -32,7 +32,6 @@
  ****************************************************************************/
 
 #include "failsafe.h"
-#include "failsafe_action_modes.h"
 
 #include <px4_platform_common/log.h>
 #include <uORB/topics/vehicle_status.h>
@@ -132,17 +131,6 @@ FailsafeBase::ActionOptions Failsafe::fromGfActParam(int param_value)
 	return options;
 }
 
-// The contingency geofence is there to keep the vehicle from breaching the emergency geofence, where Terminate may
-// be set. Terminate is reserved for the emergency geofence, to prevent a misconfiguration.
-FailsafeBase::ActionOptions Failsafe::fromGfContActParam(int param_value)
-{
-	if (geofence_violation_action(param_value) == geofence_violation_action::Terminate) {
-		return ActionOptions(Action::Warn);
-	}
-
-	return fromGfActParam(param_value);
-}
-
 
 FailsafeBase::ActionOptions Failsafe::fromActuatorFailureActParam(int param_value)
 {
@@ -202,9 +190,7 @@ FailsafeBase::ActionOptions Failsafe::fromBatteryWarningActParam(int param_value
 		switch ((LowBatteryAction)param_value) {
 		case LowBatteryAction::Return:
 		case LowBatteryAction::ReturnOrLand:
-		case LowBatteryAction::ReturnOrTerminate:
 		case LowBatteryAction::ReturnOrLandWithoutDistanceAwareReturn:
-		case LowBatteryAction::ReturnOrTerminateWithoutDistanceAwareReturn:
 			options.action = Action::RTL;
 			break;
 
@@ -237,11 +223,6 @@ FailsafeBase::ActionOptions Failsafe::fromBatteryWarningActParam(int param_value
 		case LowBatteryAction::Warning:
 			options.action = Action::Warn;
 			break;
-
-		case LowBatteryAction::ReturnOrTerminate:
-		case LowBatteryAction::ReturnOrTerminateWithoutDistanceAwareReturn:
-			options.action = Action::Terminate;
-			break;
 		}
 
 		break;
@@ -253,7 +234,6 @@ FailsafeBase::ActionOptions Failsafe::fromBatteryWarningActParam(int param_value
 		switch ((LowBatteryAction)param_value) {
 		case LowBatteryAction::Return:
 		case LowBatteryAction::ReturnOrLand:
-		case LowBatteryAction::ReturnOrTerminate:
 			options.action = Action::RTL;
 			options.clear_condition = ClearCondition::OnModeChangeOrDisarm;
 			break;
@@ -261,7 +241,6 @@ FailsafeBase::ActionOptions Failsafe::fromBatteryWarningActParam(int param_value
 		case LowBatteryAction::Warning:
 		case LowBatteryAction::Land:
 		case LowBatteryAction::ReturnOrLandWithoutDistanceAwareReturn:
-		case LowBatteryAction::ReturnOrTerminateWithoutDistanceAwareReturn:
 			options.action = Action::Warn;
 			break;
 		}
@@ -434,7 +413,6 @@ FailsafeBase::ActionOptions Failsafe::fromGnssLossActParam(int param_value)
 
 	switch (gps_redundancy_failsafe_mode(param_value)) {
 	case gps_redundancy_failsafe_mode::Warning:
-	case gps_redundancy_failsafe_mode::Block_arming:
 	default:
 		options.action = Action::Warn;
 		break;
@@ -442,13 +420,11 @@ FailsafeBase::ActionOptions Failsafe::fromGnssLossActParam(int param_value)
 	case gps_redundancy_failsafe_mode::Return_mode:
 		options.action = Action::RTL;
 		options.clear_condition = ClearCondition::OnModeChangeOrDisarm;
-		options.clear_during_delay = true; // a short loss only causes a Hold
 		break;
 
 	case gps_redundancy_failsafe_mode::Land_mode:
 		options.action = Action::Land;
 		options.clear_condition = ClearCondition::OnModeChangeOrDisarm;
-		options.clear_during_delay = true; // a short loss only causes a Hold
 		break;
 
 	case gps_redundancy_failsafe_mode::Terminate:
@@ -483,36 +459,6 @@ FailsafeBase::ActionOptions Failsafe::fromParachuteActParam(int param_value)
 		break;
 
 	case parachute_unhealthy_failsafe_mode::Land:
-		options.action = Action::Land;
-		options.clear_condition = ClearCondition::OnModeChangeOrDisarm;
-		break;
-	}
-
-	return options;
-}
-
-FailsafeBase::ActionOptions Failsafe::fromTrafficAvoidanceActParam(int param_value)
-{
-	ActionOptions options{};
-
-	switch (static_cast<traffic_avoidance::FailsafeMode>(param_value)) {
-	case traffic_avoidance::FailsafeMode::Disabled:
-	default:
-		options.action = Action::None;
-		break;
-
-	case traffic_avoidance::FailsafeMode::Warning:
-	case traffic_avoidance::FailsafeMode::Error:
-		options.action = Action::Warn;
-		options.clear_condition = ClearCondition::WhenConditionClears;
-		break;
-
-	case traffic_avoidance::FailsafeMode::Return:
-		options.action = Action::RTL;
-		options.clear_condition = ClearCondition::OnModeChangeOrDisarm;
-		break;
-
-	case traffic_avoidance::FailsafeMode::Land:
 		options.action = Action::Land;
 		options.clear_condition = ClearCondition::OnModeChangeOrDisarm;
 		break;
@@ -638,6 +584,16 @@ void Failsafe::checkStateAndMode(const hrt_abstime &time_us, const State &state,
 	// Mission
 	if (state.user_intended_mode == vehicle_status_s::NAVIGATION_STATE_AUTO_MISSION) {
 		CHECK_FAILSAFE(status_flags, mission_failure, Action::RTL);
+
+		// If manual control loss and GCS connection loss are disabled and we lose both command links and the mission finished,
+		// trigger RTL to avoid losing the vehicle
+		if ((_param_com_rc_in_mode.get() == int32_t(RcInMode::DisableManualControl)
+		     || isFailsafeIgnored(state.user_intended_mode, _param_com_rcl_except.get()))
+		    && _param_nav_dll_act.get() == int32_t(gcs_connection_loss_failsafe_mode::Disabled)
+		    && state.mission_finished) {
+			_last_state_mission_control_lost = checkFailsafe(_caller_id_mission_control_lost, _last_state_mission_control_lost,
+							   status_flags.gcs_connection_lost, Action::RTL);
+		}
 	}
 
 	CHECK_FAILSAFE(status_flags, wind_limit_exceeded,
@@ -660,9 +616,7 @@ void Failsafe::checkStateAndMode(const hrt_abstime &time_us, const State &state,
 			       ActionOptions(Action::Hold).clearOn(ClearCondition::OnModeChangeOrDisarm));
 	}
 
-	CHECK_FAILSAFE(status_flags, gf_emer_breach, fromGfActParam(_param_gf_action.get()).cannotBeDeferred());
-	CHECK_FAILSAFE(status_flags, gf_cont_breach,
-		       fromGfContActParam(_param_gf_cont_action.get()).cannotBeDeferred());
+	CHECK_FAILSAFE(status_flags, geofence_breached, fromGfActParam(_param_gf_action.get()).cannotBeDeferred());
 
 	const hrt_abstime spoolup = static_cast<hrt_abstime>(_param_com_spoolup_time.get() * 1_s);
 
@@ -675,9 +629,6 @@ void Failsafe::checkStateAndMode(const hrt_abstime &time_us, const State &state,
 
 	// Parachute system health failsafe
 	CHECK_FAILSAFE(status_flags, parachute_unhealthy, ActionOptions(fromParachuteActParam(_param_com_parachute.get())));
-
-	// Traffic avoidance system health failsafe
-	CHECK_FAILSAFE(status_flags, traffic_avoidance_unhealthy, ActionOptions(fromTrafficAvoidanceActParam(_param_com_traff_avoid.get())));
 
 	// Remote ID (Open Drone ID) loss failsafe
 	if (state.armed && _param_com_arm_odid.get() >= int32_t(open_drone_id_failsafe_mode::Return_mode)) {
@@ -721,9 +672,6 @@ void Failsafe::checkStateAndMode(const hrt_abstime &time_us, const State &state,
 		_last_state_fd_esc_arming = checkFailsafe(_caller_id_fd_esc_arming, _last_state_fd_esc_arming,
 					    status_flags.fd_esc_arming_failure,
 					    ActionOptions(Action::Disarm).cannotBeDeferred());
-		_last_state_fd_motor_stuck = checkFailsafe(_caller_id_fd_motor_stuck, _last_state_fd_motor_stuck,
-					     status_flags.fd_motor_stuck_failure,
-					     ActionOptions(Action::Disarm).cannotBeDeferred());
 		_last_state_battery_unhealthy_spoolup = checkFailsafe(_caller_id_battery_unhealthy_spoolup,
 							_last_state_battery_unhealthy_spoolup, status_flags.battery_unhealthy,
 							ActionOptions(Action::Disarm).cannotBeDeferred());
@@ -744,17 +692,13 @@ void Failsafe::checkStateAndMode(const hrt_abstime &time_us, const State &state,
 	}
 
 	CHECK_FAILSAFE(status_flags, fd_imbalanced_prop, Action::Warn);
-	CHECK_FAILSAFE(status_flags, fd_motor_failure, fromActuatorFailureActParam(_param_com_act_fail_act.get()));
+	CHECK_FAILSAFE(status_flags, fd_motor_failure, fromActuatorFailureActParam(_param_com_actuator_failure_act.get()));
 	CHECK_FAILSAFE(status_flags, gnss_lost, fromGnssLossActParam(_param_com_gnssloss_act.get()));
 
 
 
 	// Mode fallback (last)
-	// A fixed-wing takeoff does not need a position estimate (the mode manager then climbs with wings level),
-	// so the takeoff item of a mission is held to the same requirements as Takeoff mode.
-	const uint8_t mode_fallback_check_mode = state.fw_mission_takeoff ? vehicle_status_s::NAVIGATION_STATE_AUTO_TAKEOFF :
-			state.user_intended_mode;
-	Action mode_fallback_action = checkModeFallback(status_flags, mode_fallback_check_mode);
+	Action mode_fallback_action = checkModeFallback(status_flags, state.user_intended_mode);
 	_last_state_mode_fallback = checkFailsafe(_caller_id_mode_fallback, _last_state_mode_fallback,
 				    mode_fallback_action != Action::None,
 				    ActionOptions(mode_fallback_action).allowUserTakeover(UserTakeoverAllowed::Always).cannotBeDeferred());

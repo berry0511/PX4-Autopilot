@@ -76,8 +76,11 @@ public:
 	 */
 	void update();
 
-	/** Drop the estimator state and publish an invalid yaw. A nonzero sample boundary drops older samples. */
-	void resetFilter(hrt_abstime min_sample_time = 0);
+	/** Prepare per-axis history buffers. Call once at startup. */
+	bool init();
+
+	/** Drop the estimator state so the next valid observation re-initializes it. */
+	void resetFilter();
 
 	/** Timeout after which the whole filter is declared stale (see @c timedOut). */
 	void setVteTimeout(hrt_abstime tout) { _vte_timeout_us = tout; }
@@ -134,22 +137,23 @@ private:
 		float yaw_var{0.f};
 	};
 
-	/** Seed state and covariance from the first valid yaw sample, which is not fused. */
+	/** Seed state and covariance from the first valid yaw sample. */
 	void initEstimator(const VisionObs &vision_obs);
-	/** Pull in the new observation; initialise on the first valid sample, fuse the later ones. */
-	void performUpdateStep();
+	/** Pull in new observations, initialise on first valid sample, and run fusion. */
+	bool performUpdateStep();
 	/** Advance the yaw state forward by @p dt using the constant yaw-rate model. */
 	void predictionStep(float dt);
 
 	inline bool isMeasRecent(hrt_abstime ts) const
 	{
-		return ts >= _min_sample_time && !hasTimedOut(ts, _meas_recent_timeout_us);
+		return !hasTimedOut(ts, _meas_recent_timeout_us);
 	}
 
 	bool isVisionDataValid(const fiducial_marker_yaw_report_s &fiducial_marker_yaw);
 	bool processObsVision(VisionObs &vision_obs);
-	void fuseMeas(const VisionObs &vision_obs);
+	bool fuseMeas(const VisionObs &vision_obs);
 	void publishTarget();
+	bool shouldEmitWarning(hrt_abstime &last_warn);
 
 	uORB::Subscription _fiducial_marker_yaw_report_sub{ORB_ID(fiducial_marker_yaw_report)};
 
@@ -158,9 +162,8 @@ private:
 	KF_orientation _target_est_yaw{};
 	vte_orientation_s _orientation_msg{};
 
-	hrt_abstime _min_sample_time{0}; // Discard measurements from before an attitude reset.
 	hrt_abstime _last_predict{0}; // timestamp of last filter prediction
-	hrt_abstime _last_update{0}; // capture time of the newest fused sample (used to check timeout)
+	hrt_abstime _last_update{0}; // timestamp of last filter update (used to check timeout)
 	hrt_abstime _vision_warn_last{0};
 
 	/* parameters from vision_target_estimator_params.yaml */
@@ -172,7 +175,7 @@ private:
 	DEFINE_PARAMETERS(
 		(ParamFloat<px4::params::VTE_YAW_UNC_IN>) _param_vte_yaw_unc_in,
 		(ParamFloat<px4::params::VTE_YAW_ACC_UNC>) _param_vte_yaw_acc_unc,
-		(ParamFloat<px4::params::VTE_EVA_NOISE>) _param_vte_eva_noise,
+		(ParamFloat<px4::params::VTE_EVA_NOISE>) _param_vte_ev_angle_noise,
 		(ParamFloat<px4::params::VTE_YAW_NIS_THRE>) _param_vte_yaw_nis_thre
 	)
 };

@@ -35,7 +35,7 @@
  *
  * Mission mode class that handles everything related to executing a mission.
  * This class gets included as one of the 'modes' in the Navigator, along with other
- * modes like Return, Loiter, etc.
+ * modes like RTL, Loiter, etc.
  *
  * @author Julian Oes <julian@oes.ch>
  * @author Thomas Gubler <thomasgubler@gmail.com>
@@ -61,18 +61,8 @@ public:
 
 	virtual void on_inactive() override;
 	virtual void on_activation() override;
-	virtual void on_active() override;
 
-	/**
-	 * Set the current mission item.
-	 *
-	 * @param index Mission sequence to set as current, or -1 to keep the current item unchanged
-	 *              (e.g. to reset jump counters in place).
-	 * @param reset_jump_counters Reset all DO_JUMP repeat counters and mission completion flag
-	 * @return true if the current mission item was set successfully (or the reset-only, unchanged-index
-	 *         request could be honored), false if index is out of range or there is no current mission item.
-	 */
-	bool set_current_mission_index(int32_t index, bool reset_jump_counters = false);
+	bool set_current_mission_index(uint16_t index);
 
 	uint16_t get_land_start_index() const { return _mission.land_start_index; }
 	bool get_land_start_available() const { return hasMissionLandStart(); }
@@ -81,11 +71,6 @@ public:
 private:
 
 	bool setNextMissionItem() override;
-
-	/**
-	 * Recheck the mission after a Home update while armed on the ground, before takeoff
-	 */
-	void recheckAfterHomeUpdateOnGround();
 
 	/**
 	 * Returns true if we need to move to waypoint location after vtol takeoff
@@ -110,21 +95,4 @@ private:
 				  size_t &num_found_items);
 
 	bool _need_mission_save{false};
-
-#if CONFIG_NAVIGATOR_FULL_MISSION_CACHE_SIZE > 0
-	/** MIS_ROUTE_JOIN is set and the airframe joins. */
-	bool routeJoinEnabled() const;
-
-	/**
-	 * Plan a join onto the route and store its branch-in point. Within the acceptance radius of the landing it would
-	 * join, it only makes that landing the current item. Only called with routeJoinEnabled().
-	 */
-	void trySetRouteJoinOnActivation();
-
-	DEFINE_PARAMETERS_CUSTOM_PARENT(
-		MissionBase,
-		(ParamInt<px4::params::MIS_ROUTE_JOIN>)    _param_mis_route_join,
-		(ParamFloat<px4::params::MIS_MC_SEG_DIST>) _param_mis_mc_seg_dist
-	)
-#endif // CONFIG_NAVIGATOR_FULL_MISSION_CACHE_SIZE
 };

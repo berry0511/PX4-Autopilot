@@ -4,7 +4,7 @@
 
 :::warning
 PX4 does not manufacture this (or any) autopilot.
-Contact the [manufacturer](https://www.corvon.tech/en) for hardware support or compliance issues.
+Contact the [manufacturer](https://corvon.tech) for hardware support or compliance issues.
 :::
 
 The _CORVON 743v2_ is a flight controller designed by Feikong Technology Co., Ltd under the CORVON brand.
@@ -40,7 +40,7 @@ This flight controller is [manufacturer supported](../flight_controller/autopilo
 
 ## Where to Buy
 
-Order from [CORVON](https://www.corvon.tech/en/products/h743v2-flight-controller).
+Order from [CORVON](https://corvon.tech).
 
 ## Physical / Mechanical
 
@@ -108,12 +108,12 @@ The next image shows the individual solder-pad signal assignments on both the to
 | UART4         | `TELEM2`       | TELEM 2        | MAVLink (Companion Link)                    |
 | UART5         | `UART5`        | **TELEM 3**    | User Auxiliary                              |
 | USART6        | `RCIN`         | RC             | RC Input (SBUS / CRSF / ELRS)               |
-| UART7         | `UART7`        | UART 7         | ESC Telemetry                               |
+| UART7         | `UART7`        | **UART 6**     | ESC Telemetry                               |
 | UART8         | (onboard BT)   | TELEM 4        | Bluetooth MAVLink @ 115200 (pre-configured) |
 
 ::: tip
 The silk labels `UART5` and `UART7` on the PCB refer to the STM32H743's physical UART numbers.
-In QGroundControl `UART7` appears as `UART 7`, but `UART5` appears as `TELEM 3`.
+In QGroundControl these ports appear as `TELEM 3` and `UART 6` respectively, because of PX4's internal serial-slot abstraction.
 When assigning a service in QGroundControl, look up the silk label in the **PCB Silk Label** column to find the corresponding **PX4 Slot** name.
 :::
 

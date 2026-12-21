@@ -548,7 +548,7 @@ public:
 
 	inline void setNaN()
 	{
-		setAll(static_cast<Type>(NAN));
+		setAll(NAN);
 	}
 
 	void setIdentity()
@@ -711,10 +711,10 @@ Matrix<Type, M, N> ones()
 	return m;
 }
 
-template<typename Type, size_t M, size_t N>
-Matrix<Type, M, N> nans()
+template<size_t M, size_t N>
+Matrix<float, M, N> nans()
 {
-	Matrix<Type, M, N> m;
+	Matrix<float, M, N> m;
 	m.setNaN();
 	return m;
 }

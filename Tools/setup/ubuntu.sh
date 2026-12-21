@@ -79,6 +79,7 @@ echo "[ubuntu.sh] Installing PX4 general dependencies"
 
 sudo apt-get update -y --quiet
 sudo DEBIAN_FRONTEND=noninteractive apt-get -y --quiet --no-install-recommends install \
+	astyle \
 	build-essential \
 	ccache \
 	cmake \
@@ -89,10 +90,7 @@ sudo DEBIAN_FRONTEND=noninteractive apt-get -y --quiet --no-install-recommends i
 	gdb \
 	git \
 	lcov \
-	libgeotiff-dev \
-	libproj-dev \
 	libssl-dev \
-	libtiff-dev \
 	libxml2-dev \
 	libxml2-utils \
 	make \
@@ -113,22 +111,16 @@ echo
 echo "[ubuntu.sh] Installing PX4 Python3 dependencies"
 PYTHON_VERSION=$(python3 --version 2>&1 | awk '{print $2}')
 REQUIRED_VERSION="3.11"
-# The integration test requirements are not staged into every container build context.
-for REQUIREMENTS in requirements.txt test-requirements.txt; do
-	if [[ ! -f "${DIR}/${REQUIREMENTS}" ]]; then
-		continue
-	fi
-	if [[ "$(printf '%s\n' "$REQUIRED_VERSION" "$PYTHON_VERSION" | sort -V | head -n1)" == "$REQUIRED_VERSION" ]]; then
-		python3 -m pip install --break-system-packages -r ${DIR}/${REQUIREMENTS}
+if [[ "$(printf '%s\n' "$REQUIRED_VERSION" "$PYTHON_VERSION" | sort -V | head -n1)" == "$REQUIRED_VERSION" ]]; then
+	python3 -m pip install --break-system-packages -r ${DIR}/requirements.txt
+else
+	if [ -n "$VIRTUAL_ENV" ]; then
+		# virtual environments don't allow --user option
+		python -m pip install -r ${DIR}/requirements.txt
 	else
-		if [ -n "$VIRTUAL_ENV" ]; then
-			# virtual environments don't allow --user option
-			python -m pip install -r ${DIR}/${REQUIREMENTS}
-		else
-			python3 -m pip install --user -r ${DIR}/${REQUIREMENTS}
-		fi
+		python3 -m pip install --user -r ${DIR}/requirements.txt
 	fi
-done
+fi
 
 # NuttX toolchain (arm-none-eabi-gcc)
 if [[ $INSTALL_NUTTX == "true" ]]; then
@@ -173,17 +165,6 @@ if [[ $INSTALL_NUTTX == "true" ]]; then
 		util-linux \
 		vim-common \
 		;
-
-	# Since Ubuntu 24.04 the clang sanitizer runtimes (ASan, UBSan) are a
-	# separate package that clang only recommends, so --no-install-recommends
-	# leaves them out and any -fsanitize build fails to link. The fuzz tests
-	# need them. On 22.04 they still ship with clang and the package does
-	# not exist.
-	if [[ "${UBUNTU_RELEASE}" != "22.04" ]]; then
-		sudo DEBIAN_FRONTEND=noninteractive apt-get -y --quiet --no-install-recommends install \
-			libclang-rt-dev \
-			;
-	fi
 
 	if [[ "${INSTALL_ARCH}" == "x86_64" ]]; then
 		sudo DEBIAN_FRONTEND=noninteractive apt-get -y --quiet --no-install-recommends install \

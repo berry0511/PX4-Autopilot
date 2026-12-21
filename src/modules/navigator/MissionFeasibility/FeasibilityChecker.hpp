@@ -47,10 +47,7 @@ class FeasibilityChecker : public ModuleParams
 {
 public:
 
-	/**
-	 * @param mavlink_log_pub Advert used for the legacy mavlink_log messages. May be nullptr to disable them.
-	 */
-	explicit FeasibilityChecker(orb_advert_t *mavlink_log_pub);
+	FeasibilityChecker();
 
 	enum class VehicleType {
 		RotaryWing,
@@ -70,18 +67,17 @@ public:
 	*/
 	bool processNextItem(mission_item_s &mission_item, const int current_index, const int total_count);
 
+	void setMavlinkLogPub(orb_advert_t *mavlink_log_pub)
+	{
+		_mavlink_log_pub = mavlink_log_pub;
+	}
+
 	/**
 	 * @return True At least one check failed.
 	*/
 	bool someCheckFailed()
 	{
-		return _checks_failed.mission_validity_failed
-		       || _checks_failed.takeoff_failed
-		       || _checks_failed.land_pattern_validity_failed
-		       || _checks_failed.distance_between_waypoints_failed
-		       || _checks_failed.fixed_wing_land_approach_failed
-		       || _checks_failed.takeoff_land_available_failed
-		       || _checks_failed.items_fit_to_vehicle_type_failed;
+		return _checks_failed.value != 0;
 	}
 
 	/**
@@ -90,7 +86,7 @@ public:
 	void reset();
 
 private:
-	orb_advert_t *const _mavlink_log_pub;
+	orb_advert_t *_mavlink_log_pub{nullptr};
 
 	uORB::Subscription _home_pos_sub{ORB_ID(home_position)};
 	uORB::Subscription _status_sub{ORB_ID(vehicle_status)};
@@ -109,14 +105,17 @@ private:
 	matrix::Vector2d _home_lat_lon = matrix::Vector2d((double)NAN, (double)NAN);
 	VehicleType _vehicle_type{VehicleType::RotaryWing};
 
-	struct ChecksFailed {
-		bool mission_validity_failed{false};
-		bool takeoff_failed{false};
-		bool land_pattern_validity_failed{false};
-		bool distance_between_waypoints_failed{false};
-		bool fixed_wing_land_approach_failed{false};
-		bool takeoff_land_available_failed{false};
-		bool items_fit_to_vehicle_type_failed{false};
+	union checks_failed_u {
+		struct {
+			bool mission_validity_failed : 1;
+			bool takeoff_failed : 1;
+			bool land_pattern_validity_failed : 1;
+			bool distance_between_waypoints_failed : 1;
+			bool fixed_wing_land_approach_failed : 1;
+			bool takeoff_land_available_failed : 1;
+			bool items_fit_to_vehicle_type_failed : 1;
+		} flags;
+		uint16_t value {0};
 	} _checks_failed{};
 
 	// internal checkTakeoff related variables

@@ -98,18 +98,11 @@ PrecLand::on_activation()
 
 	position_setpoint_triplet_s *pos_sp_triplet = _navigator->get_position_setpoint_triplet();
 
-	// Keep the setpoint the active mode left, then reset the triplet. Started by a mission landing, also
-	// one that goes on after Return was commanded, that setpoint is its land point and we continue to it.
-	// Return starts it the same way and then sets its own land setpoint. Selected as its own mode, the
-	// setpoint belongs to the previous mode and we start at the current position.
-	const position_setpoint_s previous_setpoint = pos_sp_triplet->current;
-	const bool entered_as_mode = (_navigator->get_vstatus()->nav_state == getNavigatorStateId());
-	_navigator->reset_triplets();
+	pos_sp_triplet->next.valid = false;
+	pos_sp_triplet->previous.valid = false;
 
-	if (previous_setpoint.valid && !entered_as_mode) {
-		pos_sp_triplet->current = previous_setpoint;
-
-	} else {
+	// Check that the current position setpoint is valid, otherwise land at current position
+	if (!pos_sp_triplet->current.valid) {
 		PX4_WARN("Reset");
 		pos_sp_triplet->current.lat = _navigator->get_global_position()->lat;
 		pos_sp_triplet->current.lon = _navigator->get_global_position()->lon;
@@ -275,7 +268,7 @@ PrecLand::run_state_start()
 		// if we don't see the target after 1 second, search for it
 		if (_param_pld_srch_tout.get() > 0) {
 
-			if (hrt_absolute_time() > _point_reached_time + 2000000) {
+			if (hrt_absolute_time() - _point_reached_time > 2000000) {
 				if (!switch_to_state_search()) {
 					switch_to_state_fallback();
 				}
@@ -313,7 +306,7 @@ PrecLand::run_state_horizontal_approach()
 			_point_reached_time = hrt_absolute_time();
 		}
 
-		if (hrt_absolute_time() > _point_reached_time + 2000000) {
+		if (hrt_absolute_time() - _point_reached_time > 2000000) {
 			// if close enough for descent above target go to descend above target
 			if (switch_to_state_descend_above_target()) {
 
@@ -402,7 +395,7 @@ PrecLand::run_state_search()
 	}
 
 	// stay at that height for a second to allow the vehicle to settle
-	if (_target_acquired_time && (hrt_absolute_time() > _target_acquired_time + 1000000)) {
+	if (_target_acquired_time && (hrt_absolute_time() - _target_acquired_time) > 1000000) {
 		// try to switch to horizontal approach
 		if (switch_to_state_horizontal_approach()) {
 			return;
@@ -410,7 +403,7 @@ PrecLand::run_state_search()
 	}
 
 	// check if search timed out and go to fallback
-	if (hrt_absolute_time() > _state_start_time + static_cast<hrt_abstime>(_param_pld_srch_tout.get()*SEC2USEC)) {
+	if (hrt_absolute_time() - _state_start_time > _param_pld_srch_tout.get()*SEC2USEC) {
 		PX4_WARN("Search timed out");
 
 		switch_to_state_fallback();
@@ -613,7 +606,7 @@ bool PrecLand::check_state_conditions(PrecLandState state)
 		if (_state == PrecLandState::DescendAboveTarget) {
 			// if we're close to the ground, we're more critical of target timeouts so we quickly go into descend
 			if (check_state_conditions(PrecLandState::FinalApproach)) {
-				return hrt_absolute_time() < _target_pose.timestamp + 500000; // 0.5s
+				return hrt_absolute_time() - _target_pose.timestamp < 500000; // 0.5s
 
 			} else {
 				return _target_pose_valid && _target_pose.abs_pos_valid;

@@ -1,0 +1,308 @@
+#pragma once
+
+#include "NavigationErrors.hpp"
+#include <uORB/Publication.hpp>
+#include <uORB/topics/kty_control_history.h>
+#include <uORB/topics/vehicle_attitude.h>
+#include <uORB/topics/vehicle_global_position.h>
+#include <uORB/topics/vehicle_local_position.h>
+#include <uORB/topics/vehicle_odometry.h>
+
+namespace kty
+{
+// Single KTY solution. No selector, competing estimator or feedback from vehicle topics.
+struct NavigationOutput {
+	explicit NavigationOutput(bool vehicle = false) : vehicle_enabled(vehicle)
+	{
+		if (vehicle) {
+			history.advertise();
+		}
+	}
+
+	const bool vehicle_enabled;
+	uORB::Publication<kty_control_history_s> history{ORB_ID(kty_control_history)};
+	uORB::Publication<vehicle_attitude_s> vehicle_attitude{ORB_ID(vehicle_attitude)};
+	uORB::Publication<vehicle_local_position_s> vehicle_local{ORB_ID(vehicle_local_position)};
+	uORB::Publication<vehicle_global_position_s> vehicle_global{ORB_ID(vehicle_global_position)};
+	uORB::Publication<vehicle_odometry_s> vehicle_odometry{ORB_ID(vehicle_odometry)};
+
+	uORB::Publication<vehicle_attitude_s> attitude{ORB_ID(estimator_attitude)};
+	uORB::Publication<vehicle_local_position_s> local{ORB_ID(estimator_local_position)};
+	uORB::Publication<vehicle_global_position_s> global{ORB_ID(estimator_global_position)};
+	uORB::Publication<vehicle_odometry_s> odometry{ORB_ID(estimator_odometry)};
+
+	vehicle_local_position_s l{};
+	vehicle_global_position_s g{};
+	vehicle_attitude_s a{};
+	vehicle_odometry_s o{};
+	uint64_t epoch{}, reference{};
+	bool heading_aided{};
+	bool had_xy{}, had_z{}, had_vxy{}, had_vz{}, interrupted{};
+
+	// KTY SITL instrumentation cap, not a MAX timeout or control authority.
+	uint64_t last_heading_aid{};
+
+	bool headingAvailable(uint64_t sample, bool selected, float health)
+	{
+		if (!(health > 0.f) || !std::isfinite(health) || sample < last_heading_aid) {
+			last_heading_aid = 0;
+			return false;
+		}
+
+		if (selected) {
+			last_heading_aid = sample;
+		}
+
+		return last_heading_aid && sample - last_heading_aid <= 15000000ULL;
+	}
+
+	// Receiver accuracy plus disagreement, not a covariance. Board inputs
+	// include measured lever arm motion, not synthetic GPS accuracy.
+	matrix::Vector3d gps_offset{}, gps_velocity{};
+	uint64_t gps_epoch{};
+	bool relative_height{}, had_msl{};
+	float last_msl{};
+	float gps_eph{NAN}, gps_speed_accuracy{NAN};
+	const PvtInput *gps{};
+
+	void horizontalAccuracy(uint64_t now, uint64_t sample, const NavigationErrors &nav)
+	{
+		if (!vehicle_enabled || !gps || nav.xy.index < 0 || (!gps_epoch && nav.xy.index != 0) || !nav.origin.initialized ||
+		    !l.xy_valid || !l.v_xy_valid || !gps->result.available || gps->epoch != (gps_epoch ? gps_epoch : epoch) ||
+		    !gps->receipt || gps->receipt != gps->state.last || gps->receipt > now ||
+		    now - gps->receipt > 250000 || sample > now || now - sample > 250000 ||
+		    !(gps_eph > 0.f && gps_speed_accuracy > 0.f) ||
+		    !std::isfinite(gps_eph) || !std::isfinite(gps_speed_accuracy)) {
+			return;
+		}
+
+		auto fix = nav.origin;
+		const auto &r = gps->result;
+		fix.update(r, 0, 0, true);
+		const double dt = (double(sample) - double(gps->receipt)) * 1.e-6;
+		const double dn = (fix.north - gps_offset(1) + dt * (r.north - gps_velocity(1))) * .01 - double(l.x);
+		const double de = (fix.east - gps_offset(0) + dt * (r.east - gps_velocity(0))) * .01 - double(l.y);
+		const double dv = hypot((r.north - gps_velocity(1)) * .01 - double(l.vx),
+					(r.east - gps_velocity(0)) * .01 - double(l.vy));
+		l.evh = static_cast<float>(double(gps_speed_accuracy) + dv);
+		l.eph = g.eph = static_cast<float>(double(gps_eph) + fabs(dt) * double(gps_speed_accuracy) + hypot(dn, de));
+	}
+
+	void update(uint64_t now, uint64_t sample, uint64_t session, const matrix::Quatd &q,
+		    const InertialPrediction &state, const NavigationErrors &nav, bool heading,
+		    const vehicle_imu_s *paired = nullptr, bool historical = false, uint64_t accel_end = 0)
+	{
+		if (!heading || !q.isAllFinite() || !state.position.isAllFinite() || !state.velocity.isAllFinite()) {
+			interrupted = true;
+			return;
+		}
+
+		const bool restart = interrupted || epoch != session;
+		interrupted = false;
+		epoch = session;
+		bool reset = false;
+
+		if (restart && a.timestamp) {
+			const matrix::Quatd prior{a.q[0], a.q[1], a.q[2], a.q[3]};
+			const auto delta = q * prior.inversed();
+
+			for (int i = 0; i < 4; ++i) {
+				a.delta_q_reset[i] = static_cast<float>(delta(i));
+			}
+
+			++a.quat_reset_counter;
+			l.delta_heading = static_cast<float>(matrix::wrap_pi(matrix::Euler<double>(q).psi() - matrix::Euler<double>(prior).psi()));
+			++l.heading_reset_counter;
+			reset = true;
+
+		} else if (!a.timestamp) {
+			a.delta_q_reset[0] = 1.f;
+		}
+
+		for (int i = 0; i < 4; ++i) {
+			o.q[i] = a.q[i] = static_cast<float>(q(i));
+		}
+
+		if (restart || !nav.origin.initialized) {
+			reference = 0;
+		}
+
+		if (!reference && nav.origin.initialized) {
+			reference = sample;
+		}
+
+		const bool horizontal = nav.xy.index >= 0 && reference;
+		const bool vertical = nav.z.index >= 0 && (relative_height || nav.vertical_origin);
+		const bool xy = horizontal && nav.gains.xy_s > 0.f;
+		const bool z = vertical && nav.gains.z_s > 0.f;
+		const bool vxy = horizontal && nav.gains.xy_v > 0.f;
+		const bool vz = vertical && nav.gains.z_v > 0.f;
+		const auto &p = state.position;
+		const auto &v = state.velocity;
+		const float north = static_cast<float>(p(1) * .01);
+		const float east = static_cast<float>(p(0) * .01);
+		const float down = static_cast<float>(-p(2) * .01);
+		const float vn = static_cast<float>(v(1) * .01);
+		const float ve = static_cast<float>(v(0) * .01);
+		const float vd = static_cast<float>(-v(2) * .01);
+
+		// Derivatives of corrected outputs, never across an epoch or validity gap.
+		l.ax = l.ay = l.az = l.z_deriv = NAN;
+
+		if (!restart && l.timestamp_sample && sample > l.timestamp_sample) {
+			const float hz = 1.e6f / static_cast<float>(sample - l.timestamp_sample);
+
+			if (vxy && l.v_xy_valid) {
+				l.ax = (vn - l.vx) * hz;
+				l.ay = (ve - l.vy) * hz;
+			}
+
+			if (vz && l.v_z_valid) {
+				l.az = (vd - l.vz) * hz;
+			}
+
+			if (z && l.z_valid) {
+				l.z_deriv = (down - l.z) * hz;
+			}
+		}
+
+		if (xy && had_xy && (restart || !l.xy_valid)) {
+			l.delta_xy[0] = north - l.x;
+			l.delta_xy[1] = east - l.y;
+			++l.xy_reset_counter;
+			reset = true;
+		}
+
+		if (vxy && had_vxy && (restart || !l.v_xy_valid)) {
+			l.delta_vxy[0] = vn - l.vx;
+			l.delta_vxy[1] = ve - l.vy;
+			++l.vxy_reset_counter;
+			reset = true;
+		}
+
+		if (z && had_z && (restart || !l.z_valid)) {
+			l.delta_z = down - l.z;
+			++l.z_reset_counter;
+			reset = true;
+		}
+
+		if (vz && had_vz && (restart || !l.v_z_valid)) {
+			l.delta_vz = vd - l.vz;
+			++l.vz_reset_counter;
+			reset = true;
+		}
+
+		// Keep the last valid local values for reset deltas. Consumers must check flags.
+		if (xy) {
+			l.x = north;
+			l.y = east;
+		}
+
+		if (vxy) {
+			l.vx = vn;
+			l.vy = ve;
+		}
+
+		if (z) {
+			l.z = down;
+		}
+
+		if (vz) {
+			l.vz = vd;
+		}
+
+		if (z && nav.vertical_origin) {
+			const float alt = static_cast<float>((nav.altitude + p(2)) * .01);
+
+			if (had_msl && (restart || !g.alt_valid)) {
+				g.delta_alt = alt - last_msl;
+				++g.alt_reset_counter;
+			}
+
+			had_msl = true;
+			last_msl = g.alt = alt;
+		}
+
+		had_xy |= xy;
+		had_z |= z;
+		had_vxy |= vxy;
+		had_vz |= vz;
+		l.xy_valid = xy;
+		l.v_xy_valid = vxy;
+		l.z_valid = z;
+		l.v_z_valid = vz;
+		l.heading = static_cast<float>(matrix::Euler<double>(q).psi());
+		l.heading_var = l.tilt_var = l.unaided_heading = NAN;
+		l.heading_good_for_control = heading_aided;
+		l.dist_bottom = l.dist_bottom_var = NAN;
+		l.vxy_max = l.vz_max = l.hagl_min = l.hagl_max_z = l.hagl_max_xy = NAN;
+		l.eph = l.epv = l.evh = l.evv = g.eph = g.epv = NAN;
+		horizontalAccuracy(now, sample, nav);
+		l.ref_timestamp = reference;
+		l.ref_lat = reference ? nav.origin.lat0 * (180. / M_PI) : double(NAN);
+		l.ref_lon = reference ? nav.origin.lon0 * (180. / M_PI) : double(NAN);
+		l.ref_alt = nav.vertical_origin ? static_cast<float>(nav.altitude * .01) : NAN;
+
+		// Invert PvtInput::Local at the resulting latitude, not the origin latitude.
+		const double lat = nav.origin.lat0 + p(1) / 637139300.;
+		const double scale = cos(lat);
+		l.xy_global = g.lat_lon_valid = xy && fabs(lat) < M_PI * .5 && scale > 1.e-6;
+		l.z_global = g.alt_valid = z && nav.vertical_origin;
+		if (!g.alt_valid) { g.alt = NAN; }
+		g.lat = g.lat_lon_valid ? lat * (180. / M_PI) : double(NAN);
+		g.lon = g.lat_lon_valid ? matrix::wrap_pi(nav.origin.lon0 + p(0) / (637139300. * scale)) * (180. / M_PI) : double(NAN);
+		g.alt_ellipsoid = g.terrain_alt = NAN;
+		g.lat_lon_reset_counter = l.xy_reset_counter;
+
+		o.pose_frame = vehicle_odometry_s::POSE_FRAME_NED;
+		o.velocity_frame = vehicle_odometry_s::VELOCITY_FRAME_NED;
+		o.position[0] = xy ? north : NAN;
+		o.position[1] = xy ? east : NAN;
+		o.position[2] = z ? down : NAN;
+		o.velocity[0] = vxy ? vn : NAN;
+		o.velocity[1] = vxy ? ve : NAN;
+		o.velocity[2] = vz ? vd : NAN;
+
+		for (int i = 0; i < 3; ++i) {
+			o.angular_velocity[i] = o.position_variance[i] = o.orientation_variance[i] = o.velocity_variance[i] = NAN;
+		}
+
+		if (reset) {
+			++o.reset_counter;
+		}
+
+		a.timestamp_sample = l.timestamp_sample = g.timestamp_sample = o.timestamp_sample = sample;
+		a.timestamp = l.timestamp = g.timestamp = o.timestamp = now;
+		// A delayed control callback can miss even a normally published frame.
+		// Cache the exact tuple before waking it; never reconstruct IMU from a later read.
+		if (vehicle_enabled && paired && paired->timestamp_sample == sample && now >= sample && now - sample <= 2500) {
+			kty_control_history_s packet{};
+			packet.timestamp = now;
+			packet.imu = *paired;
+			packet.accel_end = accel_end;
+			packet.attitude = a;
+			packet.local = l;
+			history.publish(packet);
+		}
+
+		if (historical) {
+			// Never forward a catch-up sample to public navigation or the live control callback.
+			return;
+		}
+
+		attitude.publish(a);
+		local.publish(l);
+		global.publish(g);
+		odometry.publish(o);
+
+		// Mirror the exact epoch, timestamps, reset counters and uncertainty semantics.
+		// Commander still evaluates the actual navigation report.
+		if (vehicle_enabled) {
+			vehicle_attitude.publish(a);
+			vehicle_local.publish(l);
+			vehicle_global.publish(g);
+			vehicle_odometry.publish(o);
+		}
+	}
+};
+}

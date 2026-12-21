@@ -206,12 +206,6 @@ public:
 
 	failsafe_flags_s &failsafeFlags() { return _failsafe_flags; }
 
-	/**
-	 * Mark a nav state as replaced by an external mode, which then sets its requirements
-	 */
-	void setReplacedByExternalMode(uint8_t nav_state) { _replaced_nav_states |= 1u << nav_state; }
-	bool replacedByExternalMode(uint8_t nav_state) const { return (_replaced_nav_states & (1u << nav_state)) != 0; }
-
 	orb_advert_t *mavlink_log_pub() { return _mavlink_log_pub; }
 
 	/**
@@ -335,17 +329,12 @@ private:
 
 	friend class HealthAndArmingChecks;
 	friend class ExternalChecks;
-	friend class BatteryChecksTest; // publishes the reported events
 	FRIEND_TEST(ReporterTest, basic_no_checks);
 	FRIEND_TEST(ReporterTest, basic_fail_all_modes);
 	FRIEND_TEST(ReporterTest, arming_checks_mode_category);
 	FRIEND_TEST(ReporterTest, arming_checks_mode_category2);
 	FRIEND_TEST(ReporterTest, reporting);
 	FRIEND_TEST(ReporterTest, reporting_multiple);
-#if CONFIG_NAVIGATOR_ADSB
-	FRIEND_TEST(ReporterTest, daaCheckIgnoresStaleConflict);
-	FRIEND_TEST(ReporterTest, daaCheckIgnoresConflictWhileArmed);
-#endif // CONFIG_NAVIGATOR_ADSB
 
 	/**
 	 * Reset current results.
@@ -379,7 +368,6 @@ private:
 
 	bool _already_reported{false};
 	bool _had_unreported_difference{false}; ///< true if there was a difference not reported yet (due to rate limitation)
-	uint32_t _replaced_nav_states{0}; ///< nav states an external mode replaces, set by the external checks
 	bool _results_changed{false};
 	hrt_abstime _last_report{0};
 

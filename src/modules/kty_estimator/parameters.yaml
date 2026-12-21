@@ -1,0 +1,296 @@
+module_name: kty_estimator
+parameters:
+- group: KTY Estimator
+  definitions:
+    KTY_ACC_TD4P:
+      description:
+        short: Shared inertial tracking gain
+        long: Base pole for gyro and acceleration TD4. Acceleration alone uses 30x during acquisition. Read at module start.
+      type: float
+      default: 0.5
+      min: 0.01
+      max: 2.0
+      decimal: 2
+      reboot_required: true
+    KTY_ACC_CORR_P:
+      description:
+        short: Gravity correction proportional gain
+        long: MAX reference default for diagnostic comparison. No airframe tuning required.
+      type: float
+      default: 2.0
+      min: 0.0
+      max: 5.0
+      reboot_required: true
+    KTY_ACC_ERR_MAX:
+      description:
+        short: Gravity correction rotation limit
+        long: MAX reference norm limit before proportional scaling. Read at module start.
+      type: float
+      unit: rad
+      default: 0.45
+      min: 0.0
+      max: 3.14
+      reboot_required: true
+    KTY_GYR_ERR_MAX:
+      description:
+        short: Position-aided gyro correction rotation limit
+        long: MAX independent residual limit before bias scaling. Ground diagnostic only.
+      type: float
+      unit: rad
+      default: 0.1
+      min: 0.0
+      max: 3.14
+      reboot_required: true
+    KTY_ACC_CORR_I:
+      description:
+        short: Diagnostic gravity correction integral gain
+        long: MAX reference for ground bias diagnostics only. Internal propagation only; no calibration writes.
+      type: float
+      default: 0.01
+      min: 0.0
+      max: 1.0
+      reboot_required: true
+    KTY_MAG_TD4P:
+      description:
+        short: Magnetic field tracking gain
+        long: MAX reference pole for diagnostic tracking only. Read at module start. No airframe tuning required.
+      type: float
+      default: 0.5
+      min: 0.01
+      max: 2.0
+      decimal: 2
+      reboot_required: true
+    KTY_DAO1_ID:
+      description:
+        short: DAO 1 GPS device ID (zero disables)
+        long: Physical receiver binding, FLU mounting vector or latency. Read at diagnostic start only.
+      type: int32
+      default: 0
+      reboot_required: true
+    KTY_DAO1_X:
+      description:
+        short: DAO 1 baseline forward (cm)
+        long: Physical receiver binding, FLU mounting vector or latency. Read at diagnostic start only.
+      type: float
+      default: 0
+      reboot_required: true
+    KTY_DAO1_Y:
+      description:
+        short: DAO 1 baseline left (cm)
+        long: Physical receiver binding, FLU mounting vector or latency. Read at diagnostic start only.
+      type: float
+      default: 0
+      reboot_required: true
+    KTY_DAO1_Z:
+      description:
+        short: DAO 1 baseline up (cm)
+        long: Physical receiver binding, FLU mounting vector or latency. Read at diagnostic start only.
+      type: float
+      default: 0
+      reboot_required: true
+    KTY_DAO1_DLY:
+      description:
+        short: DAO 1 observation delay
+        long: Physical receiver binding, FLU mounting vector or latency. Read at diagnostic start only.
+      type: float
+      default: 0.1
+      unit: s
+      reboot_required: true
+    KTY_DAO2_ID:
+      description:
+        short: DAO 2 GPS device ID (zero disables)
+        long: Physical receiver binding, FLU mounting vector or latency. Read at diagnostic start only.
+      type: int32
+      default: 0
+      reboot_required: true
+    KTY_DAO2_X:
+      description:
+        short: DAO 2 baseline forward (cm)
+        long: Physical receiver binding, FLU mounting vector or latency. Read at diagnostic start only.
+      type: float
+      default: 0
+      reboot_required: true
+    KTY_DAO2_Y:
+      description:
+        short: DAO 2 baseline left (cm)
+        long: Physical receiver binding, FLU mounting vector or latency. Read at diagnostic start only.
+      type: float
+      default: 0
+      reboot_required: true
+    KTY_DAO2_Z:
+      description:
+        short: DAO 2 baseline up (cm)
+        long: Physical receiver binding, FLU mounting vector or latency. Read at diagnostic start only.
+      type: float
+      default: 0
+      reboot_required: true
+    KTY_DAO2_DLY:
+      description:
+        short: DAO 2 observation delay
+        long: Physical receiver binding, FLU mounting vector or latency. Read at diagnostic start only.
+      type: float
+      default: 0.1
+      unit: s
+      reboot_required: true
+    KTY_MAG0_ID:
+      description:
+        short: KTY INS magnetometer device ID
+        long: Physical role binding for calibrated magnetic input. Zero leaves this slot unbound. All zero uses primary-only mode.
+      type: int32
+      default: 0
+      min: 0
+      reboot_required: true
+    KTY_MAG1_ID:
+      description:
+        short: KTY external magnetometer device ID
+        long: Physical role binding for calibrated magnetic input. Zero leaves this slot unbound. All zero uses primary-only mode.
+      type: int32
+      default: 0
+      min: 0
+      reboot_required: true
+    KTY_MAG2_ID:
+      description:
+        short: KTY internal magnetometer device ID
+        long: Physical role binding for calibrated magnetic input. Zero leaves this slot unbound. All zero uses primary-only mode.
+      type: int32
+      default: 0
+      min: 0
+      reboot_required: true
+    KTY_PVT_STD_ID:
+      description:
+        short: KTY standard UBX device ID
+        long: Physical receiver role is not encoded by NAV-PVT. Zero disables this diagnostic input.
+      type: int32
+      default: 0
+      min: 0
+      reboot_required: true
+    KTY_PVT_MOB_ID:
+      description:
+        short: KTY mobile UBX device ID
+        long: Physical receiver role is not encoded by NAV-PVT. Zero disables this diagnostic input.
+      type: int32
+      default: 0
+      min: 0
+      reboot_required: true
+    KTY_PVT_STD_X:
+      description:
+        short: STD antenna forward from IMU (cm)
+        long: Physical FLU offset, not inferable from PVT or DAO baseline. Diagnostic only.
+      type: float
+      default: 0
+      reboot_required: true
+    KTY_PVT_STD_Y:
+      description:
+        short: STD antenna left from IMU (cm)
+        long: Physical FLU offset, not inferable from PVT or DAO baseline. Diagnostic only.
+      type: float
+      default: 0
+      reboot_required: true
+    KTY_PVT_STD_Z:
+      description:
+        short: STD antenna up from IMU (cm)
+        long: Physical FLU offset, not inferable from PVT or DAO baseline. Diagnostic only.
+      type: float
+      default: 0
+      reboot_required: true
+    KTY_PVT_MOB_X:
+      description:
+        short: MOB antenna forward from IMU (cm)
+        long: Physical FLU offset, not inferable from PVT or DAO baseline. Diagnostic only.
+      type: float
+      default: 0
+      reboot_required: true
+    KTY_PVT_MOB_Y:
+      description:
+        short: MOB antenna left from IMU (cm)
+        long: Physical FLU offset, not inferable from PVT or DAO baseline. Diagnostic only.
+      type: float
+      default: 0
+      reboot_required: true
+    KTY_PVT_MOB_Z:
+      description:
+        short: MOB antenna up from IMU (cm)
+        long: Physical FLU offset, not inferable from PVT or DAO baseline. Diagnostic only.
+      type: float
+      default: 0
+      reboot_required: true
+    KTY_XY_POS_FIL:
+      description:
+        short: Horizontal position error TD4 pole
+        long: MS_XYPosFilP diagnostic reference for MAX profile comparison, not airframe tuning. Read at feedback startup.
+      type: float
+      default: 7.0
+      min: 0.1
+      max: 9.0
+      decimal: 2
+      reboot_required: true
+    KTY_Z_POS_FIL:
+      description:
+        short: Vertical position error TD4 pole
+        long: MS_ZPosFilP diagnostic reference for MAX profile comparison, not airframe tuning. Read at feedback startup.
+      type: float
+      default: 7.0
+      min: 0.1
+      max: 9.0
+      decimal: 2
+      reboot_required: true
+    KTY_XY_VEL_FIL:
+      description:
+        short: Horizontal velocity error TD4 pole
+        long: MS_XYVelFilP diagnostic reference for MAX profile comparison, not airframe tuning. Read at feedback startup.
+      type: float
+      default: 7.0
+      min: 0.1
+      max: 9.0
+      decimal: 2
+      reboot_required: true
+    KTY_Z_VEL_FIL:
+      description:
+        short: Vertical velocity error TD4 pole
+        long: MS_ZVelFilP diagnostic reference for MAX profile comparison, not airframe tuning. Read at feedback startup.
+      type: float
+      default: 7.0
+      min: 0.1
+      max: 9.0
+      decimal: 2
+      reboot_required: true
+    KTY_Z_S_KP:
+      description:
+        short: Vertical position correction gain
+        long: MS_ZSKp diagnostic reference for MAX profile comparison, not airframe tuning. Read at feedback startup.
+      type: float
+      default: 0.5
+      min: 0.0
+      max: 5.0
+      decimal: 2
+      reboot_required: true
+    KTY_Z_V_KP:
+      description:
+        short: Vertical velocity correction gain
+        long: MS_ZVKp diagnostic reference for MAX profile comparison, not airframe tuning. Read at feedback startup.
+      type: float
+      default: 0.5
+      min: 0.0
+      max: 5.0
+      decimal: 2
+      reboot_required: true
+    KTY_XY_S_KP:
+      description:
+        short: Horizontal position correction gain
+        long: MS_XYSKp diagnostic reference for MAX profile comparison, not airframe tuning. Read at feedback startup.
+      type: float
+      default: 1.5
+      min: 0.0
+      max: 5.0
+      decimal: 2
+      reboot_required: true
+    KTY_XY_V_KP:
+      description:
+        short: Horizontal velocity correction gain
+        long: MS_XYVKp diagnostic reference for MAX profile comparison, not airframe tuning. Read at feedback startup.
+      type: float
+      default: 3.0
+      min: 0.0
+      max: 5.0
+      decimal: 2
+      reboot_required: true

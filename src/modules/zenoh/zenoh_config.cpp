@@ -62,7 +62,7 @@ Zenoh_Config::Zenoh_Config()
 {
 	bool correct_config = true;
 	DIR *dir = opendir(ZENOH_ROOT_PATH);
-	fp_mapping = nullptr;
+	fp_mapping = NULL;
 
 	if (dir) {
 		/* Directory exists. */
@@ -90,7 +90,7 @@ Zenoh_Config::Zenoh_Config()
 
 Zenoh_Config::~Zenoh_Config()
 {
-	if (fp_mapping != nullptr) {
+	if (fp_mapping != NULL) {
 		fclose(fp_mapping);
 	}
 }
@@ -109,8 +109,8 @@ int Zenoh_Config::AddPubSub(char *topic, char *datatype, int instance_no, const 
 
 		while (getPubSubMapping(f_topic, f_type, &f_new_instance, filename) > 0) {
 			if (strcmp(topic, f_topic) == 0
-			    || (strcmp(datatype, f_type) == 0 && instance_no == f_new_instance)) {
-				printf("Already mapped to uORB %s (instance %d) -> %s\n", f_type, f_new_instance, f_topic);
+			    || strcmp(datatype, f_type) == 0) {
+				printf("Already mapped to uORB %s -> %s\n", f_type, f_topic);
 				return 0;
 			}
 
@@ -120,7 +120,7 @@ int Zenoh_Config::AddPubSub(char *topic, char *datatype, int instance_no, const 
 	for (size_t i = 0; i < orb_topics_count(); i++) {
 		const struct orb_metadata *meta = get_orb_meta((ORB_ID)i);
 
-		if (meta != nullptr &&
+		if (meta != NULL &&
 		    strcmp(meta->o_name, datatype) == 0) {
 			FILE *fp = fopen(filename, "a");
 
@@ -232,7 +232,7 @@ int Zenoh_Config::SetNetworkConfig(char *mode, char *locator)
 	FILE *fp = fopen(ZENOH_NET_CONFIG_PATH, "w");
 
 	if (fp) {
-		if (locator == nullptr) {
+		if (locator == 0) {
 			fprintf(fp, "%s\n", mode);
 
 		} else {
@@ -265,7 +265,7 @@ int Zenoh_Config::cli(int argc, char *argv[])
 
 	} else if (argc == 3) {
 		if (strcmp(argv[1], "net") == 0) {
-			SetNetworkConfig(argv[2], nullptr);
+			SetNetworkConfig(argv[2], 0);
 
 		} else if (strcmp(argv[1], "delete") == 0) {
 			printf("The name of the resource to be deleted needs to be specified.\n");
@@ -427,18 +427,15 @@ int Zenoh_Config::parse_csv_line(char *line, const char **fields, int max_fields
 
 		fields[field_count] = token;
 		field_count++;
-		token = strtok(nullptr, ";\n\r");
+		token = strtok(NULL, ";\n\r");
 	}
 
 	return field_count;
 }
 void Zenoh_Config::getNetworkConfig(char *mode, char *locator)
 {
-	mode[0] = '\0';
-	locator[0] = '\0';
-
 	FILE *fp;
-	char buffer[NET_CONFIG_LINE_SIZE] {};
+	char buffer[NET_CONFIG_LINE_SIZE];
 
 	fp = fopen(ZENOH_NET_CONFIG_PATH, "r");
 
@@ -459,7 +456,6 @@ void Zenoh_Config::getNetworkConfig(char *mode, char *locator)
 		if (config_mode) {
 			config_mode[strcspn(config_mode, "\n")] = 0;
 			strncpy(mode, config_mode, NET_MODE_SIZE);
-			mode[NET_MODE_SIZE - 1] = '\0';
 
 		} else {
 			mode[0] = 0;
@@ -468,7 +464,6 @@ void Zenoh_Config::getNetworkConfig(char *mode, char *locator)
 		if (nfields >= 2) {
 			const char *config_locator = fields[1];
 			strncpy(locator, config_locator, NET_LOCATOR_SIZE);
-			locator[NET_LOCATOR_SIZE - 1] = '\0';
 
 		} else {
 			locator[0] = 0;
@@ -476,7 +471,6 @@ void Zenoh_Config::getNetworkConfig(char *mode, char *locator)
 
 	} else {
 		printf("Failed to open the file\n");
-		return;
 	}
 
 	//Close the file
@@ -512,10 +506,10 @@ int Zenoh_Config::getLineCount(const char *filename)
 
 int Zenoh_Config::closePubSubMapping()
 {
-	if (fp_mapping != nullptr) {
+	if (fp_mapping != NULL) {
 		//Close the file
 		fclose(fp_mapping);
-		fp_mapping = nullptr;
+		fp_mapping = NULL;
 		return 0;
 	}
 
@@ -647,12 +641,12 @@ int Zenoh_Config::getPubSubMapping(char *topic, char *type, int *instance, const
 
 	char buffer[MAX_LINE_SIZE];
 
-	if (fp_mapping == nullptr) {
+	if (fp_mapping == NULL) {
 		fp_mapping = fopen(filename, "r");
 	}
 
 	if (fp_mapping) {
-		while (fgets(buffer, MAX_LINE_SIZE, fp_mapping) != nullptr) {
+		while (fgets(buffer, MAX_LINE_SIZE, fp_mapping) != NULL) {
 
 			if (buffer[0] != '\n') {
 #ifdef CONFIG_ZENOH_PUB_OPTION_OVERRIDE

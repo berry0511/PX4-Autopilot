@@ -45,12 +45,6 @@ class TesterInterface:
 
 
 class Tester:
-    # Markers of reports from ASan, LSan, TSan and UBSan. A test case fails
-    # if any process prints one, even if the test itself passed.
-    SANITIZER_REPORT_PATTERN = re.compile(
-        r'(ERROR: AddressSanitizer:|ERROR: LeakSanitizer:|'
-        r'WARNING: ThreadSanitizer:|:\d+:\d+: runtime error: )')
-
     def __init__(self,
                  config: Dict[str, Any],
                  iterations: int,
@@ -82,12 +76,10 @@ class Tester:
         self.tests = self.determine_tests(config['tests'], model, case)
         self.active_runners = []
         self.pre_test_hook: Optional[Callable[[str, str], None]] = None
-        self.sanitizer_reports: List[str] = []
 
     @staticmethod
     def wildcard_match(pattern: str, potential_match: str) -> bool:
-        # Only '*' and '?' are wildcards: '[' is literal, as in the IDs of parametrized tests.
-        return fnmatch.fnmatchcase(potential_match, pattern.replace('[', '[[]'))
+        return fnmatch.fnmatchcase(potential_match, pattern)
 
     @staticmethod
     def plural_s(n_items: int) -> str:
@@ -112,9 +104,6 @@ class Tester:
         return tests
 
     def run(self) -> bool:
-        if self.num_cases() == 0:
-            print(colorize("No test case selected", color.RED))
-            return False
         self.show_plans()
         self.prepare_for_results()
         self.run_tests()
@@ -250,9 +239,7 @@ class Tester:
                                       str(iteration + 1).zfill(digits))
 
         foldername = os.path.join(foldername, model)
-        # Case names can be pytest node IDs which contain "::".
-        foldername = os.path.join(foldername,
-                                  re.sub(r'[^A-Za-z0-9._-]+', '_', case))
+        foldername = os.path.join(foldername, case.replace(" ", "_"))
 
         return foldername
 
@@ -267,7 +254,6 @@ class Tester:
 
         logfile_path = self.determine_logfile_path(log_dir, 'combined')
         self.start_combined_log(logfile_path)
-        self.sanitizer_reports = []
 
         self.start_runners(log_dir, test, case)
 
@@ -292,16 +278,6 @@ class Tester:
         # Collect what was left in output buffers.
         self.collect_runner_output()
         self.stop_combined_log()
-
-        if self.sanitizer_reports:
-            print(colorize(
-                "Sanitizer reported {} issue{}:".format(
-                    len(self.sanitizer_reports),
-                    self.plural_s(len(self.sanitizer_reports))),
-                color.BOLD))
-            for report in self.sanitizer_reports:
-                print("  {}".format(report))
-            is_success = False
 
         result = {'success': is_success,
                   'logfiles': [runner.get_log_filename()
@@ -330,12 +306,10 @@ class Tester:
         self.active_runners = []
 
         if self.config['mode'] == 'sitl':
-            if self.config.get('simulator') == 'gazebo':
-                # The world comes from the config, or from "(name.world)" in the case name.
+            if self.config['simulator'] == 'gazebo':
+                # Use RegEx to extract worldname.world from case name
                 match = re.search(r'\((.*?\.world)\)', case)
-                if 'world' in test:
-                    world_name = test['world']
-                elif match:
+                if match:
                     world_name = match.group(1)
                 else:
                     world_name = 'empty.world'
@@ -343,7 +317,7 @@ class Tester:
                 gzserver_runner = ph.GzserverRunner(
                     os.getcwd(),
                     log_dir,
-                    test['model'],
+                    test['vehicle'],
                     case,
                     self.get_max_speed_factor(test),
                     self.verbose,
@@ -354,7 +328,7 @@ class Tester:
                 gzmodelspawn_runner = ph.GzmodelspawnRunner(
                     os.getcwd(),
                     log_dir,
-                    test['model'],
+                    test['vehicle'],
                     case,
                     self.verbose,
                     self.build_dir)
@@ -369,23 +343,24 @@ class Tester:
                         self.verbose)
                     self.active_runners.append(gzclient_runner)
 
-            # Determine PX4_SIM_MODEL using model_prefix from config
-            model_prefix = self.config.get('model_prefix', '')
-            px4_model = model_prefix + test['model']
-
-            px4_runner = ph.Px4Runner(
-                os.getcwd(),
-                log_dir,
-                px4_model,
-                case,
-                self.get_max_speed_factor(test),
-                self.debugger,
-                self.verbose,
-                self.build_dir,
-                self.tester_interface.rootfs_base_dirname())
-            for env_key in test.get('env', []):
-                px4_runner.env[env_key] = str(test['env'][env_key])
-            self.active_runners.append(px4_runner)
+                # We must start the PX4 instance at the end, as starting
+                # it in the beginning, then connecting Gazebo server freaks
+                # out the PX4 (it needs to have data coming in when started),
+                # and can lead to EKF to freak out, or the instance itself
+                # to die unexpectedly.
+                px4_runner = ph.Px4Runner(
+                    os.getcwd(),
+                    log_dir,
+                    test['model'],
+                    case,
+                    self.get_max_speed_factor(test),
+                    self.debugger,
+                    self.verbose,
+                    self.build_dir,
+                    self.tester_interface.rootfs_base_dirname())
+                for env_key in test.get('env', []):
+                    px4_runner.env[env_key] = str(test['env'][env_key])
+                self.active_runners.append(px4_runner)
 
         self.active_runners.append(self.tester_interface.create_test_runner(
             os.getcwd(),
@@ -439,8 +414,6 @@ class Tester:
                     break
 
                 self.add_to_combined_log(line)
-                if self.SANITIZER_REPORT_PATTERN.search(line):
-                    self.sanitizer_reports.append(line.strip())
                 if self.verbose:
                     print(line, end="")
 

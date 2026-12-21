@@ -202,16 +202,14 @@ void print_load_buffer(char *buffer, int buffer_length, print_load_callback_f cb
 
 		if (system_load.tasks[i].tcb->pid == 0) {
 			stack_size = (CONFIG_ARCH_INTERRUPTSTACK & ~3);
-			stack_free = (CONFIG_ARCH_INTERRUPTSTACK & ~3) - up_check_intstack(0, 0);
+			stack_free = up_check_intstack_remain();
 
 		} else {
-			stack_free = system_load.tasks[i].tcb->adj_stack_size - up_check_tcbstack(system_load.tasks[i].tcb,
-					system_load.tasks[i].tcb->adj_stack_size);
+			stack_free = up_check_tcbstack_remain(system_load.tasks[i].tcb);
 		}
 
 #else
-		stack_free = system_load.tasks[i].tcb->adj_stack_size - up_check_tcbstack(system_load.tasks[i].tcb,
-				system_load.tasks[i].tcb->adj_stack_size);
+		stack_free = up_check_tcbstack_remain(system_load.tasks[i].tcb);
 #endif
 
 #if CONFIG_ARCH_BOARD_SIM || !defined(CONFIG_PRIORITY_INHERITANCE)
@@ -225,11 +223,11 @@ void print_load_buffer(char *buffer, int buffer_length, print_load_callback_f cb
 		uint8_t tcb_sched_priority = system_load.tasks[i].tcb->sched_priority;
 
 		unsigned int tcb_num_used_fds = 0; // number of used file descriptors
-		struct fdlist *fdlist = &system_load.tasks[i].tcb->group->tg_fdlist;
+		struct filelist *filelist = &system_load.tasks[i].tcb->group->tg_filelist;
 
-		for (int fdr = 0; fdr < fdlist->fl_rows; fdr++) {
+		for (int fdr = 0; fdr < filelist->fl_rows; fdr++) {
 			for (int fdc = 0; fdc < CONFIG_NFILE_DESCRIPTORS_PER_BLOCK; fdc++) {
-				if (fdlist->fl_fds[fdr][fdc].f_file) {
+				if (filelist->fl_files[fdr][fdc].f_inode) {
 					++tcb_num_used_fds;
 				}
 			}

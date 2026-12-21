@@ -36,7 +36,7 @@
 void Gripper::init(const GripperConfig &config)
 {
 	switch (config.type) {
-	case GripperConfig::GripperType::GRAB_RELEASE:
+	case GripperConfig::GripperType::SERVO:
 		break;
 
 	case GripperConfig::GripperType::UNDEFINED:

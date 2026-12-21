@@ -43,24 +43,17 @@ bool Frame::parse(const CanFrame& can_frame)
         return false;
     }
 
-    if (!can_frame.isCanFd() && (can_frame.dlc > CanFrame::ClassicMaxDataLen))
+    if (can_frame.dlc > sizeof(can_frame.data))
     {
         UAVCAN_ASSERT(0);  // This is not a protocol error, so UAVCAN_ASSERT() is ok
         return false;
     }
 
-    // Includes the padding between the payload and the tail byte of a CAN FD frame
-    const uint8_t data_len = can_frame.getDataLength();
-
-    if (data_len < 1)
+    if (can_frame.dlc < 1)
     {
         UAVCAN_TRACE("Frame", "Parsing failed at line %d", __LINE__);
         return false;
     }
-
-#if UAVCAN_SUPPORT_CANFD
-    canfd_ = can_frame.isCanFd();
-#endif
 
     /*
      * CAN ID parsing
@@ -96,10 +89,10 @@ bool Frame::parse(const CanFrame& can_frame)
     /*
      * CAN payload parsing
      */
-    payload_len_ = static_cast<uint8_t>(data_len - 1U);
+    payload_len_ = static_cast<uint8_t>(can_frame.dlc - 1U);
     (void)copy(can_frame.data, can_frame.data + payload_len_, payload_);
 
-    const uint8_t tail = can_frame.data[data_len - 1U];
+    const uint8_t tail = can_frame.data[can_frame.dlc - 1U];
 
     start_of_transfer_ = (tail & (1U << 7)) != 0;
     end_of_transfer_   = (tail & (1U << 6)) != 0;
@@ -168,18 +161,13 @@ bool Frame::compile(CanFrame& out_can_frame) const
         tail |= (1U << 5);
     }
 
-    UAVCAN_ASSERT(payload_len_ <= getPayloadCapacity());
+    UAVCAN_ASSERT(payload_len_ < sizeof(static_cast<CanFrame*>(UAVCAN_NULLPTR)->data));
 
-    // A CAN FD data length that no DLC encodes exactly is zero-padded up to the next one, with the tail byte last
-    const uint8_t data_len = CanFrame::dlcToDataLength(CanFrame::dataLengthToDlc(uint8_t(payload_len_ + 1U)));
-
-    fill(out_can_frame.data, out_can_frame.data + data_len, uint8_t(0));
+    out_can_frame.dlc = static_cast<uint8_t>(payload_len_);
     (void)copy(payload_, payload_ + payload_len_, out_can_frame.data);
-    out_can_frame.data[data_len - 1U] = tail;
-    out_can_frame.dlc = CanFrame::dataLengthToDlc(data_len);
-#if UAVCAN_SUPPORT_CANFD
-    out_can_frame.canfd = canfd_;
-#endif
+
+    out_can_frame.data[out_can_frame.dlc] = tail;
+    out_can_frame.dlc++;
 
     /*
      * Discriminator
@@ -187,7 +175,7 @@ bool Frame::compile(CanFrame& out_can_frame) const
     if (src_node_id_.isBroadcast())
     {
         TransferCRC crc;
-        crc.add(out_can_frame.data, data_len);
+        crc.add(out_can_frame.data, out_can_frame.dlc);
         out_can_frame.id |= bitpack<10, 14>(crc.get() & ((1U << 14) - 1U));
     }
 
@@ -286,20 +274,18 @@ bool Frame::operator==(const Frame& rhs) const
         (start_of_transfer_ == rhs.start_of_transfer_) &&
         (end_of_transfer_   == rhs.end_of_transfer_) &&
         (payload_len_       == rhs.payload_len_) &&
-        (isCanFd()          == rhs.isCanFd()) &&
         equal(payload_, payload_ + payload_len_, rhs.payload_);
 }
 
 #if UAVCAN_TOSTRING
 std::string Frame::toString() const
 {
-    static const int BUFLEN = 100 + MaxPayloadCapacity * 3;
+    static const int BUFLEN = 100;
     char buf[BUFLEN];
-    int ofs = snprintf(buf, BUFLEN, "prio=%d dtid=%d tt=%d snid=%d dnid=%d sot=%d eot=%d togl=%d tid=%d %spayload=[",
+    int ofs = snprintf(buf, BUFLEN, "prio=%d dtid=%d tt=%d snid=%d dnid=%d sot=%d eot=%d togl=%d tid=%d payload=[",
                        int(transfer_priority_.get()), int(data_type_id_.get()), int(transfer_type_),
                        int(src_node_id_.get()), int(dst_node_id_.get()),
-                       int(start_of_transfer_), int(end_of_transfer_), int(toggle_), int(transfer_id_.get()),
-                       isCanFd() ? "fd " : "");
+                       int(start_of_transfer_), int(end_of_transfer_), int(toggle_), int(transfer_id_.get()));
 
     for (unsigned i = 0; i < payload_len_; i++)
     {

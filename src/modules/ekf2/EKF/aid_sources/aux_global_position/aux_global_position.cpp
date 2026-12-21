@@ -37,7 +37,7 @@
 
 #if defined(CONFIG_EKF2_AUX_GLOBAL_POSITION) && defined(MODULE_NAME)
 
-AuxGlobalPosition::AuxGlobalPosition()
+AuxGlobalPosition::AuxGlobalPosition() : ModuleParams(nullptr)
 {
 	for (int slot = 0; slot < MAX_AGP_IDS; slot++) {
 		_id_param_values[slot] = getAgpParamInt32("ID", slot);

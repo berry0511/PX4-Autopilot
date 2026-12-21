@@ -39,6 +39,7 @@
 #include <uORB/SubscriptionInterval.hpp>
 #include <uORB/topics/parameter_update.h>
 #include <uORB/topics/actuator_armed.h>
+#include <drivers/drv_hrt.h>
 
 #include <termios.h>
 
@@ -80,7 +81,6 @@ private:
 		mavlink,
 		nsh,
 		ublox,
-		esc_4way,
 	};
 
 	void Run() override;
@@ -100,16 +100,10 @@ private:
 	bool scan_buffer_for_mavlink_heartbeat();
 	bool scan_buffer_for_carriage_returns();
 	bool scan_buffer_for_ublox_bytes();
-#if defined(CONFIG_DRIVERS_ESC_4WAY)
-	bool scan_buffer_for_msp();
-#endif
 
 	bool start_mavlink();
 	void stop_mavlink();
 	bool start_nsh();
-#if defined(CONFIG_DRIVERS_ESC_4WAY)
-	bool start_esc_4way();
-#endif
 #if defined(CONFIG_SERIAL_PASSTHRU_UBLOX)
 	bool start_ublox_serial_passthru(speed_t baudrate);
 #endif
@@ -123,17 +117,16 @@ private:
 	bool _vbus_present{false};
 	bool _vbus_present_prev{false};
 	int _ttyacm_fd{-1};
+	int _mavlink_stop_pid{-1};
+	hrt_abstime _mavlink_stop_time{0};
 
 	char _buffer[80] {};
 	int _bytes_read{0};
-#if defined(CONFIG_DRIVERS_ESC_4WAY)
-	int _msp_offset {-1};	///< start of the MSP request found in _buffer, handed to esc_4way
-#endif
 
 	uint32_t _reschedule_time{0};
 
 	DEFINE_PARAMETERS(
-		(ParamInt<px4::params::SYS_USB_AUTO>) _param_sys_usb_auto,
-		(ParamInt<px4::params::USB_MAV_MODE>) _param_usb_mav_mode
+		(ParamInt<px4::params::SYS_USB_AUTO>) _sys_usb_auto,
+		(ParamInt<px4::params::USB_MAV_MODE>) _usb_mav_mode
 	)
 };

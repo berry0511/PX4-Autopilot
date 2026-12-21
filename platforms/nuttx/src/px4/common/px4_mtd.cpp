@@ -51,7 +51,6 @@
 
 #include <inttypes.h>
 #include <errno.h>
-#include <fcntl.h>
 #include <stdbool.h>
 #include "systemlib/px4_macros.h"
 
@@ -60,7 +59,7 @@
 #include <nuttx/mtd/mtd.h>
 
 extern "C" {
-	struct mtd_dev_s *ramtron_initialize(FAR struct spi_dev_s *dev, uint16_t spi_devid);
+	struct mtd_dev_s *ramtron_initialize(FAR struct spi_dev_s *dev);
 #if defined(CONFIG_MTD_MX25L)
 	struct mtd_dev_s *mx25l_initialize_spi(FAR struct spi_dev_s *dev);
 #endif
@@ -102,7 +101,7 @@ static int ramtron_attach(mtd_instance_s &instance)
 		SPI_SELECT(spi, instance.devid, false);
 		SPI_LOCK(spi, false);
 
-		instance.mtd_dev = ramtron_initialize(spi, instance.devid);
+		instance.mtd_dev = ramtron_initialize(spi);
 
 		if (instance.mtd_dev) {
 			/* abort on first valid result */
@@ -168,8 +167,8 @@ static int spi_nor_attach(mtd_instance_s &instance, uint32_t spi_speed_hz)
 
 static int at24xxx_attach(mtd_instance_s &instance)
 {
-#if !defined(CONFIG_MTD)
-	PX4_ERR("Misconfiguration CONFIG_MTD not set");
+#if !defined(PX4_I2C_BUS_MTD)
+	PX4_ERR("Misconfiguration PX4_I2C_BUS_MTD not set");
 	return -ENXIO;
 #else
 
@@ -332,10 +331,7 @@ int px4_mtd_config(const px4_mtd_manifest_t *mft_mtd)
 		return rv;
 	}
 
-	uint8_t i;
-	uint8_t num_entry;
-
-	for (i = num_instances, num_entry = 0u; i < total_new_instances; ++i, ++num_entry) {
+	for (uint8_t i = num_instances, num_entry = 0u; i < total_new_instances; ++i, ++num_entry) {
 
 		rv = -ENOMEM;
 		instances[i] = new mtd_instance_s;
@@ -489,7 +485,8 @@ memoryout:
 				total_blocks++;
 
 				/* Now create a character device on the block device */
-				rv = bchdev_register(blockname, instances[i]->partition_names[part], O_RDWR);
+
+				rv = bchdev_register(blockname, instances[i]->partition_names[part], false);
 
 				if (rv < 0) {
 					PX4_ERR("bchdev_register %s failed: %d", instances[i]->partition_names[part], rv);

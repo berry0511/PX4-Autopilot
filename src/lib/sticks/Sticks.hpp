@@ -42,7 +42,6 @@
 #pragma once
 
 #include <px4_platform_common/module_params.h>
-#include <lib/mathlib/mathlib.h>
 #include <matrix/matrix/math.hpp>
 #include <uORB/Subscription.hpp>
 #include <uORB/topics/manual_control_setpoint.h>
@@ -69,11 +68,6 @@ public:
 	float getPitchExpo(float expo = .6f) const { return expoDeadzone(getPitch(), expo, _param_man_deadzone.get()); }
 	float getYawExpo(float expo = .6f) const { return expoDeadzone(getYaw(), expo, _param_man_deadzone.get()); }
 	float getThrottleZeroCenteredExpo(float expo = .6f) const { return expoDeadzone(getThrottleZeroCentered(), expo, _param_man_deadzone.get()); }
-
-	float getRollDeadzone() const { return math::deadzone(getRoll(), _param_man_deadzone.get()); }
-	float getPitchDeadzone() const { return math::deadzone(getPitch(), _param_man_deadzone.get()); }
-	float getYawDeadzone() const { return math::deadzone(getYaw(), _param_man_deadzone.get()); }
-	float getThrottleZeroCenteredDeadzone() const { return math::deadzone(getThrottleZeroCentered(), _param_man_deadzone.get()); }
 
 	static float expoDeadzone(float value, float expo, float deadzone);
 
@@ -105,8 +99,7 @@ private:
 	uORB::Subscription _manual_control_setpoint_sub{ORB_ID(manual_control_setpoint)};
 	uORB::Subscription _failsafe_flags_sub{ORB_ID(failsafe_flags)};
 
-	// Custom parent so that vehicle specific stick classes can add their own parameters
-	DEFINE_PARAMETERS_CUSTOM_PARENT(ModuleParams,
-					(ParamFloat<px4::params::MAN_DEADZONE>) _param_man_deadzone
-				       )
+	DEFINE_PARAMETERS(
+		(ParamFloat<px4::params::MAN_DEADZONE>) _param_man_deadzone
+	)
 };

@@ -41,6 +41,6 @@ px4_add_module(
 	MODULE_CONFIG
 		parameters.yaml
 	DEPENDS
-		mathlib
+		lat_lon_alt
 		px4_work_queue
 	)

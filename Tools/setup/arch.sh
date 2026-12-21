@@ -4,9 +4,9 @@
 ## Tested on Arch 2023-03-01
 ##
 ## Installs:
-## - Common dependencies and tools for nuttx
+## - Common dependencies and tools for nuttx, jMAVSim
 ## - NuttX toolchain (omit with arg: --no-nuttx)
-## - Simulation dependencies (omit with arg: --no-sim-tools)
+## - jMAVSim simulator (omit with arg: --no-sim-tools)
 ## - Gazebo simulator (not by default, use --gazebo)
 ##
 
@@ -44,6 +44,7 @@ echo
 echo "Installing PX4 general dependencies"
 
 sudo pacman -Sy --noconfirm --needed \
+	astyle \
 	base-devel \
 	clang \
 	cmake \
@@ -67,9 +68,6 @@ sudo pacman -Sy --noconfirm --needed \
 # Python dependencies
 echo "Installing PX4 Python3 dependencies"
 pip install --break-system-packages -r ${DIR}/${REQUIREMENTS_FILE}
-if [[ -f "${DIR}/test-requirements.txt" ]]; then
-	pip install --break-system-packages -r ${DIR}/test-requirements.txt
-fi
 
 # NuttX toolchain (arm-none-eabi-gcc)
 if [[ $INSTALL_NUTTX == "true" ]]; then
@@ -95,11 +93,9 @@ if [[ $INSTALL_SIM == "true" ]]; then
 	echo
 	echo "Installing PX4 simulation dependencies"
 
-	# SIH terrain elevation (GeoTIFF DEM) support
+	# java (jmavsim)
 	sudo pacman -S --noconfirm --needed \
-		libgeotiff \
-		libtiff \
-		proj \
+		ant \
 		;
 
 	# Gazebo setup

@@ -34,9 +34,7 @@
 #ifndef ESC_EEPROM_HPP
 #define ESC_EEPROM_HPP
 
-#include <uORB/Subscription.hpp>
 #include <uORB/topics/esc_eeprom_read.h>
-#include <uORB/topics/esc_status.h>
 
 class MavlinkStreamEscEeprom : public MavlinkStream
 {
@@ -59,24 +57,11 @@ private:
 
 	uORB::Subscription _esc_eeprom_read_sub{ORB_ID(esc_eeprom_read)};
 
-	// The driver republishes every cached dump every 10 seconds for the log. Forward each read once per link: a new
-	// read (boot, reconnect, save, ESC_REQUEST_EEPROM) changes timestamp_sample, and a link that comes up later
-	// still gets every ESC from the next republish.
-	hrt_abstime _sent_timestamp_sample[esc_status_s::CONNECTED_ESC_MAX] {};
-
-	bool send() override
+	bool emit_message(bool force)
 	{
-		bool sent = false;
-		esc_eeprom_read_s eeprom;
+		esc_eeprom_read_s eeprom = {};
 
-		while (_esc_eeprom_read_sub.update(&eeprom)) {
-			if (eeprom.index >= esc_status_s::CONNECTED_ESC_MAX
-			    || eeprom.timestamp_sample == _sent_timestamp_sample[eeprom.index]) {
-				continue;
-			}
-
-			_sent_timestamp_sample[eeprom.index] = eeprom.timestamp_sample;
-
+		if (_esc_eeprom_read_sub.update(&eeprom) || force) {
 			mavlink_esc_eeprom_t msg = {};
 			msg.firmware = eeprom.firmware;
 			msg.esc_index = eeprom.index;
@@ -87,11 +72,18 @@ private:
 			msg.length = copy_len;
 
 			mavlink_msg_esc_eeprom_send_struct(_mavlink->get_channel(), &msg);
-			sent = true;
+
+			return true;
 		}
 
-		return sent;
+		return false;
 	}
+
+	bool send() override
+	{
+		return emit_message(false);
+	}
+
 };
 
 #endif // ESC_EEPROM_HPP

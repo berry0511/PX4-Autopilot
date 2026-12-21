@@ -40,7 +40,8 @@ HeadingSmoothing::HeadingSmoothing()
 
 void HeadingSmoothing::reset(const float heading, const float heading_rate)
 {
-	_velocity_smoothing.setCurrentVelocity(matrix::wrap_pi(heading));
+	const float wrapped_heading = matrix::wrap_pi(heading);
+	_velocity_smoothing.setCurrentVelocity(wrapped_heading);
 
 	if (PX4_ISFINITE(heading_rate)) {
 		_velocity_smoothing.setCurrentAcceleration(heading_rate);

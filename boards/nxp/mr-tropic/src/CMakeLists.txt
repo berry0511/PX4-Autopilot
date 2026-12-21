@@ -36,6 +36,7 @@ if("${PX4_BOARD_LABEL}" STREQUAL  "bootloader")
 		bootloader_main.c
 		init.c
 		usb.c
+		usbdev_dma.c
 		imxrt_flexspi_nor_boot.c
 		imxrt_flexspi_nor_flash.c
 		timer_config.cpp
@@ -70,9 +71,9 @@ else()
 	)
 
 
-	# Force compiler not to use builtin functions (like memcpy) or the FPU, not enabled yet,
+	# Force compiler not to use builtin functions (like memcpy)
 	# to optimize for loops in init.c (imxrt_ocram_initialize)
-	set_source_files_properties(imxrt_ocram_initialize.c PROPERTIES COMPILE_FLAGS "-fno-builtin -mgeneral-regs-only")
+	set_source_files_properties(imxrt_ocram_initialize.c PROPERTIES COMPILE_FLAGS -fno-builtin)
 
 	target_link_libraries(drivers_board
 		PRIVATE

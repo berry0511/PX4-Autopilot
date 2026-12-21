@@ -48,18 +48,6 @@ protected:
     int genericPublish(const StaticTransferBufferImpl& buffer, TransferType transfer_type,
                        NodeID dst_node_id, TransferID* tid, MonotonicTime blocking_deadline);
 
-#if UAVCAN_SUPPORT_CANFD
-    typedef int (*EncodeFunction)(const void* message, ITransferBuffer& buffer, TailArrayOptimizationMode tao_mode);
-
-    /**
-     * Sends the message as CAN FD to the interfaces in fd_mask and as classic CAN to the other selected ones,
-     * under one transfer ID. Type-independent, so that it is not generated per data type.
-     */
-    int genericPublishCanFd(const void* message, EncodeFunction encode, StaticTransferBufferImpl& buffer,
-                            TransferType transfer_type, NodeID dst_node_id, TransferID* tid,
-                            MonotonicTime blocking_deadline, uint8_t fd_mask);
-#endif
-
     TransferSender& getTransferSender() { return sender_; }
     const TransferSender& getTransferSender() const { return sender_; }
 
@@ -80,21 +68,10 @@ public:
     }
 
     /**
-     * Sends on the selected interfaces that run CAN FD as CAN FD, and classic on the others.
-     * See TransferSender::allowCanFd().
-     */
-    void allowCanFd(bool allow = true)
-    {
-        sender_.allowCanFd(allow);
-    }
-
-    /**
      * Priority of outgoing transfers.
      */
     TransferPriority getPriority() const { return sender_.getPriority(); }
     void setPriority(const TransferPriority prio) { sender_.setPriority(prio); }
-
-    void setIfaceMask(uint8_t iface_mask) { sender_.setIfaceMask(iface_mask); }
 
     INode& getNode() const { return node_; }
 };
@@ -128,10 +105,6 @@ class UAVCAN_EXPORT GenericPublisher : public GenericPublisherBase
 
     int genericPublish(const DataStruct& message, TransferType transfer_type, NodeID dst_node_id,
                        TransferID* tid, MonotonicTime blocking_deadline);
-
-#if UAVCAN_SUPPORT_CANFD
-    static int encodeForwarder(const void* message, ITransferBuffer& buffer, TailArrayOptimizationMode tao_mode);
-#endif
 
 public:
     /**
@@ -214,15 +187,6 @@ int GenericPublisher<DataSpec, DataStruct>::genericPublish(const DataStruct& mes
 
     Buffer buffer;
 
-#if UAVCAN_SUPPORT_CANFD
-    const uint8_t fd_mask = getTransferSender().getCanFdIfaceMask();
-    if (fd_mask != 0)
-    {
-        return GenericPublisherBase::genericPublishCanFd(&message, &encodeForwarder, buffer, transfer_type,
-                                                         dst_node_id, tid, blocking_deadline, fd_mask);
-    }
-#endif
-
     const int encode_res = doEncode(message, buffer);
     if (encode_res < 0)
     {
@@ -231,23 +195,6 @@ int GenericPublisher<DataSpec, DataStruct>::genericPublish(const DataStruct& mes
 
     return GenericPublisherBase::genericPublish(buffer, transfer_type, dst_node_id, tid, blocking_deadline);
 }
-
-#if UAVCAN_SUPPORT_CANFD
-template <typename DataSpec, typename DataStruct>
-int GenericPublisher<DataSpec, DataStruct>::encodeForwarder(const void* message, ITransferBuffer& buffer,
-                                                            TailArrayOptimizationMode tao_mode)
-{
-    BitStream bitstream(buffer);
-    ScalarCodec codec(bitstream);
-    const int encode_res = DataStruct::encode(*static_cast<const DataStruct*>(message), codec, tao_mode);
-    if (encode_res <= 0)
-    {
-        UAVCAN_ASSERT(0);   // Impossible, internal error
-        return -ErrInvalidMarshalData;
-    }
-    return encode_res;
-}
-#endif
 
 }
 

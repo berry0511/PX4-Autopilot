@@ -48,7 +48,6 @@ px4_add_module(
 	MODULE_CONFIG
 		module.yaml
 	DEPENDS
-		failure_injection
 		gnss
 	)
 

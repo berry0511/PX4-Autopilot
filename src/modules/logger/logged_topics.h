@@ -82,12 +82,9 @@ public:
 
 	struct RequestedSubscription {
 		uint16_t interval_ms;
-		ORB_ID id{ORB_ID::INVALID};
 		uint8_t instance;
-		bool use_selected_imu_instance{false}; ///< ignore instance: at log start, use the instance of the selected IMU (set by the FIFO logging profile)
+		ORB_ID id{ORB_ID::INVALID};
 	};
-	static_assert(sizeof(RequestedSubscription) == 6, "RequestedSubscription has unwanted padding");
-
 	struct RequestedSubscriptionArray {
 		RequestedSubscription sub[MAX_TOPICS_NUM];
 		int count{0};
@@ -178,11 +175,6 @@ private:
 	void add_raw_imu_accel_fifo();
 	void add_mavlink_tunnel();
 	void add_high_rate_sensors_topics();
-
-	/**
-	 * @return number of IMUs ekf2 is configured to run an instance on
-	 */
-	static uint8_t configured_ekf2_imu_instances();
 
 	/**
 	 * add a logged topic (called by add_topic() above).

@@ -67,6 +67,7 @@ VtolType::VtolType(VtolAttitudeControl *att_controller) :
 	_mc_virtual_att_sp = _attc->get_mc_virtual_att_sp();
 	_fw_virtual_att_sp = _attc->get_fw_virtual_att_sp();
 	_v_control_mode = _attc->get_control_mode();
+	_vtol_vehicle_status = _attc->get_vtol_vehicle_status();
 	_vehicle_torque_setpoint_virtual_mc = _attc->get_vehicle_torque_setpoint_virtual_mc();
 	_vehicle_torque_setpoint_virtual_fw = _attc->get_vehicle_torque_setpoint_virtual_fw();
 	_vehicle_thrust_setpoint_virtual_mc = _attc->get_vehicle_thrust_setpoint_virtual_mc();
@@ -90,8 +91,8 @@ void VtolType::parameters_update()
 {
 	updateParams();
 
-	// blending ends at the transition airspeed, a higher blending airspeed disables blending
-	_param_vt_arsp_blend.set(math::min(_param_vt_arsp_blend.get(), _param_vt_arsp_trans.get()));
+	// make sure that transition speed is above blending speed
+	_param_vt_arsp_trans.set(math::max(_param_vt_arsp_trans.get(), _param_vt_arsp_blend.get()));
 	// make sure that openloop transition time is above minimum time
 	_param_vt_f_tr_ol_tm.set(math::max(_param_vt_f_tr_ol_tm.get(), _param_vt_trans_min_tm.get()));
 }
@@ -142,111 +143,10 @@ void VtolType::update_fw_state()
 
 		} else {
 			blendThrottleAfterFrontTransition(progress);
-
-			if (_v_control_mode->flag_control_altitude_enabled) {
-				blendPitchAfterFrontTransition(progress);
-			}
 		}
 	}
 
 	check_quadchute_condition();
-}
-
-void VtolType::update_vtol_state()
-{
-	checkTypeSpecificQuadchute();
-
-	if (_attc->is_quadchute_active()) {
-		// Failsafe event, engage mc motors immediately
-		onQuadchute();
-		_common_vtol_mode = mode::ROTARY_WING;
-
-	} else if (_attc->is_fixed_wing_requested()) {
-
-		switch (_common_vtol_mode) {
-		case mode::ROTARY_WING:
-			// start a front transition
-			resetTransitionStates();
-			onTransitionStart();
-			_common_vtol_mode = mode::TRANSITION_TO_FW;
-			break;
-
-		case mode::FIXED_WING:
-			break;
-
-		case mode::TRANSITION_TO_FW:
-			if (isFrontTransitionCompleted()) {
-				_common_vtol_mode = mode::FIXED_WING;
-				_trans_finished_ts = hrt_absolute_time();
-				onFrontTransitionCompleted();
-			}
-
-			break;
-
-		case mode::TRANSITION_TO_MC:
-
-			// fixed-wing requested again while the back transition is still running
-			if (canSwitchToFixedWingDuringBackTransition()) {
-				_common_vtol_mode = mode::FIXED_WING;
-				_trans_finished_ts = hrt_absolute_time();
-
-			} else {
-				// restart the front transition instead of switching to fixed-wing from a partially
-				// completed back transition, which can result in an unsafe flying state
-				resetTransitionStates();
-				onTransitionStart();
-				_common_vtol_mode = mode::TRANSITION_TO_FW;
-			}
-
-			break;
-		}
-
-	} else {
-
-		switch (_common_vtol_mode) {
-		case mode::ROTARY_WING:
-			break;
-
-		case mode::FIXED_WING:
-			// regular back transition
-			resetTransitionStates();
-			onTransitionStart();
-			_common_vtol_mode = mode::TRANSITION_TO_MC;
-			break;
-
-		case mode::TRANSITION_TO_FW:
-			// abort into hover
-			onFrontTransitionAborted();
-			_common_vtol_mode = mode::ROTARY_WING;
-			break;
-
-		case mode::TRANSITION_TO_MC:
-			if (isBackTransitionCompleted()) {
-				_common_vtol_mode = mode::ROTARY_WING;
-			}
-
-			break;
-		}
-	}
-}
-
-bool VtolType::isBackTransitionSpeedOrTimeReached() const
-{
-	// speed exit condition: use ground if valid, otherwise airspeed
-	bool exit_backtransition_speed_condition = false;
-
-	if (_local_pos->v_xy_valid) {
-		const Dcmf R_to_body(Quatf(_v_att->q).inversed());
-		const Vector3f vel = R_to_body * Vector3f(_local_pos->vx, _local_pos->vy, _local_pos->vz);
-		exit_backtransition_speed_condition = vel(0) < _param_mpc_xy_cruise.get();
-
-	} else if (PX4_ISFINITE(_attc->get_calibrated_airspeed())) {
-		exit_backtransition_speed_condition = _attc->get_calibrated_airspeed() < _param_mpc_xy_cruise.get();
-	}
-
-	const bool exit_backtransition_time_condition = _time_since_trans_start > _param_vt_b_trans_dur.get();
-
-	return exit_backtransition_speed_condition || exit_backtransition_time_condition;
 }
 
 void VtolType::update_transition_state()
@@ -264,7 +164,14 @@ void VtolType::update_transition_state()
 	_last_thr_in_mc = _vehicle_thrust_setpoint_virtual_mc->xyz[2];
 }
 
-bool VtolType::isFrontTransitionSpeedOrTimeReached() const
+bool VtolType::isFrontTransitionCompleted()
+{
+	bool ret = isFrontTransitionCompletedBase();
+
+	return ret || can_transition_on_ground();
+}
+
+bool VtolType::isFrontTransitionCompletedBase()
 {
 	// continue the transition to fw mode while monitoring airspeed for a final switch to fw mode
 	const bool airspeed_triggers_transition = PX4_ISFINITE(_attc->get_calibrated_airspeed());
@@ -313,8 +220,8 @@ bool VtolType::isQuadchuteEnabled()
 
 	}
 
-	const bool above_quadchute_altitude_limit = _param_vt_fw_qc_hmax.get() > 0
-			&& dist_to_ground > (float)_param_vt_fw_qc_hmax.get();
+	const bool above_quadchute_altitude_limit = _param_quadchute_max_height.get() > 0
+			&& dist_to_ground > (float)_param_quadchute_max_height.get();
 
 	return _v_control_mode->flag_armed &&
 	       !_land_detected->landed && !above_quadchute_altitude_limit;
@@ -349,7 +256,8 @@ bool VtolType::isUncommandedDescent()
 			_quadchute_ref_alt = current_altitude;
 		}
 
-		_quadchute_ref_alt = math::constrain(_quadchute_ref_alt, current_altitude, _tecs_status->altitude_reference);
+		_quadchute_ref_alt = math::min(math::max(_quadchute_ref_alt, current_altitude),
+					       _tecs_status->altitude_reference);
 
 		return (_quadchute_ref_alt - current_altitude) > _param_vt_qc_alt_loss.get();
 
@@ -376,27 +284,15 @@ bool VtolType::isFrontTransitionAltitudeLoss()
 
 void VtolType::handleEkfResets()
 {
-	float altitude_step = 0.f; // of the altitude (AMSL)
-
 	// check if there is a reset in the z-direction, and if so, shift the transition start z as well
 	if (_local_pos->z_reset_counter != _altitude_reset_counter) {
 		_local_position_z_start_of_transition += _local_pos->delta_z;
 		_altitude_reset_counter = _local_pos->z_reset_counter;
-		altitude_step -= _local_pos->delta_z;
-	}
 
-	// The altitude also moves with the local frame origin. The first origin altitude leaves z where it is and so
-	// comes without a z reset, later ones move z by the same amount and leave the altitude where it is.
-	if (_local_pos->z_global && PX4_ISFINITE(_local_pos->ref_alt)) {
-		if (PX4_ISFINITE(_ref_alt_prev)) {
-			altitude_step += _local_pos->ref_alt - _ref_alt_prev;
+		if (PX4_ISFINITE(_quadchute_ref_alt)) {
+			_quadchute_ref_alt -= _local_pos->delta_z;
 		}
 
-		_ref_alt_prev = _local_pos->ref_alt;
-	}
-
-	if (PX4_ISFINITE(_quadchute_ref_alt)) {
-		_quadchute_ref_alt += altitude_step;
 	}
 }
 
@@ -574,8 +470,8 @@ float VtolType::pusher_assist()
 		return 0.0f;
 	}
 
-	// Do not engage pusher assist after a detected quad-chute (could be a problem with the fixed wing drive)
-	if (_attc->is_fixed_wing_system_failure()) {
+	// Do not engage pusher assist during a failsafe event (could be a problem with the fixed wing drive)
+	if (_attc->get_vtol_vehicle_status()->fixed_wing_system_failure) {
 		return 0.0f;
 	}
 
@@ -643,26 +539,21 @@ float VtolType::pusher_assist()
 
 float VtolType::getFrontTransitionTimeFactor() const
 {
-	// assumptions:
-	// transition_time = transition_true_airspeed / average_acceleration (thrust)
-	// transition_true_airspeed ~ sqrt(rho0 / rh0) * sqrt(weight_ratio)
+	// assumptions: transition_time = transition_true_airspeed / average_acceleration (thrust)
+	// transition_true_airspeed ~ sqrt(rho0 / rh0)
 	// average_acceleration ~ rho / rho0
-	//   independent of weight: standard VTOL throttle is weight scaled,
-	//   tiltrotor and tailsitter weight scale via hover thrust
-	// transition_time ~ sqrt(rho0/rh0) * rho0 / rho * sqrt(weight_ratio)
+	// transition_time ~ sqrt(rho0/rh0) * rho0 / rho
 
 	// low value: hot day at 4000m AMSL with some margin
 	// high value: cold day at 0m AMSL with some margin
 	const float rho = math::constrain(_attc->getAirDensity(), 0.7f, 1.5f);
 
-	float density_factor = 1.0f;
-
 	if (PX4_ISFINITE(rho)) {
 		float rho0_over_rho = atmosphere::kAirDensitySeaLevelStandardAtmos / rho;
-		density_factor = sqrtf(rho0_over_rho) * rho0_over_rho;
+		return sqrtf(rho0_over_rho) * rho0_over_rho;
 	}
 
-	return density_factor * sqrtf(getWeightRatio());
+	return 1.0f;
 }
 
 float VtolType::getMinimumFrontTransitionTime() const
@@ -677,38 +568,13 @@ float VtolType::getFrontTransitionTimeout() const
 
 float VtolType::getOpenLoopFrontTransitionTime() const
 {
-	// Constrain to param min to avoid division by 0
-	return getFrontTransitionTimeFactor() * math::max(1.f, _param_vt_f_tr_ol_tm.get());
+	return getFrontTransitionTimeFactor() * _param_vt_f_tr_ol_tm.get();
 }
-
-float VtolType::getFrontTransitionMcWeight() const
-{
-	float airspeed = _attc->get_calibrated_airspeed();
-
-	if (!PX4_ISFINITE(airspeed)) {
-		// without airspeed feedback assume constant acceleration, reaching the transition airspeed at the open-loop time
-		airspeed = getTransitionAirspeed() * _time_since_trans_start / getOpenLoopFrontTransitionTime();
-	}
-
-	return math::interpolate(airspeed, getBlendAirspeed(), getTransitionAirspeed(), 1.f, 0.f);
-}
-
 float VtolType::getTransitionAirspeed() const
 {
 	// Since the stall airspeed increases with vehicle weight, we increase the transition airspeed
 	// by the same factor.
-	return sqrtf(getWeightRatio()) * _param_vt_arsp_trans.get();
-}
 
-float VtolType::getFrontTransitionThrottle() const
-{
-	// Thrust needs to scale with weight_ratio to keep the acceleration weight-independent. Assuming
-	// a quadratic throttle -> thrust map, this requires scaling the throttle by sqrt(weight_ratio).
-	return math::min(sqrtf(getWeightRatio()) * _param_vt_f_trans_thr.get(), 1.0f);
-}
-
-float VtolType::getWeightRatio() const
-{
 	float weight_ratio = 1.0f;
 
 	if (_param_weight_base.get() > FLT_EPSILON && _param_weight_gross.get() > FLT_EPSILON) {
@@ -716,11 +582,10 @@ float VtolType::getWeightRatio() const
 					       _param_weight_base.get(), kMinWeightRatio, kMaxWeightRatio);
 	}
 
-	return weight_ratio;
+	return sqrtf(weight_ratio) * _param_vt_arsp_trans.get();
 }
 
 float VtolType::getBlendAirspeed() const
 {
-	// scaled like the transition airspeed to keep the blending range at the same fraction of it
-	return sqrtf(getWeightRatio()) * _param_vt_arsp_blend.get();
+	return _param_vt_arsp_blend.get();
 }

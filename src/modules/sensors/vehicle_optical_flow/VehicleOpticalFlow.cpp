@@ -33,7 +33,6 @@
 
 #include "VehicleOpticalFlow.hpp"
 
-#include <lib/instance_param/InstanceParam.hpp>
 #include <px4_platform_common/log.h>
 
 namespace sensors
@@ -44,13 +43,12 @@ using namespace time_literals;
 
 static constexpr uint32_t SENSOR_TIMEOUT{300_ms};
 
-VehicleOpticalFlow::VehicleOpticalFlow(uint8_t instance, SensorSlotBinder &slot_binder, Publications &pubs) :
-	ScheduledWorkItem(MODULE_NAME, px4::wq_configurations::nav_and_controllers),
-	_pubs(pubs),
-	_sensor_flow_sub(this, ORB_ID(sensor_optical_flow), instance),
-	_instance(instance),
-	_slot_binder(slot_binder)
+VehicleOpticalFlow::VehicleOpticalFlow() :
+	ModuleParams(nullptr),
+	ScheduledWorkItem(MODULE_NAME, px4::wq_configurations::nav_and_controllers)
 {
+	_vehicle_optical_flow_pub.advertise();
+
 	_gyro_integrator.set_reset_samples(1);
 }
 
@@ -91,74 +89,10 @@ void VehicleOpticalFlow::ParametersUpdate()
 		parameter_update_s param_update;
 		_params_sub.copy(&param_update);
 
-		UpdateParameters();
+		updateParams();
+
+		_flow_rotation = get_rot_matrix((enum Rotation)_param_sens_flow_rot.get());
 	}
-}
-
-bool VehicleOpticalFlow::UpdateParamSlot(uint32_t device_id)
-{
-	const int8_t slot = _slot_binder.slotForInstanceWithFallback(_instance, device_id);
-
-	if (slot < 0) {
-		if (!_no_slot_warned) {
-			PX4_WARN("optical flow %" PRIu8 " (device ID %" PRIu32 ") ignored, no free SENS_FLOW slot", _instance, device_id);
-			_no_slot_warned = true;
-		}
-
-		return false;
-	}
-
-	if (slot == _param_slot) {
-		return true;
-	}
-
-	_param_slot = slot;
-
-	static constexpr instance_param::Family<int32_t, MAX_FLOW_INSTANCES> ROT{"SENS_FLOW${i}_ROT"};
-	static constexpr instance_param::Family<float, MAX_FLOW_INSTANCES> SCALE{"SENS_FLOW${i}_SCALE"};
-	static constexpr instance_param::Family<float, MAX_FLOW_INSTANCES> HMIN{"SENS_FLOW${i}_HMIN"};
-	static constexpr instance_param::Family<float, MAX_FLOW_INSTANCES> HMAX{"SENS_FLOW${i}_HMAX"};
-	static constexpr instance_param::Family<float, MAX_FLOW_INSTANCES> MAXR{"SENS_FLOW${i}_MAXR"};
-	static constexpr instance_param::Family<float, MAX_FLOW_INSTANCES> RATE{"SENS_FLOW${i}_RATE"};
-	static constexpr instance_param::Family<float, MAX_FLOW_INSTANCES> DELAY{"SENS_FLOW${i}_DELAY"};
-	static constexpr instance_param::Family<float, MAX_FLOW_INSTANCES> POS_X{"SENS_FLOW${i}_POS_X"};
-	static constexpr instance_param::Family<float, MAX_FLOW_INSTANCES> POS_Y{"SENS_FLOW${i}_POS_Y"};
-	static constexpr instance_param::Family<float, MAX_FLOW_INSTANCES> POS_Z{"SENS_FLOW${i}_POS_Z"};
-
-	_param_handles.rot = ROT.find(slot);
-	_param_handles.scale = SCALE.find(slot);
-	_param_handles.hmin = HMIN.find(slot);
-	_param_handles.hmax = HMAX.find(slot);
-	_param_handles.maxr = MAXR.find(slot);
-	_param_handles.rate = RATE.find(slot);
-	_param_handles.delay = DELAY.find(slot);
-	_param_handles.pos_x = POS_X.find(slot);
-	_param_handles.pos_y = POS_Y.find(slot);
-	_param_handles.pos_z = POS_Z.find(slot);
-
-	UpdateParameters();
-
-	return true;
-}
-
-void VehicleOpticalFlow::UpdateParameters()
-{
-	if (_param_handles.rot == PARAM_INVALID) {
-		return;
-	}
-
-	param_get(_param_handles.rot, &_params.rot);
-	param_get(_param_handles.scale, &_params.scale);
-	param_get(_param_handles.hmin, &_params.hmin);
-	param_get(_param_handles.hmax, &_params.hmax);
-	param_get(_param_handles.maxr, &_params.maxr);
-	param_get(_param_handles.rate, &_params.rate);
-	param_get(_param_handles.delay, &_params.delay);
-	param_get(_param_handles.pos_x, &_params.pos(0));
-	param_get(_param_handles.pos_y, &_params.pos(1));
-	param_get(_param_handles.pos_z, &_params.pos(2));
-
-	_flow_rotation = get_rot_matrix((enum Rotation)_params.rot);
 }
 
 void VehicleOpticalFlow::Run()
@@ -175,8 +109,7 @@ void VehicleOpticalFlow::Run()
 
 	sensor_optical_flow_s sensor_optical_flow;
 
-	if (_sensor_flow_sub.update(&sensor_optical_flow)
-	    && UpdateParamSlot(sensor_optical_flow.device_id)) {
+	if (_sensor_flow_sub.update(&sensor_optical_flow)) {
 
 		// clear data accumulation if there's a gap in data
 		const uint64_t integration_gap_threshold_us = sensor_optical_flow.integration_timespan_us * 2;
@@ -278,10 +211,10 @@ void VehicleOpticalFlow::Run()
 
 		bool publish = true;
 
-		if (_params.rate > 0) {
-			const float interval_us = 1e6f / _params.rate;
+		if (_param_sens_flow_rate.get() > 0) {
+			const float interval_us = 1e6f / _param_sens_flow_rate.get();
 
-			// don't allow publishing faster than SENS_FLOW<i>_RATE
+			// don't allow publishing faster than SENS_FLOW_RATE
 			if (_integration_timespan_us < interval_us) {
 				publish = false;
 			}
@@ -293,17 +226,7 @@ void VehicleOpticalFlow::Run()
 			vehicle_optical_flow.timestamp_sample = sensor_optical_flow.timestamp_sample;
 			vehicle_optical_flow.device_id = sensor_optical_flow.device_id;
 
-			// SENS_FLOW<i>_DELAY
-			const hrt_abstime delay_us = static_cast<hrt_abstime>(_params.delay * 1000.f);
-
-			if (vehicle_optical_flow.timestamp_sample > delay_us) {
-				vehicle_optical_flow.timestamp_sample -= delay_us;
-			}
-
-			// SENS_FLOW<i>_POS_*
-			_params.pos.copyTo(vehicle_optical_flow.position_offset);
-
-			_flow_integral *= _params.scale;
+			_flow_integral *= _param_sens_flow_scale.get();
 			_flow_integral.copyTo(vehicle_optical_flow.pixel_flow);
 			_delta_angle.copyTo(vehicle_optical_flow.delta_angle);
 
@@ -318,44 +241,44 @@ void VehicleOpticalFlow::Run()
 				vehicle_optical_flow.distance_m = NAN;
 			}
 
-			// SENS_FLOW<i>_MAXR
+			// SENS_FLOW_MAXR
 			if (PX4_ISFINITE(sensor_optical_flow.max_flow_rate)
-			    && (sensor_optical_flow.max_flow_rate <= _params.maxr)) {
+			    && (sensor_optical_flow.max_flow_rate <= _param_sens_flow_maxr.get())) {
 
 				vehicle_optical_flow.max_flow_rate = sensor_optical_flow.max_flow_rate;
 
 			} else {
-				vehicle_optical_flow.max_flow_rate = _params.maxr;
+				vehicle_optical_flow.max_flow_rate = _param_sens_flow_maxr.get();
 			}
 
-			// SENS_FLOW<i>_HMIN
+			// SENS_FLOW_MINHGT
 			if (PX4_ISFINITE(sensor_optical_flow.min_ground_distance)
-			    && (sensor_optical_flow.min_ground_distance >= _params.hmin)) {
+			    && (sensor_optical_flow.min_ground_distance >= _param_sens_flow_minhgt.get())) {
 
 				vehicle_optical_flow.min_ground_distance = sensor_optical_flow.min_ground_distance;
 
 			} else {
-				vehicle_optical_flow.min_ground_distance = _params.hmin;
+				vehicle_optical_flow.min_ground_distance = _param_sens_flow_minhgt.get();
 			}
 
-			// SENS_FLOW<i>_HMAX
+			// SENS_FLOW_MAXHGT
 			if (PX4_ISFINITE(sensor_optical_flow.max_ground_distance)
-			    && (sensor_optical_flow.max_ground_distance <= _params.hmax)) {
+			    && (sensor_optical_flow.max_ground_distance <= _param_sens_flow_maxhgt.get())) {
 
 				vehicle_optical_flow.max_ground_distance = sensor_optical_flow.max_ground_distance;
 
 			} else {
-				vehicle_optical_flow.max_ground_distance = _params.hmax;
+				vehicle_optical_flow.max_ground_distance = _param_sens_flow_maxhgt.get();
 			}
 
 
-			// rotate (SENS_FLOW<i>_ROT)
+			// rotate (SENS_FLOW_ROT)
 			float zeroval = 0.f;
-			rotate_3f((enum Rotation)_params.rot, vehicle_optical_flow.pixel_flow[0],
+			rotate_3f((enum Rotation)_param_sens_flow_rot.get(), vehicle_optical_flow.pixel_flow[0],
 				  vehicle_optical_flow.pixel_flow[1], zeroval);
 
 			vehicle_optical_flow.timestamp = hrt_absolute_time();
-			_pubs.flow.publish(_param_slot, vehicle_optical_flow);
+			_vehicle_optical_flow_pub.publish(vehicle_optical_flow);
 
 			// vehicle_optical_flow_vel if distance is available (for logging)
 			if (_distance_sum_count > 0 && PX4_ISFINITE(_distance_sum)) {
@@ -413,7 +336,7 @@ void VehicleOpticalFlow::Run()
 
 				flow_vel.timestamp = hrt_absolute_time();
 
-				_pubs.flow_vel.publish(_param_slot, flow_vel);
+				_vehicle_optical_flow_vel_pub.publish(flow_vel);
 			}
 
 			ClearAccumulatedData();
@@ -498,7 +421,7 @@ void VehicleOpticalFlow::UpdateSensorGyro()
 				if (sensor_gyro_sub.get().device_id == sensor_selection.gyro_device_id) {
 					if (_sensor_gyro_sub.ChangeInstance(i) && _sensor_gyro_sub.registerCallback()) {
 
-						_gyro_calibration.set_device_id(sensor_gyro_sub.get().device_id, sensor_gyro_sub.get().is_external);
+						_gyro_calibration.set_device_id(sensor_gyro_sub.get().device_id);
 						PX4_DEBUG("selecting sensor_gyro:%" PRIu8 " %" PRIu32, i, sensor_gyro_sub.get().device_id);
 						break;
 
@@ -528,7 +451,7 @@ void VehicleOpticalFlow::UpdateSensorGyro()
 				}
 			}
 
-			_gyro_calibration.set_device_id(sensor_gyro.device_id, sensor_gyro.is_external);
+			_gyro_calibration.set_device_id(sensor_gyro.device_id);
 			_gyro_calibration.SensorCorrectionsUpdate();
 
 			const float dt_s = (sensor_gyro.timestamp_sample - _gyro_timestamp_sample_last) * 1e-6f;
@@ -563,7 +486,7 @@ void VehicleOpticalFlow::ClearAccumulatedData()
 
 void VehicleOpticalFlow::PrintStatus()
 {
-	PX4_INFO_RAW("vehicle_optical_flow: %" PRIu8 ", param slot: %d\n", _instance, _param_slot);
+
 }
 
 }; // namespace sensors

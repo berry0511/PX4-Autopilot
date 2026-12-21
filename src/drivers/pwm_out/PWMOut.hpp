@@ -91,7 +91,6 @@ private:
 
 	bool		_pwm_on{false};
 	uint32_t	_pwm_mask{0};
-	uint32_t	_pwm_claimed_mask{0};	///< channels claimed by up_pwm_servo_init(), released on destruction
 	bool		_pwm_initialized{false};
 	bool		_first_update_cycle{true};
 

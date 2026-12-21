@@ -101,7 +101,7 @@ static inline constexpr px4_spi_bus_t initSPIBus(SPI::Bus bus, const px4_spi_bus
 	}
 
 	ret.bus = (int)bus;
-	ret.topology = BusTopology::Internal;
+	ret.is_external = false;
 
 	if (power_enable.pin == -1) {
 		ret.power_enable_gpio = 0;
@@ -129,11 +129,10 @@ static inline constexpr px4_spi_bus_t initSPIBusExternal(SPI::Bus bus, const bus
 		}
 
 		ret.devices[i] = initSPIDevice(i, devices.devices[i].cs_gpio, devices.devices[i].drdy_gpio);
-		ret.devices[i].external = true;
 	}
 
 	ret.bus = (int)bus;
-	ret.topology = BusTopology::External;
+	ret.is_external = true;
 	ret.requires_locking = false; // external buses are never accessed by NuttX drivers
 	return ret;
 }

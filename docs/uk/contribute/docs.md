@@ -59,7 +59,7 @@ If you already have a clone of the [PX4-Autopilot](https://github.com/PX4/PX4-Au
 
 2. [Sign up](https://github.com/signup) for Github if you haven't already
 
-3. Create a copy (Fork) of the [PX4-Autopilot repo](https://github.com/PX4/PX4-Autopilot) on Github ([instructions here](https://docs.github.com/en/pull-requests/how-tos/work-with-forks/fork-a-repo)).
+3. Create a copy (Fork) of the [PX4-Autopilot repo](https://github.com/PX4/PX4-Autopilot) on Github ([instructions here](https://docs.github.com/en/pull-requests/collaborating-with-pull-requests/working-with-forks/fork-a-repo)).
 
 4. Клонуйте ваш форкнутий репозиторій на локальний комп'ютер:
 
@@ -225,7 +225,7 @@ yarn build_docs_metadata_ubuntu
 ```
 
 :::info
-The generated metadata docs should not be included in PRs as they will complicate reviewing (metadata is automatically generated when a PR merges in main).
+The generated metadata docs should not be included in PRs as they will complicate reveiwing (metadata is automatically generated when a PR merges in main).
 It is not a problem if you do add such metadata, as it will be swamped on merge.
 :::
 
@@ -299,7 +299,6 @@ When you add a new page you must also add it to `en/SUMMARY.md`!
      PNG files are preferred over JPG for screenshots.
 
 3. Контент
-   - Follow British English (UK) conventions for spelling and grammar, with the exception of industry-standard software terminology (e.g., dialog, program, disk).
    - Use "style" (**bold**, _emphasis_, etc.) consistently and sparingly (as little as possible).
      - **Bold** for button presses and menu definitions.
      - _Emphasis_ for tool names such as _QGroundControl_ or _prettier_.
@@ -309,8 +308,8 @@ When you add a new page you must also add it to `en/SUMMARY.md`!
      All other headings should be h2 (`##`) or lower.
    - Не додавати ніяких стилів до заголовків.
    - Don't translate the text indicating the name of an `info`, `tip` or `warning` declaration (e.g. `::: tip`) as this precise text is required to render the aside properly.
-   - Don't break lines based on some arbitrary line length.
-     Break line breaks on sentences (or paragraphs).
+   - Break lines on sentences by preference.
+     Don't break lines based on some arbitrary line length.
    - Format using _prettier_ (_VSCode_ is a has extensions can be used for this).
 
 4. Videos:

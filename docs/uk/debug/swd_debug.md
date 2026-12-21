@@ -34,7 +34,7 @@ Flight controllers commonly provide a single debug port that exposes both the [S
 The [Pixhawk Connector Standards](#pixhawk-standard-debug-ports) formalize the port that must be used in each FMU version.
 However there are still many boards that use different pinouts or connectors, so we recommend you check the [documentation for your autopilot](../flight_controller/index.md) to confirm port location and pinout.
 
-The debug port location and pinouts for a subset of current autopilots are linked below:
+Місцезнаходження порту налагодження та роз'єми для підмножини автопілотів зв'язані нижче:
 
 <a id="port-information"></a>
 
@@ -53,7 +53,8 @@ The debug port location and pinouts for a subset of current autopilots are linke
 | [Holybro Kakute H7](../flight_controller/kakuteh7.md#debug-port)                                        | SWD pads and system console                                              |
 | [Holybro Kakute H7 mini](../flight_controller/kakuteh7mini.md#debug-port)                               | SWD pads and system console                                              |
 | [Holybro Kakute H7 V2](../flight_controller/kakuteh7v2.md#debug-port)                                   | SWD pads and system console                                              |
-| [Agam MegH7](../flight_controller/agam_megh7.md#debug_port)                                             | SWD pads (no system console)                          |
+| [CUAV V5+](../flight_controller/cuav_v5_plus.md#debug-port)                                             | Custom port but comes with adaptor cable                                 |
+| [CUAV V5nano](../flight_controller/cuav_v5_nano.md#debug_port)                                          | Custom port but comes with adaptor cable                                 |
 | [CUAV Pixhawk V6X](../flight_controller/cuav_pixhawk_v6x.md#debug_port)                                 | [Pixhawk Debug Full](#pixhawk-debug-full)                                |
 | [CUAV X25-SUPER](../flight_controller/cuav_x25-super.md#debug_port)                                     | [Pixhawk Debug Mini] |
 | [CUAV X25-EVO](../flight_controller/cuav_x25-evo.md#debug_port)                                         | [Pixhawk Debug Mini] |
@@ -62,10 +63,8 @@ The debug port location and pinouts for a subset of current autopilots are linke
 | [NXP MR-VMU-RT1176](../flight_controller/nxp_mr_vmu_rt1176.md#debug_port)                               | [Pixhawk Debug Full](#pixhawk-debug-full)                                |
 | [mRo Pixracer](../flight_controller/pixracer.md#debug-port)                                             | [Pixhawk Debug Mini](#pixhawk-debug-mini)                                |
 | [S-Vehicle E2](../flight_controller/svehicle_e2.md#debug-port)                                          | [Pixhawk Debug Mini] |
-| [X-MAV AP-H743-R1](../flight_controller/x-mav_ap-h743r1.md#debug-port)                                  | 4-pin JST GH (SWD only)                               |
-| [X-MAV AP-H743v3](../flight_controller/x-mav_ap-h743v3.md#debug_port)                                   | 4-pin SH1.0 (SWD only)                |
+| [AP-H743-R1](../flight_controller/x-mav_ap-h743r1.md#debug-port)                                        | 4-pin JST GH (SWD only)                               |
 | [mRo Control Zero F7](../flight_controller/mro_control_zero_f7.md#debug_port)                           |                                                                          |
-| [CyberCraft CyberX-v10](../flight_controller/cyberx_v10.md#debug_port)                                  | 6-pin JST GH (SWD only)                               |
 
 ## Pixhawk Connector Standard Debug Ports {#pixhawk-standard-debug-ports}
 
@@ -202,7 +201,7 @@ Some SWD [debug probes](#debug-probes) come with adapters/cables for connecting 
 
 Some manufacturers provide cables to make it easy to connect the SWD interface and [System Console](../debug/system_console.md).
 
-For example, some CUAV board include this debug cable:
+- [CUAV V5nano](../flight_controller/cuav_v5_nano.md#debug_port) and [CUAV V5+](../flight_controller/cuav_v5_plus.md#debug-port) include this debug cable:
 
 ![6-pin JST SH Cable](../../assets/debug/cuav_v5_debug_cable.jpg)
 
@@ -223,6 +222,6 @@ Where possible, we highly recommend that you create or obtain an adapter board r
 
 <!-- Reference links used above -->
 
-[swd]: https://support.arm.com/documentation/ihi0031/a/The-Serial-Wire-Debug-Port--SW-DP-
-[itm]: https://support.arm.com/documentation/ddi0403/d/Appendices/Debug-ITM-and-DWT-Packet-Protocol?lang=en
-[etm]: https://support.arm.com/documentation/ihi0064/latest/
+[swd]: https://developer.arm.com/documentation/ihi0031/a/The-Serial-Wire-Debug-Port--SW-DP-
+[itm]: https://developer.arm.com/documentation/ddi0403/d/Appendices/Debug-ITM-and-DWT-Packet-Protocol?lang=en
+[etm]: https://developer.arm.com/documentation/ihi0064/latest/

@@ -63,8 +63,9 @@ parameters:
       description:
         short: Maximum horizontal acceleration
         long: |-
-          With MPC_POS_MODE=0 it limits deceleration.
-          With MPC_POS_MODE=4 it is unused (see MPC_ACC_HOR).
+          MPC_POS_MODE
+          1 just deceleration
+          4 not used, use MPC_ACC_HOR instead
       type: float
       default: 5.0
       unit: m/s^2
@@ -87,5 +88,5 @@ parameters:
       unit: m/s^3
       min: 0.5
       max: 500
-      decimal: 1
+      decimal: 0
       increment: 1

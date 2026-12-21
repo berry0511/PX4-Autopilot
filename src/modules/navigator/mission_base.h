@@ -56,12 +56,7 @@
 #include <uORB/Publication.hpp>
 
 #include "mission_block.h"
-#include "mission_feasibility_checker.h"
 #include "navigation.h"
-
-#if CONFIG_NAVIGATOR_FULL_MISSION_CACHE_SIZE > 0
-#include "mission_route_types.h"
-#endif // CONFIG_NAVIGATOR_FULL_MISSION_CACHE_SIZE
 
 using namespace time_literals;
 
@@ -92,13 +87,7 @@ protected:
 	enum class WorkItemType {
 		WORK_ITEM_TYPE_DEFAULT,		/**< default mission item */
 		WORK_ITEM_TYPE_CLIMB,		/**< takeoff before moving to waypoint */
-#if CONFIG_NAVIGATOR_FULL_MISSION_CACHE_SIZE > 0
-		WORK_ITEM_TYPE_JOIN_ROUTE,	/**< fly a virtual branch-in waypoint before resuming the route */
-		WORK_ITEM_TYPE_BRANCH_OFF,	/**< fly the virtual waypoint where Return leaves the route */
-		WORK_ITEM_TYPE_LAND_DELAY,	/**< wait above the Return destination before landing */
-#endif // CONFIG_NAVIGATOR_FULL_MISSION_CACHE_SIZE
 		WORK_ITEM_TYPE_MOVE_TO_LAND,	/**< move to land waypoint before descent */
-		WORK_ITEM_TYPE_ALIGN_TO_LAND,
 		WORK_ITEM_TYPE_ALIGN_HEADING,		/**< align for next waypoint */
 		WORK_ITEM_TYPE_TRANSITION_AFTER_TAKEOFF,
 		WORK_ITEM_TYPE_MOVE_TO_LAND_AFTER_TRANSITION,
@@ -114,28 +103,6 @@ protected:
 		FollowMissionControlFlow = 0,
 		IgnoreDoJump,
 	};
-
-#if CONFIG_NAVIGATOR_FULL_MISSION_CACHE_SIZE > 0
-	/**
-	 * Branch-in point of a pending route join, valid until the waypoint is reached or the join is cancelled.
-	 * In MissionBase so that other mission modes, such as a Return along the route, can join the route too.
-	 */
-	mission_route::Position _route_join_position{};
-
-	/** DO_JUMP edge being flown, so a rejoin stays on an active loop. */
-	mission_route::ActiveJumpAnchor _active_jump_anchor{};
-#endif // CONFIG_NAVIGATOR_FULL_MISSION_CACHE_SIZE
-
-	/** Handle a reached work item. Virtual so that the route Return can complete at touchdown instead. */
-#if CONFIG_NAVIGATOR_FULL_MISSION_CACHE_SIZE > 0
-	virtual void onMissionItemReached();
-#else
-	void onMissionItemReached();
-#endif // CONFIG_NAVIGATOR_FULL_MISSION_CACHE_SIZE
-
-	void finishReachedItem(bool report_reached);
-	void set_mission_item_reached();
-	void reportMissionFinishedLanded();
 
 	/**
 	 * @brief Get the previous mission position items using this mode's traversal policy.
@@ -281,6 +248,11 @@ protected:
 	 */
 	int initMission();
 	/**
+	 * @brief Reset Mission
+	 *
+	 */
+	void resetMission();
+	/**
 	 * @brief Reset Mission Jump Counter of Mission Jump Items
 	 *
 	 */
@@ -305,41 +277,23 @@ protected:
 	 */
 	bool isMissionValid() const;
 
-	enum class MissionCheckState : uint8_t {
-		Unchecked, ///< Inspect the inputs; a matching cached verdict may be reused.
-		Deferred,  ///< Retry even if the inputs match the cached verdict.
-		Complete   ///< The request was handled; the verdict may be valid or invalid.
-	};
-
 	/**
-	 * Update the verdict in mission_result.valid and advance _mission_check_state.
-	 * Unless forced, the checks wait for Home, position and the mission's fence.
-	 * A pending fence load defers the check (even if forced).
-	 * @param[in] forced Check now even with unchanged inputs or without Home or position.
+	 * @brief Check whether a mission is ready to go
+	 * @param[in] forced flag if the check has to be run irregardles of any updates.
 	 */
 	void check_mission_valid(bool forced = false);
 
 	/**
-	 * Reset the mission to the start sequence if it was finished and the system disarmed meanwhile.
+	 * On mission update
+	 * Change behaviour after external mission update.
+	 * @param[in] has_mission_items_changed flag if the mission items have been changed.
 	 */
-	void checkMissionRestart();
+	void onMissionUpdate(bool has_mission_items_changed);
 
 	/**
 	 * Update mission topic
 	 */
 	void update_mission();
-
-	/**
-	 * @brief Check if a climb is necessary to align with mission altitude prior to starting the mission
-	 *
-	 * @param mission_item_index The index of the mission item to check if a climb is necessary
-	 */
-	void checkClimbRequired(int32_t mission_item_index);
-
-	/**
-	 * Whether update_mission() may start flying the mission items now
-	 */
-	virtual bool canStartMission() const { return true; }
 
 	/**
 	 * Move on to next mission item or switch to loiter
@@ -363,7 +317,7 @@ protected:
 	bool loadCurrentMissionItem();
 
 	/**
-	 * Clear completion, update the current index, and mark the result for publication by Navigator.
+	 * Set the mission result
 	 */
 	void set_mission_result();
 
@@ -377,13 +331,6 @@ protected:
 	 *
 	 */
 	virtual void setActiveMissionItems() = 0;
-
-	/** Update the previous setpoint before activating the next work item. */
-	void updatePreviousSetpointIfChanged(const position_setpoint_s &old_current);
-
-	/** Start the prepared work item and publish its mission progress and setpoints. */
-	void activateWorkItem(WorkItemType work_item_type);
-
 	/**
 	 * @brief Set the Next Mission Item after old mission item has been completed
 	 *
@@ -395,7 +342,7 @@ protected:
 	 * @brief Set action at the end of the mission
 	 *
 	 */
-	void setEndOfMissionItems(bool mark_mission_finished = true);
+	void setEndOfMissionItems();
 	/**
 	 * @brief Publish navigator mission item
 	 *
@@ -429,29 +376,11 @@ protected:
 	 */
 	bool position_setpoint_equal(const position_setpoint_s *p1, const position_setpoint_s *p2) const;
 
-#if CONFIG_NAVIGATOR_FULL_MISSION_CACHE_SIZE > 0
-	/** Cancel a pending route join and end its branch-in work item. */
-	void resetJoinRouteState();
-
-	/**
-	 * @brief Handle a pending route join: fly the branch-in waypoint before the loaded item
-	 *
-	 * @param new_work_item_type new work item type state machine to be set
-	 * @param next_mission_items the next mission items after the current mission item
-	 * @param num_found_items number of found next mission items
-	 */
-	void handleJoinRoute(WorkItemType &new_work_item_type, mission_item_s next_mission_items[],
-			     size_t &num_found_items);
-
-	/** Onboard waypoint at a route position. */
-	void setWaypointMissionItem(mission_item_s &mission_item, const mission_route::Position &position) const;
-#endif // CONFIG_NAVIGATOR_FULL_MISSION_CACHE_SIZE
-
 	/**
 	 * @brief Traversal mode used by this navigation mode when walking position items.
 	 *
 	 * Mission mode follows active DO_JUMP control flow by default. Derived modes such as
-	 * mission-based Return can override this to walk the geometric mission path instead.
+	 * mission-based RTL can override this to walk the geometric mission path instead.
 	 * Traversal helpers use this policy unless the caller explicitly overrides it.
 	 */
 	virtual MissionTraversalType traversalType() const
@@ -474,15 +403,6 @@ protected:
 	 * @return true if the item was loaded successfully
 	 */
 	virtual bool loadMissionItemFromCache(int32_t index, mission_item_s &mission_item);
-
-	/**
-	 * @brief Write a mission item to the dataman mission storage.
-	 *
-	 * @param[in] index Index of the mission item
-	 * @param[in] mission_item The item to store
-	 * @return true if the item was written successfully
-	 */
-	virtual bool writeMissionItemToCache(int32_t index, mission_item_s &mission_item);
 
 	/**
 	 * @brief Find the next position mission item.
@@ -512,19 +432,19 @@ protected:
 
 	bool _is_current_planned_mission_item_valid{false};	/**< Flag indicating if the currently loaded mission item is valid*/
 	bool _mission_has_been_activated{false};		/**< Flag indicating if the mission has been activated*/
-	MissionCheckState _mission_check_state{MissionCheckState::Unchecked};
+	bool _mission_checked{false};				/**< Flag indicating if the mission has been checked by the mission validator*/
 	bool _system_disarmed_while_inactive{false};		/**< Flag indicating if the system has been disarmed while mission is inactive*/
 	mission_s _mission;					/**< Currently active mission*/
 	float _mission_init_climb_altitude_amsl{NAN}; 		/**< altitude AMSL the vehicle will climb to when mission starts */
 	int _inactivation_index{-1}; // index of mission item at which the mission was paused. Used to resume survey missions at previous waypoint to not lose images.
 	int _mission_activation_index{-1};					/**< Index of the mission item that will bring the vehicle back to a mission waypoint */
+	bool _speed_replayed_on_activation{false};			/**< Flag indicating if the speed change items have been replayed on activation */
 
 	int32_t _load_mission_index{-1}; /**< Mission inted of loaded mission items in dataman cache*/
 	int32_t _dataman_cache_size_signed; /**< Size of the dataman cache. A negativ value indicates that previous mission items should be loaded, a positiv value the next mission items*/
 
-	DatamanCache _dataman_cache; /**< Dataman cache of mission items*/
+	DatamanCache _dataman_cache{"mission_dm_cache_miss", 10}; /**< Dataman cache of mission items*/
 	DatamanClient	&_dataman_client = _dataman_cache.client(); /**< Dataman client*/
-	MissionFeasibilityChecker _mission_feasibility_checker{_navigator, _dataman_client};
 
 	uORB::Subscription _mission_sub{ORB_ID(mission)};	/**< mission subscription*/
 	uORB::SubscriptionData<vehicle_land_detected_s> _land_detected_sub{ORB_ID(vehicle_land_detected)};	/**< vehicle land detected subscription */
@@ -532,18 +452,6 @@ protected:
 	uORB::SubscriptionData<vehicle_global_position_s> _global_pos_sub{ORB_ID(vehicle_global_position)};	/**< global position subscription */
 	uORB::Publication<navigator_mission_item_s> _navigator_mission_item_pub{ORB_ID::navigator_mission_item}; /**< Navigator mission item publication*/
 	uORB::Publication<mission_s> _mission_pub{ORB_ID(mission)}; /**< Mission publication*/
-
-	/**
-	 * @brief Update mission subscription
-	 *
-	 */
-#if CONFIG_NAVIGATOR_FULL_MISSION_CACHE_SIZE > 0
-	// A Return along the route flies the mission RTL planned it on, not the published one.
-	virtual void updateMavlinkMission();
-#else
-	void updateMavlinkMission();
-#endif // CONFIG_NAVIGATOR_FULL_MISSION_CACHE_SIZE
-
 private:
 	/**
 	 * @brief Maximum number of jump mission items iterations
@@ -556,10 +464,26 @@ private:
 	 */
 	virtual void updateDatamanCache();
 	/**
+	 * @brief Update mission subscription
+	 *
+	 */
+	void updateMavlinkMission();
+
+	/**
 	 * @brief Load a mission item according to the requested mission traversal type.
 	 */
 	bool loadTraversalItem(int32_t &mission_index, mission_item_s &mission_item,
 			       MissionTraversalType traversal_type, bool direction_backward);
+
+	/**
+	 * Reset mission
+	 */
+	void checkMissionRestart();
+
+	/**
+	 * Set a mission item as reached
+	 */
+	void set_mission_item_reached();
 
 	/**
 	 * Updates the heading of the vehicle. Rotary wings only.
@@ -575,9 +499,6 @@ private:
 	 * Inform about a changed mission item after a DO_JUMP
 	 */
 	void report_do_jump_mission_changed(int index, int do_jumps_remaining);
-
-	/** Mirror an in-place mission item write into the route cache. */
-	void syncMissionRouteCacheItem(int32_t index, const mission_item_s &mission_item);
 
 	/**
 	 * @brief Cache the mission items containing gimbal, camera mode and trigger commands
@@ -616,6 +537,20 @@ private:
 	void replayCachedSpeedChangeItems();
 
 	/**
+	 * @brief Check if there are cached gimbal items to be replayed
+	 *
+	 * @return true if there are cached items
+	 */
+	bool haveCachedGimbalItems();
+
+	/**
+	 * @brief Check if there are cached camera mode items to be replayed
+	 *
+	 * @return true if there are cached items
+	 */
+	bool haveCachedCameraModeItems();
+
+	/**
 	 * @brief Check if the camera was triggering
 	 *
 	 * @return true if there was a camera trigger command in the cached items that didn't disable triggering
@@ -630,10 +565,26 @@ private:
 	void parameters_update();
 
 	/**
+	 * @brief Check if a climb is necessary to align with mission altitude prior to starting the mission
+	 *
+	 * @param mission_item_index The index of the mission item to check if a climb is necessary
+	 */
+	void checkClimbRequired(int32_t mission_item_index);
+
+	/**
+	 * @brief check if relevant data in the new mission have changed.
+	 * @param[in] new_mission new mission received over uorb
+	 * @return true if the relevant mission data has changed, false otherwise
+	 */
+	bool checkMissionDataChanged(const mission_s &new_mission);
+
+	/**
 	 * @brief update current mission altitude after the home position has changed.
 	 */
 
 	void updateMissionAltAfterHomeChanged();
+
+	bool canRunMissionFeasibility();
 
 	uint32_t _home_update_counter = 0; /**< Variable to store the previous value for home change detection.*/
 

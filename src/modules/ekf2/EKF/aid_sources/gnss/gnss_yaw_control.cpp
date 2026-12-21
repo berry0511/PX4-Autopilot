@@ -45,137 +45,115 @@
 
 #include <ekf_derivation/generated/compute_gnss_yaw_pred_innov_var_and_h.h>
 
-void Ekf::controlGnssYawFusion(const imuSample &imu_delayed)
+void Ekf::controlGnssYawFusion(const gnssSample &gnss_sample)
 {
-	if (!_gnss_yaw_buffer) {
-		return;
-	}
-
-	if (!_fc.gps.intended()
-	    || !(_params.ekf2_gps_ctrl & static_cast<int32_t>(GnssCtrl::YAW))
+	if (!(_params.ekf2_gps_ctrl & static_cast<int32_t>(GnssCtrl::YAW))
 	    || _control_status.flags.gnss_yaw_fault) {
 
 		stopGnssYawFusion();
 		return;
 	}
 
-	gnssYawSample gnss_yaw_sample;
+	const bool is_new_data_available = PX4_ISFINITE(gnss_sample.yaw);
 
-	if (!_gnss_yaw_buffer->pop_first_older_than(imu_delayed.time_us, &gnss_yaw_sample)) {
-		if (_control_status.flags.gnss_yaw
-		    && !isNewestSampleRecent(_time_last_gnss_yaw_buffer_push, _params.reset_timeout_max)) {
-			stopGnssYawFusion();
-			ECL_WARN("GNSS yaw data stopped");
-		}
+	if (is_new_data_available) {
 
-		return;
-	}
+		updateGnssYaw(gnss_sample);
 
-	updateGnssYaw(gnss_yaw_sample);
+		const bool continuing_conditions_passing = _control_status.flags.tilt_align;
 
-	const bool continuing_conditions_passing = _control_status.flags.tilt_align;
+		const bool is_gnss_yaw_data_intermittent = !isNewestSampleRecent(_time_last_gnss_yaw_buffer_push,
+				2 * GNSS_YAW_MAX_INTERVAL);
 
-	const bool is_gnss_yaw_data_intermittent = !isNewestSampleRecent(_time_last_gnss_yaw_buffer_push,
-			2 * GNSS_YAW_MAX_INTERVAL);
+		// A receiver still resolving its baseline can report a heading with an accuracy of tens of degrees. Starting may
+		// reset yaw to it, so hold it to the bar the yaw estimator must meet before a reset. Not every receiver reports an
+		// accuracy.
+		const bool is_gnss_yaw_accurate = !PX4_ISFINITE(gnss_sample.yaw_acc)
+						  || (gnss_sample.yaw_acc < _params.EKFGSF_yaw_err_max);
 
-	// The sensors module marks a heading unusable when its receiver reports spoofing or jamming, with the same effect
-	// as for position: its samples aren't fused and fusion stops once none has been for the reset timeout; a reset
-	// also waits for EKF2_GPS_YAW_RST. The position checks themselves don't gate the heading: it is a separate
-	// observation, often from a separate receiver.
-	const bool is_heading_receiver_flagged = !gnss_yaw_sample.usable;
+		const bool starting_conditions_passing = continuing_conditions_passing
+				&& _gnss_checks.passed()
+				&& !is_gnss_yaw_data_intermittent
+				&& !_gps_intermittent
+				&& is_gnss_yaw_accurate;
 
-	if (is_heading_receiver_flagged) {
-		_time_last_gnss_yaw_fail_us = _time_delayed_us;
-	}
+		if (_control_status.flags.gnss_yaw) {
+			if (continuing_conditions_passing) {
 
-	// A receiver still resolving its baseline can report a heading with an accuracy of tens of degrees. Starting may
-	// reset yaw to it, so hold it to the bar the yaw estimator must meet before a reset. Not every receiver reports an
-	// accuracy.
-	const bool is_gnss_yaw_accurate = !PX4_ISFINITE(gnss_yaw_sample.yaw_acc)
-					  || (gnss_yaw_sample.yaw_acc < _params.EKFGSF_yaw_err_max);
+				fuseGnssYaw(gnss_sample.yaw_offset);
 
-	const bool starting_conditions_passing = continuing_conditions_passing
-			&& !is_gnss_yaw_data_intermittent
-			&& !is_heading_receiver_flagged
-			&& is_gnss_yaw_accurate;
+				const bool is_fusion_failing = isTimedOut(_aid_src_gnss_yaw.time_last_fuse, _params.reset_timeout_max);
 
-	if (_control_status.flags.gnss_yaw) {
-		if (continuing_conditions_passing) {
+				if (is_fusion_failing) {
+					stopGnssYawFusion();
 
-			if (!is_heading_receiver_flagged) {
-				fuseGnssYaw(gnss_yaw_sample.yaw_offset);
-			}
-
-			const bool is_fusion_failing = isTimedOut(_aid_src_gnss_yaw.time_last_fuse, _params.reset_timeout_max);
-
-			if (is_fusion_failing) {
-				stopGnssYawFusion();
-				_time_last_gnss_yaw_fail_us = _time_delayed_us;
-
-				// Before takeoff, we do not want to continue to rely on the current heading
-				// if we had to stop the fusion
-				if (!_control_status.flags.in_air) {
-					ECL_INFO("clearing yaw alignment");
-					_control_status.flags.yaw_align = false;
+					// Before takeoff, we do not want to continue to rely on the current heading
+					// if we had to stop the fusion
+					if (!_control_status.flags.in_air) {
+						ECL_INFO("clearing yaw alignment");
+						_control_status.flags.yaw_align = false;
+					}
 				}
+
+			} else {
+				// Stop GNSS yaw fusion but do not declare it faulty
+				stopGnssYawFusion();
 			}
 
 		} else {
-			// Stop GNSS yaw fusion but do not declare it faulty
-			stopGnssYawFusion();
-		}
+			if (starting_conditions_passing) {
+				// Try to activate GNSS yaw fusion
 
-	} else {
-		if (starting_conditions_passing) {
-			// Try to activate GNSS yaw fusion
+				if (!_control_status.flags.in_air
+				    || !_control_status.flags.yaw_align
+				    || !isNorthEastAidingActive()) {
 
-			if (!_control_status.flags.in_air
-			    || !_control_status.flags.yaw_align
-			    || !isNorthEastAidingActive()) {
+					// Reset before starting the fusion
+					if (resetYawToGnss(gnss_sample.yaw, gnss_sample.yaw_offset)) {
 
-				// A reset takes the heading as is, so after a fusion failure or a spoofing or jamming report the
-				// receiver gets time to recover before it is trusted again
-				const bool reset_allowed = isTimedOut(_time_last_gnss_yaw_fail_us, _gnss_yaw_reset_wait_us);
+						resetAidSourceStatusZeroInnovation(_aid_src_gnss_yaw);
 
-				// Reset before starting the fusion
-				if (reset_allowed && resetYawToGnss(gnss_yaw_sample.yaw, gnss_yaw_sample.yaw_offset)) {
+						_control_status.flags.gnss_yaw = true;
+						_control_status.flags.yaw_align = true;
+					}
 
-					resetAidSourceStatusZeroInnovation(_aid_src_gnss_yaw);
-
+				} else if (!_aid_src_gnss_yaw.innovation_rejected) {
+					// Do not force a reset but wait for the consistency check to pass
 					_control_status.flags.gnss_yaw = true;
-					_control_status.flags.yaw_align = true;
+					fuseGnssYaw(gnss_sample.yaw_offset);
 				}
 
-			} else if (!_aid_src_gnss_yaw.innovation_rejected) {
-				// Do not force a reset but wait for the consistency check to pass
-				_control_status.flags.gnss_yaw = true;
-				fuseGnssYaw(gnss_yaw_sample.yaw_offset);
-			}
-
-			if (_control_status.flags.gnss_yaw) {
-				ECL_INFO("starting GNSS yaw fusion");
+				if (_control_status.flags.gnss_yaw) {
+					ECL_INFO("starting GNSS yaw fusion");
+				}
 			}
 		}
+
+	} else if (_control_status.flags.gnss_yaw
+		   && !isNewestSampleRecent(_time_last_gnss_yaw_buffer_push, _params.reset_timeout_max)) {
+
+		// No yaw data in the message anymore. Stop until it comes back.
+		stopGnssYawFusion();
 	}
 }
 
-void Ekf::updateGnssYaw(const gnssYawSample &gnss_yaw_sample)
+void Ekf::updateGnssYaw(const gnssSample &gnss_sample)
 {
 	// calculate the observed yaw angle of antenna array, converting a from body to antenna yaw measurement
-	const float measured_hdg = wrap_pi(gnss_yaw_sample.yaw + gnss_yaw_sample.yaw_offset);
+	const float measured_hdg = wrap_pi(gnss_sample.yaw + gnss_sample.yaw_offset);
 
-	const float yaw_acc = PX4_ISFINITE(gnss_yaw_sample.yaw_acc) ? gnss_yaw_sample.yaw_acc : 0.f;
+	const float yaw_acc = PX4_ISFINITE(gnss_sample.yaw_acc) ? gnss_sample.yaw_acc : 0.f;
 	const float R_YAW = sq(fmaxf(yaw_acc, _params.gnss_heading_noise));
 
 	float heading_pred;
 	float heading_innov_var;
 
 	VectorState H;
-	sym::ComputeGnssYawPredInnovVarAndH(_state.vector(), P, gnss_yaw_sample.yaw_offset, R_YAW, FLT_EPSILON,
+	sym::ComputeGnssYawPredInnovVarAndH(_state.vector(), P, gnss_sample.yaw_offset, R_YAW, FLT_EPSILON,
 					    &heading_pred, &heading_innov_var, &H);
 
 	updateAidSourceStatus(_aid_src_gnss_yaw,
-			      gnss_yaw_sample.time_us,                      // sample timestamp
+			      gnss_sample.time_us,                          // sample timestamp
 			      measured_hdg,                                // observation
 			      R_YAW,                                       // observation variance
 			      wrap_pi(heading_pred - measured_hdg),        // innovation
@@ -229,7 +207,7 @@ void Ekf::fuseGnssYaw(float antenna_yaw_offset)
 
 	// calculate the Kalman gains
 	// only calculate gains for states we are using
-	VectorState Kfusion = computeKalmanGain(H, aid_src.innovation_variance);
+	VectorState Kfusion = P * H / aid_src.innovation_variance;
 
 	measurementUpdate(Kfusion, H, aid_src.observation_variance, aid_src.innovation);
 
@@ -251,7 +229,7 @@ bool Ekf::resetYawToGnss(const float gnss_yaw, const float gnss_yaw_offset)
 		return false;
 	}
 
-	// the sensors module has already rotated the GNSS yaw measurement from the baseline into the body frame
+	// GNSS yaw measurement is already compensated for antenna offset in the driver
 	const float measured_yaw = gnss_yaw;
 
 	// Take the variance updateGnssYaw() derived from this sample's reported accuracy, so the reset is no more confident

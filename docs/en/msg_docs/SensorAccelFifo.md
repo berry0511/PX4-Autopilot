@@ -13,7 +13,6 @@ pageClass: is-wide-page
 | <a id="fld_timestamp"></a>timestamp               | `uint64`    |              |            | time since system start (microseconds)                                    |
 | <a id="fld_timestamp_sample"></a>timestamp_sample | `uint64`    |              |            |
 | <a id="fld_device_id"></a>device_id               | `uint32`    |              |            | unique device ID for the sensor that does not change between power cycles |
-| <a id="fld_is_external"></a>is_external           | `bool`      |              |            | true if the sensor is not mounted on the flight controller board itself   |
 | <a id="fld_dt"></a>dt                             | `float32`   |              |            | delta time between samples (microseconds)                                 |
 | <a id="fld_scale"></a>scale                       | `float32`   |              |            | m/s^2 per count                                                           |
 | <a id="fld_samples"></a>samples                   | `uint8`     |              |            | number of valid samples                                                   |
@@ -32,7 +31,6 @@ uint64 timestamp          # time since system start (microseconds)
 uint64 timestamp_sample
 
 uint32 device_id          # unique device ID for the sensor that does not change between power cycles
-bool is_external          # true if the sensor is not mounted on the flight controller board itself
 
 float32 dt                # delta time between samples (microseconds)
 float32 scale             # m/s^2 per count

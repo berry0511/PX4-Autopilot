@@ -67,16 +67,12 @@ static constexpr int32_t DEFAULT_MISSION_CACHE_SIZE = 10;
 Mission::Mission(Navigator *navigator) :
 	MissionBase(navigator, DEFAULT_MISSION_CACHE_SIZE, vehicle_status_s::NAVIGATION_STATE_AUTO_MISSION)
 {
-	param_set_used(param_handle(px4::params::MIS_DIST_1WP));
-	param_set_used(param_handle(px4::params::MIS_TKO_LAND_REQ));
 }
 
 void
 Mission::on_inactive()
 {
 	_vehicle_status_sub.update();
-	_land_detected_sub.update();
-	recheckAfterHomeUpdateOnGround();
 
 	if (_need_mission_save && _vehicle_status_sub.get().arming_state != vehicle_status_s::ARMING_STATE_ARMED) {
 		save_mission_state();
@@ -90,146 +86,51 @@ Mission::on_activation()
 {
 	_need_mission_save = true;
 
-#if CONFIG_NAVIGATOR_FULL_MISSION_CACHE_SIZE > 0
-	// Without the join, Mission activates exactly as it does without the mission cache.
-	const bool route_join_enabled = routeJoinEnabled();
-
-	if (route_join_enabled) {
-		_global_pos_sub.update();
-		_vehicle_status_sub.update();
-		_land_detected_sub.update();
-		// Read an upload or a selection before the join: its own mission publish would replace them, as the
-		// mission topic keeps only its last message.
-		updateMavlinkMission();
-	}
-
-#endif // CONFIG_NAVIGATOR_FULL_MISSION_CACHE_SIZE
-
 	check_mission_valid(true);
-
-#if CONFIG_NAVIGATOR_FULL_MISSION_CACHE_SIZE > 0
-
-	if (route_join_enabled) {
-		// Restart before choosing where to join. MissionBase must not restart again after we pick a target.
-		checkMissionRestart();
-		_system_disarmed_while_inactive = false;
-		trySetRouteJoinOnActivation();
-	}
-
-#endif // CONFIG_NAVIGATOR_FULL_MISSION_CACHE_SIZE
 
 	MissionBase::on_activation();
 }
 
-void
-Mission::on_active()
-{
-	_vehicle_status_sub.update();
-	_land_detected_sub.update();
-	recheckAfterHomeUpdateOnGround();
-
-	MissionBase::on_active();
-}
-
-void
-Mission::recheckAfterHomeUpdateOnGround()
-{
-	// takeoff_time is cleared only at disarm, and the land detector reports the takeoff
-	// before Commander sets Home for it, so Home updates in flight keep the verdict.
-	const vehicle_status_s &status = _vehicle_status_sub.get();
-
-	// At takeoff Navigator sees 1. landed = false 2. the takeoff Home 3. takeoff_time in vehicle_status.
-	// landed covers the gap between 2 and 3, takeoff_time covers a landing (it stays set until disarm).
-	const bool on_ground_before_first_takeoff = (status.takeoff_time == 0) && _land_detected_sub.get().landed;
-
-	if ((status.arming_state == vehicle_status_s::ARMING_STATE_ARMED) && on_ground_before_first_takeoff
-	    && (_mission_check_state == MissionCheckState::Complete)
-	    && (_navigator->get_mission_result()->home_position_counter != _navigator->get_home_position()->update_count)) {
-		_mission_check_state = MissionCheckState::Unchecked;
-	}
-}
-
 
 bool
-Mission::set_current_mission_index(int32_t index, bool reset_jump_counters)
+Mission::set_current_mission_index(uint16_t index)
 {
-	if (!_navigator->get_mission_result()->valid || (_mission.count == 0)) {
-		return false;
+	if (index == _mission.current_seq) {
+		return true;
 	}
 
-	if ((index != -1) && ((index < 0) || (index >= _mission.count))) {
-		return false;
-	}
-
-	if ((index == -1) || (index == _mission.current_seq)) {
-		// Keep the current mission item unchanged.
-		if (reset_jump_counters) {
-#if CONFIG_NAVIGATOR_FULL_MISSION_CACHE_SIZE > 0
-			resetJoinRouteState();
-			_active_jump_anchor = {};
-#endif // CONFIG_NAVIGATOR_FULL_MISSION_CACHE_SIZE
-			resetMissionJumpCounter();
-
-			// A reset can bring a finished mission back to a resumable state (mirrors
-			// checkMissionRestart()'s use of the same assignment).
-			_is_current_planned_mission_item_valid = isMissionValid();
-
-			if (isActive()) {
-				update_mission();
-				set_mission_items();
-			}
+	if (_navigator->get_mission_result()->valid && (index < _mission.count)) {
+		if (goToItem(index, MissionTraversalType::FollowMissionControlFlow) != PX4_OK) {
+			// Keep the old mission index (it was not updated by the interface) and report back.
+			return false;
 		}
+
+		_is_current_planned_mission_item_valid = true;
+
+		// we start from the first item so can reset the cache
+		if (_mission.current_seq == 0) {
+			resetItemCache();
+		}
+
+		// update mission items if already in active mission
+		if (isActive()) {
+			// prevent following "previous - current" line
+			_navigator->reset_triplets();
+			update_mission();
+			set_mission_items();
+		}
+
+		// User has actively set new index, reset.
+		_inactivation_index = -1;
 
 		return true;
 	}
 
-	if (goToItem(index, MissionTraversalType::FollowMissionControlFlow) != PX4_OK) {
-		// Keep the old mission index (it was not updated by the interface) and report back.
-		return false;
-	}
-
-	if (reset_jump_counters) {
-		resetMissionJumpCounter();
-	}
-
-#if CONFIG_NAVIGATOR_FULL_MISSION_CACHE_SIZE > 0
-	// A new selection cancels the pending join and the current DO_JUMP leg.
-	resetJoinRouteState();
-	_active_jump_anchor = {};
-#endif // CONFIG_NAVIGATOR_FULL_MISSION_CACHE_SIZE
-
-	_is_current_planned_mission_item_valid = true;
-
-	// we start from the first item so can reset the cache
-	if (_mission.current_seq == 0) {
-		resetItemCache();
-	}
-
-	// update mission items if already in active mission
-	if (isActive()) {
-		// prevent following "previous - current" line
-		_navigator->reset_triplets();
-		update_mission();
-		set_mission_items();
-	}
-
-	// User has actively set new index, reset.
-	_inactivation_index = -1;
-
-	return true;
+	return false;
 }
 
 bool Mission::setNextMissionItem()
 {
-#if CONFIG_NAVIGATOR_FULL_MISSION_CACHE_SIZE > 0
-
-	// A reached position ends the jump edge. goToNextItem() records the next one.
-	if (mission_item_contains_position(_mission_item)) {
-		_active_jump_anchor = {};
-	}
-
-#endif // CONFIG_NAVIGATOR_FULL_MISSION_CACHE_SIZE
-
 	return (goToNextItem() == PX4_OK);
 }
 
@@ -297,12 +198,6 @@ void Mission::setActiveMissionItems()
 		}
 	}
 
-#if CONFIG_NAVIGATOR_FULL_MISSION_CACHE_SIZE > 0
-	// Swaps the loaded item for the branch-in waypoint, like handleTakeoff() for its climb. The join only loads position
-	// items, so it needs no position check, and it comes first so that a climb in place precedes the branch-in point.
-	handleJoinRoute(new_work_item_type, next_mission_items, num_found_items);
-#endif // CONFIG_NAVIGATOR_FULL_MISSION_CACHE_SIZE
-
 	if (mission_item_contains_position(_mission_item)) {
 
 		handleTakeoff(new_work_item_type, next_mission_items, num_found_items);
@@ -321,8 +216,7 @@ void Mission::setActiveMissionItems()
 						   _mission_item.nav_cmd == NAV_CMD_WAYPOINT;
 		const bool mc_landing_after_transition = _vehicle_status_sub.get().vehicle_type ==
 				vehicle_status_s::VEHICLE_TYPE_ROTARY_WING && _vehicle_status_sub.get().is_vtol &&
-				(new_work_item_type == WorkItemType::WORK_ITEM_TYPE_MOVE_TO_LAND ||
-				 new_work_item_type == WorkItemType::WORK_ITEM_TYPE_ALIGN_TO_LAND);
+				new_work_item_type == WorkItemType::WORK_ITEM_TYPE_MOVE_TO_LAND;
 
 		if (fw_on_mission_landing || mc_landing_after_transition) {
 			pos_sp_triplet->current.alt_acceptance_radius = FLT_MAX;
@@ -373,18 +267,36 @@ void Mission::setActiveMissionItems()
 		// Invalidate next waypoint to ensure vehicle holds position and doesn't try to track ahead
 		pos_sp_triplet->next.valid = false;
 
-	} else if (_mission_item.nav_cmd == NAV_CMD_DO_VTOL_TRANSITION) {
+	} else {
 		handleVtolTransition(new_work_item_type, next_mission_items, num_found_items);
 	}
 
-	updatePreviousSetpointIfChanged(current_setpoint_copy);
+	// Only set the previous position item if the current one really changed
+	if ((_work_item_type != WorkItemType::WORK_ITEM_TYPE_MOVE_TO_LAND) &&
+	    !position_setpoint_equal(&pos_sp_triplet->current, &current_setpoint_copy)) {
+		pos_sp_triplet->previous = current_setpoint_copy;
+	}
 
-	activateWorkItem(new_work_item_type);
+	issue_command(_mission_item);
+
+	/* set current work item type */
+	_work_item_type = new_work_item_type;
+
+	reset_mission_item_reached();
+
+	if (_mission_type == MissionType::MISSION_TYPE_MISSION) {
+		set_mission_result();
+	}
+
+	publish_navigator_mission_item(); // for logging
+	_navigator->set_position_setpoint_triplet_updated();
 }
 
 void Mission::handleTakeoff(WorkItemType &new_work_item_type, mission_item_s next_mission_items[],
 			    size_t &num_found_items)
 {
+	position_setpoint_triplet_s *pos_sp_triplet = _navigator->get_position_setpoint_triplet();
+
 	/* do climb before going to setpoint if needed and not already executing climb */
 	/* in fixed-wing this whole block will be ignored and a takeoff item is always propagated */
 	if (PX4_ISFINITE(_mission_init_climb_altitude_amsl) &&
@@ -402,7 +314,7 @@ void Mission::handleTakeoff(WorkItemType &new_work_item_type, mission_item_s nex
 		events::send<float>(events::ID("mission_climb_before_start"), events::Log::Info,
 				    "Climb to {1:.1m_v} above home", _mission_init_climb_altitude_amsl - _navigator->get_home_position()->alt);
 
-		if (_land_detected_sub.get().landed || !_navigator->mc_takeoff_completed()) {
+		if (_land_detected_sub.get().landed) {
 			_mission_item.nav_cmd = NAV_CMD_TAKEOFF;
 
 		} else {
@@ -413,7 +325,7 @@ void Mission::handleTakeoff(WorkItemType &new_work_item_type, mission_item_s nex
 		_mission_item.lon = _global_pos_sub.get().lon;
 		_mission_item.yaw = NAN; // FlightTaskAuto handles yaw directly
 		_mission_item.altitude = _mission_init_climb_altitude_amsl;
-		_mission_item.frame = navigator_mission_item_s::FRAME_GLOBAL;
+		_mission_item.altitude_is_relative = false;
 		_mission_item.autocontinue = true;
 		_mission_item.time_inside = 0.0f;
 
@@ -439,27 +351,51 @@ void Mission::handleTakeoff(WorkItemType &new_work_item_type, mission_item_s nex
 		_mission_item.yaw = NAN;
 	}
 
-	/* if we just did a normal takeoff, or a VTOL takeoff without transition after a quadchute, navigate to the actual waypoint now */
-	if ((_mission_item.nav_cmd == NAV_CMD_TAKEOFF
-	     || (_mission_item.nav_cmd == NAV_CMD_VTOL_TAKEOFF && _navigator->front_transition_inhibited()))
-	    && _work_item_type == WorkItemType::WORK_ITEM_TYPE_CLIMB) {
-
-		if (_mission_item.nav_cmd == NAV_CMD_VTOL_TAKEOFF) {
-			send_front_transition_skipped();
-		}
+	/* if we just did a normal takeoff navigate to the actual waypoint now */
+	if (_mission_item.nav_cmd == NAV_CMD_TAKEOFF &&
+	    _work_item_type == WorkItemType::WORK_ITEM_TYPE_CLIMB) {
 
 		_mission_item.nav_cmd = NAV_CMD_WAYPOINT;
 		/* ignore yaw here, otherwise it might yaw before heading_sp_update takes over */
 		_mission_item.yaw = NAN;
 	}
 
-	/* after the VTOL takeoff climb, turn towards the takeoff waypoint, then send the front transition */
+	/* if we just did a VTOL takeoff, prepare transition */
 	if (_mission_item.nav_cmd == NAV_CMD_VTOL_TAKEOFF &&
-	    (_work_item_type == WorkItemType::WORK_ITEM_TYPE_CLIMB
-	     || _work_item_type == WorkItemType::WORK_ITEM_TYPE_ALIGN_HEADING) &&
+	    _work_item_type == WorkItemType::WORK_ITEM_TYPE_CLIMB &&
 	    _vehicle_status_sub.get().vehicle_type == vehicle_status_s::VEHICLE_TYPE_ROTARY_WING &&
 	    !_land_detected_sub.get().landed) {
-		handleVtolTransition(new_work_item_type, next_mission_items, num_found_items);
+
+		/* set yaw setpoint to heading of VTOL_TAKEOFF wp against current position */
+		_mission_item.yaw = get_bearing_to_next_waypoint(
+					    _global_pos_sub.get().lat, _global_pos_sub.get().lon,
+					    _mission_item.lat, _mission_item.lon);
+
+		_mission_item.force_heading = true;
+
+		new_work_item_type = WorkItemType::WORK_ITEM_TYPE_ALIGN_HEADING;
+
+		/* set position setpoint to current while aligning */
+		_mission_item.lat = _global_pos_sub.get().lat;
+		_mission_item.lon = _global_pos_sub.get().lon;
+	}
+
+	/* heading is aligned now, prepare transition */
+	if (_mission_item.nav_cmd == NAV_CMD_VTOL_TAKEOFF &&
+	    _work_item_type == WorkItemType::WORK_ITEM_TYPE_ALIGN_HEADING &&
+	    _vehicle_status_sub.get().vehicle_type == vehicle_status_s::VEHICLE_TYPE_ROTARY_WING &&
+	    !_land_detected_sub.get().landed) {
+
+		/* check if the vtol_takeoff waypoint is on top of us */
+		if (do_need_move_to_takeoff()) {
+			new_work_item_type = WorkItemType::WORK_ITEM_TYPE_TRANSITION_AFTER_TAKEOFF;
+		}
+
+		set_vtol_transition_item(&_mission_item, vtol_vehicle_status_s::VEHICLE_VTOL_STATE_FW);
+		_mission_item.yaw = NAN;
+
+		// keep current setpoints (FW position controller generates wp to track during transition)
+		pos_sp_triplet->current.type = position_setpoint_s::SETPOINT_TYPE_POSITION;
 	}
 
 	/* takeoff completed and transitioned, move to takeoff wp as fixed wing */
@@ -478,54 +414,29 @@ void Mission::handleVtolTransition(WorkItemType &new_work_item_type, mission_ite
 {
 	position_setpoint_triplet_s *pos_sp_triplet = _navigator->get_position_setpoint_triplet();
 
-	// A VTOL takeoff turns towards its own waypoint, a DO_VTOL_TRANSITION item towards the next one.
-	// Once turned, the work item is ALIGN_HEADING and the reloaded item sends the transition.
-	const bool vtol_takeoff = _mission_item.nav_cmd == NAV_CMD_VTOL_TAKEOFF;
+	/* turn towards next waypoint before MC to FW transition */
+	if (_mission_item.nav_cmd == NAV_CMD_DO_VTOL_TRANSITION
+	    && _work_item_type == WorkItemType::WORK_ITEM_TYPE_DEFAULT
+	    && new_work_item_type == WorkItemType::WORK_ITEM_TYPE_DEFAULT
+	    && _vehicle_status_sub.get().vehicle_type == vehicle_status_s::VEHICLE_TYPE_ROTARY_WING
+	    && !_land_detected_sub.get().landed
+	    && (num_found_items > 0u)) {
 
-	if (_work_item_type != WorkItemType::WORK_ITEM_TYPE_ALIGN_HEADING) {
-		/* turn towards the waypoint before MC to FW transition, unless it is skipped after a quadchute */
-		if (_vehicle_status_sub.get().vehicle_type == vehicle_status_s::VEHICLE_TYPE_ROTARY_WING
-		    && !_land_detected_sub.get().landed
-		    && (vtol_takeoff || num_found_items > 0u)
-		    && !_navigator->front_transition_inhibited()) {
+		new_work_item_type = WorkItemType::WORK_ITEM_TYPE_ALIGN_HEADING;
 
-			new_work_item_type = WorkItemType::WORK_ITEM_TYPE_ALIGN_HEADING;
+		set_align_mission_item(&_mission_item, &next_mission_items[0u]);
 
-			if (vtol_takeoff) {
-				/* set yaw setpoint to heading of VTOL_TAKEOFF wp against current position */
-				_mission_item.yaw = get_bearing_to_next_waypoint(
-							    _global_pos_sub.get().lat, _global_pos_sub.get().lon,
-							    _mission_item.lat, _mission_item.lon);
+		/* set position setpoint to target during the transition */
+		mission_item_to_position_setpoint(next_mission_items[0u], &pos_sp_triplet->current);
+	}
 
-				_mission_item.force_heading = true;
+	/* yaw is aligned now */
+	if (_work_item_type == WorkItemType::WORK_ITEM_TYPE_ALIGN_HEADING &&
+	    new_work_item_type == WorkItemType::WORK_ITEM_TYPE_DEFAULT) {
 
-				/* set position setpoint to current while aligning */
-				_mission_item.lat = _global_pos_sub.get().lat;
-				_mission_item.lon = _global_pos_sub.get().lon;
+		new_work_item_type = WorkItemType::WORK_ITEM_TYPE_DEFAULT;
 
-			} else {
-				set_align_mission_item(&_mission_item, &next_mission_items[0u]);
-
-				/* hold position and align heading towards the next waypoint */
-				mission_item_to_position_setpoint(_mission_item, &pos_sp_triplet->current);
-			}
-		}
-
-	} else {
-		/* heading is aligned now, prepare transition */
-		if (vtol_takeoff) {
-			/* check if the vtol_takeoff waypoint is on top of us */
-			if (do_need_move_to_takeoff()) {
-				new_work_item_type = WorkItemType::WORK_ITEM_TYPE_TRANSITION_AFTER_TAKEOFF;
-			}
-
-			set_vtol_transition_item(&_mission_item, vtol_vehicle_status_s::VEHICLE_VTOL_STATE_FW);
-			_mission_item.yaw = NAN;
-
-		} else {
-			pos_sp_triplet->previous = pos_sp_triplet->current;
-		}
-
+		pos_sp_triplet->previous = pos_sp_triplet->current;
 		// keep current setpoints (FW position controller generates wp to track during transition)
 		pos_sp_triplet->current.type = position_setpoint_s::SETPOINT_TYPE_POSITION;
 	}

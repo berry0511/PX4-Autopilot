@@ -48,14 +48,10 @@ AerotennaULanding::AerotennaULanding(const char *port, uint8_t rotation) :
 	device::Device::DeviceId device_id;
 	device_id.devid_s.bus_type = device::Device::DeviceBusType_SERIAL;
 
-	const size_t port_len = strlen(_port);
+	uint8_t bus_num = atoi(&_port[strlen(_port) - 1]); // Assuming '/dev/ttySx'
 
-	if (port_len > 0) {
-		uint8_t bus_num = atoi(&_port[port_len - 1]); // Assuming '/dev/ttySx'
-
-		if (bus_num < 10) {
-			device_id.devid_s.bus = bus_num;
-		}
+	if (bus_num < 10) {
+		device_id.devid_s.bus = bus_num;
 	}
 
 	_px4_rangefinder.set_device_id(device_id.devid);
