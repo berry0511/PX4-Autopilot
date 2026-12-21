@@ -43,7 +43,7 @@ public:
 		perf_free(_invalid_nav);
 	}
 
-	static int spawn(int argc, char **argv)
+	static int spawn(int argc, char **)
 	{
 		float height{};
 		const char *model = std::getenv("PX4_SIM_MODEL");
@@ -496,11 +496,11 @@ private:
 #if defined(KTY_SITL_RECEIPTS)
 	uint32_t _receipt_sequence{};
 #endif
-	perf_counter_t _receipt_errors{perf_alloc(PC_COUNT, "shadow receipt errors")};
+	perf_counter_t _receipt_errors{perf_alloc(PC_COUNT, "kty receipt errors")};
 	uORB::Subscription _history{ORB_ID(kty_control_history)};
-	perf_counter_t _split{perf_alloc(PC_COUNT, "shadow split reads")};
-	perf_counter_t _historical{perf_alloc(PC_COUNT, "shadow history")};
-	perf_counter_t _missed{perf_alloc(PC_COUNT, "shadow missed allocations")};
+	perf_counter_t _split{perf_alloc(PC_COUNT, "kty split reads")};
+	perf_counter_t _historical{perf_alloc(PC_COUNT, "kty history")};
+	perf_counter_t _missed{perf_alloc(PC_COUNT, "kty missed allocations")};
 	uORB::Subscription _imu{ORB_ID(vehicle_imu)};
 	vehicle_imu_s _last{};
 	uint8_t _epoch{};
@@ -510,10 +510,10 @@ private:
 	perf_counter_t _ground{perf_alloc(PC_COUNT, "state ground")};
 	perf_counter_t _air{perf_alloc(PC_COUNT, "state airborne")};
 	perf_counter_t _invalid_nav{perf_alloc(PC_COUNT, "nav invalid")};
-	perf_counter_t _ticks{perf_alloc(PC_COUNT, "shadow ticks")};
-	perf_counter_t _allocations{perf_alloc(PC_COUNT, "shadow allocations")};
-	perf_counter_t _rejects{perf_alloc(PC_COUNT, "shadow rejects")};
-	perf_counter_t _breaks{perf_alloc(PC_COUNT, "shadow breaks")};
+	perf_counter_t _ticks{perf_alloc(PC_COUNT, "kty ticks")};
+	perf_counter_t _allocations{perf_alloc(PC_COUNT, "kty allocations")};
+	perf_counter_t _rejects{perf_alloc(PC_COUNT, "kty rejects")};
+	perf_counter_t _breaks{perf_alloc(PC_COUNT, "kty breaks")};
 };
 
 ModuleBase::Descriptor KtyControl::desc{spawn, unknown, usage};

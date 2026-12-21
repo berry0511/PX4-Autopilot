@@ -175,7 +175,7 @@ KtyFlightState supplies the MAX post-allocation airborne flag at the next
 GPS read. It only changes retention of an already valid standard receiver
 (3500 to 15000 mm inclusive; drv_GPS1_Ublox.cpp:498–505 and
 Ctrl_Attitude.cpp:559–563). No mobile or acquisition changes. Only live
-STOP allocations publish a nonzero sample; interrupts publish zero.
+Control samples publish a nonzero sample; interrupts publish zero.
 Missing, out-of-epoch, future or older than one allocation period (2500 us)
 defaults to ground. These are transport guards, not MAX tuning parameters.
 This numerical state grants no authority and does not replace land_detector.
@@ -380,54 +380,7 @@ acquisition. No flight-state substitution, RTK, true north guarantee or
 vehicle publication. The native bridge remains unmodified.
 
 ### Commander integration probe (SITL only)
-In the gz_x500 PX4_KTY_X500_STOP=1 profile, manually start kty_estimator
-with -v instead of -g. It uses the same native simulated GNSS path and
-mirrors each estimator message to its vehicle counterpart with no retiming,
-selector or second estimator. Only -v advertises vehicle outputs.
-STOP does not authorize heading. Both -v SITL profiles report
-horizontal error estimates in eph and evh. Add the measured horizontal
-disagreement to the noisy receiver accuracy. Extrapolate the selected fix at
-constant velocity to the IMU timestamp and include speed accuracy times the
-absolute time difference in eph. Reject ages over 250 ms, wrong epochs,
-nonzero lever arms and invalid sources. This is a diagnostic proxy, not a
-calibrated state standard deviation or a MAX gain. It is not qualified for hardware flight. Vertical uncertainty stays unknown.
-Commander checks the actual messages; horizontal validity in KTY does not
-imply passing Commander accuracy checks. The STOP profile forces all ESC outputs
-to zero and is not for arming or flight. The heading propagation cap remains
-a diagnostic policy, not a verified flight timeout.
-
-SITL logs an IMU epoch change after tilt alignment. Sample times, gyro
-integration interval and age are in microseconds; generation is the local
-uORB subscriber cursor, not a hardware sequence. The compact fields are
-old:new sample, g old:new generation, d interval, a age, p pending and
-c gyro/accel calibration change bits. A pending restart can
-originate on a previous tick, so the new sample alone cannot explain it.
-The guard and reset path are unchanged. No extra board logging.
-
-Only gz_x500 STOP with -v uses kty_imu, a 16-deep native uORB queue
-of complete integrated vehicle_imu samples from VehicleIMU instance 0.
-The platform topic must remain latest-only for control and other readers.
-A subscriber-side ring cannot recover samples already overwritten before
-its work item runs. No alternative IMU or fallback; selected IDs must match.
-At most 16 samples are processed per dispatch. Producer sequence or uORB
-generation loss still starts a new epoch. Backlog advances the estimator
-with prior aiding data; it neither pulls newer GPS/mag reports nor sends
-historical states to control. Only a drained sample at most 2500 us old
-may be published. This improves estimator continuity, not control timing:
-the controller still rejects skipped cycles, stale data or IMU mismatch.
-The 20 ms storage at 800 Hz is not a new actuator lease.
-
-During -v catch-up the navigation bookkeeping and derivatives run at
-sample cadence. The suppressed ticks within 2500 us are available only
-on a private numerical history topic, never on public navigation or the
-live controller callback. See kty_control/README.md for the STOP-only
-history consumer. This does not restore any elapsed actuator deadline.
-
-
-The separate gz_x500 FLIGHT profile also uses -v. It additionally requires
-active slot 0 magnetic selection, magnetic initialization and a sample no
-older than 250 ms for heading_good_for_control. This indicates relative
-heading support in this simulation, not true north or a verified timeout.
-KTY control and ESC gates both require it. No ground truth enters either
-path. The horizontal accuracy proxy is exercised by SITL Commander; this
-is not a calibrated estimator covariance or evidence for real flight.
+KTY SITL startup selects -v with the native gz_x500 model. The estimator
+uses primary kty_imu history, the simulation sensor data and heading checks;
+the legacy STOP/FLIGHT switches are not read. Historical replay samples
+are not live vehicle publications. See the KTY startup README.
