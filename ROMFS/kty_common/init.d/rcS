@@ -340,21 +340,22 @@ then
 	battery_status start
 fi
 
+set KTY_PLATFORM yes
 if ! sensors start
 then
 	echo "ERROR [kty] sensor startup failed"
-	exit 1
+	set KTY_PLATFORM no
 fi
 
 if ! rc_update start
 then
 	echo "ERROR [kty] RC update startup failed"
-	exit 1
+	set KTY_PLATFORM no
 fi
 if ! manual_control start
 then
 	echo "ERROR [kty] manual control startup failed"
-	exit 1
+	set KTY_PLATFORM no
 fi
 
 # Start camera trigger, capture and PPS before pwm_out as they might access
@@ -389,19 +390,25 @@ fi
 if ! commander start
 then
 	echo "ERROR [kty] commander startup failed"
-	exit 1
+	set KTY_PLATFORM no
 fi
 
 set KTY_DRIVE no
-if param greater -s PASSTHRU_EN 0
+if param compare SYS_HITL 0
 then
-	param set PASSTHRU_EN 0
-else
-	if dshot start
+	if param greater -s PASSTHRU_EN 0
 	then
-		set KTY_DRIVE yes
+		param set PASSTHRU_EN 0
+	else
+		if [ $KTY_PLATFORM = yes ]
+		then
+			if dshot start
+			then
+				set KTY_DRIVE yes
+			fi
+			pwm_out start
+		fi
 	fi
-	pwm_out start
 fi
 
 #
@@ -419,21 +426,24 @@ fi
 
 #
 # Unconfigured boards retain serial/USB access but have no KTY controller.
+set KTY_STARTED no
 if [ $KTY_DRIVE = yes -a $VEHICLE_TYPE = mc ]
 then
 	if param compare SYS_AUTOSTART 4001
 	then
-		if param compare SYS_HITL 0
-		then
-			set KTY_EST_ARGS -b
-			set KTY_CTRL_ARGS ""
-			. ${R}etc/init.d/rc.kty_apps
-		fi
+		set KTY_EST_ARGS -b
+		. ${R}etc/init.d/rc.kty_apps
+		unset KTY_EST_ARGS
 	fi
 fi
+if [ $KTY_STARTED != yes ]
+then
+	echo "ERROR [kty] maintenance only: check board, DShot, airframe and module startup"
+	set STARTUP_TUNE 2
+fi
+unset KTY_PLATFORM
 unset KTY_DRIVE
-unset KTY_EST_ARGS
-unset KTY_CTRL_ARGS
+unset KTY_STARTED
 
 #
 # Optional board mavlink streams: rc.board_mavlink

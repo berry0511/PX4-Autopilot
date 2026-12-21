@@ -208,6 +208,7 @@ commander start || exit 1
 pwm_out_sim start -m sim || exit 1
 
 . "${R}etc/init.d/rc.kty_apps"
+[ "$KTY_STARTED" = yes ] || exit 1
 
 navigator start
 

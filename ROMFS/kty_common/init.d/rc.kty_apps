@@ -1,20 +1,33 @@
 #!/bin/sh
-# Both platforms. Start the only controller last. Never source rc.mc_apps.
-if ! kty_estimator start $KTY_EST_ARGS
+# Shared by NSH and POSIX. With set +e, gate each step explicitly; NSH
+# neither accepts "exit 1" nor reliably drops empty positional arguments.
+set KTY_STARTED no
+if kty_estimator start $KTY_EST_ARGS
 then
+	if land_detector start multicopter
+	then
+		if [ "$KTY_EST_ARGS" = "-b" ]
+		then
+			if kty_control start
+			then
+				set KTY_STARTED yes
+			fi
+		else
+			if kty_control start $KTY_CTRL_ARGS
+			then
+				set KTY_STARTED yes
+			fi
+		fi
+	else
+		echo "ERROR [kty] land detector startup failed"
+	fi
+else
 	echo "ERROR [kty] estimator startup failed"
-	exit 1
 fi
 
-if ! land_detector start multicopter
+if [ "$KTY_STARTED" = yes ]
 then
-	echo "ERROR [kty] land detector startup failed"
-	exit 1
+	echo "INFO [kty] applications started"
+else
+	echo "ERROR [kty] flight stack unavailable"
 fi
-
-if ! kty_control start $KTY_CTRL_ARGS
-then
-	echo "ERROR [kty] controller startup failed"
-	exit 1
-fi
-echo "INFO [kty] applications started"
