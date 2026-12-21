@@ -36,7 +36,7 @@ def inspect(path):
              "vehicle_local_position", "debug_array", "vehicle_status", "vehicle_imu"]
     u = ULog(path, message_name_filter_list=names)
     result = {"ulog_dropouts": len(u.dropouts), "parameters": {
-        k: u.initial_parameters.get(k) for k in ("GPS_1_PROTOCOL", "SER_GPS1_BAUD", "KTY_PVT_STD_ID",
+        k: u.initial_parameters.get(k) for k in ("KTY_N10_CFG", "GPS_1_CONFIG", "SER_GPS1_BAUD", "KTY_PVT_STD_ID",
                                                 "SDLOG_MODE", "GPS_DUMP_COMM", "IMU_INTEG_RATE")}}
     raw = bytearray()
     rows = []

@@ -419,11 +419,13 @@ endif()
 #=============================================================================
 # message, and airframe generation
 #
-if(CONFIG_MODULES_KTY_ESTIMATOR)
+if(CONFIG_MODULES_KTY_ESTIMATOR OR CONFIG_DRIVERS_GNSS_KTY_N10)
 	if(NOT EXTERNAL_MODULES_LOCATION STREQUAL "" AND NOT EXTERNAL_MODULES_LOCATION STREQUAL "${PX4_SOURCE_DIR}/KTY")
 		message(FATAL_ERROR "KTY requires its own external message directory")
 	endif()
 	set(EXTERNAL_MODULES_LOCATION "${PX4_SOURCE_DIR}/KTY")
+endif()
+if(CONFIG_MODULES_KTY_ESTIMATOR)
 	option(KTY_SITL_RECEIPTS "Include diagnostic estimator/control input receipts (SITL only)" OFF)
 	if(KTY_SITL_RECEIPTS)
 		if(NOT PX4_BOARD STREQUAL "px4_sitl")

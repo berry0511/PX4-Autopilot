@@ -5,15 +5,32 @@
 
 namespace kty
 {
-// N10 passive RX. The verified AC 62 / 01 07 / 92 format shares the packed
-// PVT payload, not UBX framing, configuration, time sync or RTK semantics.
+// N10 AC 62, class 01/07. Little-endian wire offsets, not a GPSDrivers type.
+struct N10Pvt {
+	uint32_t iTOW;
+	uint8_t time_fields[16];
+	uint8_t fixType, flags, reserved1, numSV;
+	int32_t lon, lat, height, hMSL;
+	uint32_t hAcc, vAcc;
+	int32_t velN, velE, velD, gSpeed, headMot;
+	uint32_t sAcc, headAcc;
+	uint16_t pDOP, reserved2;
+	uint8_t tail[12];
+};
+
+static_assert(__BYTE_ORDER__ == __ORDER_LITTLE_ENDIAN__, "N10 needs little-endian decoding");
+static_assert(sizeof(N10Pvt) == 92, "N10 PVT layout");
+
 class N10Parser
 {
 public:
-	template<class Packet>
-	bool push(uint8_t byte, Packet &p)
+	// Start the deadline on first bytes, including a partial first frame.
+	// Noise and rejected timestamps must not extend the session.
+	void beginBatch(uint64_t now) { if (!_since) { _since = now; } }
+	bool timedOut(uint64_t now) const { return _since && now - _since >= 500000; }
+
+	bool push(uint8_t byte, N10Pvt &p)
 	{
-		static_assert(sizeof(Packet) == 92, "N10 PVT layout");
 		_buf[_n++] = byte;
 
 		// Retain a possible next frame inside a truncated or corrupt one.
@@ -44,8 +61,8 @@ public:
 		return false;
 	}
 
-	template<class Packet, class Report>
-	bool report(const Packet &p, uint64_t now, Report &g)
+	template<class Report>
+	bool report(const N10Pvt &p, uint64_t now, Report &g)
 	{
 		constexpr uint32_t week = 604800000;
 
@@ -56,6 +73,7 @@ public:
 			if (!delta || delta >= week / 2) { return false; }
 		}
 
+		_since = now;
 		_seen = true;
 		_tow = p.iTOW;
 		g = {};
@@ -89,10 +107,32 @@ public:
 		return true;
 	}
 
+	// Preserve the integer observations, but do not let a rejected fix
+	// qualify on the KTY path. The byte dump retains the original flags.
+	template<class Raw>
+	static void observation(const N10Pvt &p, bool valid, Raw &raw)
+	{
+		raw.itow_ms = p.iTOW;
+		raw.latitude_e7 = p.lat;
+		raw.longitude_e7 = p.lon;
+		raw.altitude_msl_mm = p.hMSL;
+		raw.velocity_ned_mm_s[0] = p.velN;
+		raw.velocity_ned_mm_s[1] = p.velE;
+		raw.velocity_ned_mm_s[2] = p.velD;
+		raw.h_acc_mm = p.hAcc;
+		raw.v_acc_mm = p.vAcc;
+		raw.s_acc_mm_s = p.sAcc;
+		raw.fix_type = valid ? p.fixType : 0;
+		raw.flags = valid ? p.flags : 0;
+		raw.num_sv = p.numSV;
+		raw.has_pvt = true;
+	}
+
 private:
 	uint8_t _buf[100]{};
 	unsigned _n{};
 	uint32_t _tow{};
+	uint64_t _since{};
 	bool _seen{};
 };
 }

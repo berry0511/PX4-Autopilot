@@ -104,4 +104,26 @@ int main()
 	p.longitude_e7 = 1800000001;
 	feed(16000000);
 	assert(!s.state.last && !s.local.initialized);
+
+	// A rejected N10 fix must not seed altitude or inject sentinel velocity.
+	p = Packet{};
+	p.receiver_epoch = 17000000;
+	p.fix_type = p.flags = 0;
+	p.altitude_msl_mm = INT32_MIN;
+	p.velocity_ned_mm_s[2] = INT32_MIN;
+	p.v_acc_mm = 200;
+	feed(17000000);
+	assert(!s.state.seeded && !s.state.last && !s.result.available);
+	p.fix_type = 3;
+	p.flags = 1;
+	p.altitude_msl_mm = 45320;
+	p.velocity_ned_mm_s[2] = 0;
+	feed(17200000);
+	feed(19200000);
+	feed(20400000);
+	assert(s.result.available && s.result.xyz && s.result.alt == 4532.);
+	p.fix_type = p.flags = 0;
+	p.velocity_ned_mm_s[2] = INT32_MIN;
+	feed(20600000);
+	assert(!s.state.seeded && !s.state.last && !s.result.available);
 }

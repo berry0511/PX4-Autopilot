@@ -1,8 +1,6 @@
 #include "AidedTilt.hpp"
 #include "MagneticInputs.hpp"
-#include "DaoTrack.hpp"
 #include "HeadingFrames.hpp"
-#include "DaoInput.hpp"
 #include "PvtInput.hpp"
 #include "PvtLever.hpp"
 #include "PositionTrack.hpp"
@@ -25,7 +23,6 @@
 #endif
 #include "PositionSelection.hpp"
 #include <uORB/topics/kty_gnss_pvt.h>
-#include <uORB/topics/kty_gnss_baseline.h>
 #include "TrackingDifferentiator.hpp"
 #include "GyroHistory.hpp"
 #include "HeadingSelection.hpp"
@@ -142,16 +139,15 @@ public:
 			instance->_mag_count = mode == 1 ? 1 : 4;
 
 			if (history) {
-				if (!instance->configureDao() || !instance->configurePvt()) {
-					PX4_ERR("invalid PVT/DAO binding or geometry");
+				if (!instance->configurePvt()) {
+					PX4_ERR("invalid N10 PVT binding or geometry");
 					delete instance;
 					return PX4_ERROR;
 				}
 
 #if defined(CONFIG_ARCH_BOARD_PX4_SITL)
 				if (gazebo) {
-					if (instance->_positions[0].device || instance->_positions[1].device ||
-					    instance->_dao[0].device || instance->_dao[1].device || instance->_arms[0].configured()) {
+					if (instance->_positions[0].device || instance->_arms[0].configured()) {
 						PX4_ERR("Gazebo requires unbound receivers and zero standard lever arm");
 						delete instance;
 						return PX4_ERROR;
@@ -173,7 +169,7 @@ public:
 				}
 
 #endif
-				if (instance->_positions[0].device || instance->_positions[1].device
+				if (instance->_positions[0].device
 #if defined(CONFIG_ARCH_BOARD_MICOAIR_H743_V2)
 				    || output
 #endif
@@ -302,7 +298,7 @@ public:
 	{
 		PRINT_MODULE_USAGE_NAME("kty_estimator", "estimator");
 		PRINT_MODULE_USAGE_COMMAND("start");
-		PRINT_MODULE_USAGE_PARAM_FLAG('d', "Probe PVT, DAO and gyro history", true);
+		PRINT_MODULE_USAGE_PARAM_FLAG('d', "Probe PVT and gyro history", true);
 #if defined(CONFIG_ARCH_BOARD_MICOAIR_H743_V2)
 		PRINT_MODULE_USAGE_PARAM_FLAG('b', "H743 bench: publish KTY navigation; no actuator authority", true);
 #endif
@@ -319,8 +315,6 @@ public:
 	static int unknown(int, char **) { usage(nullptr); return PX4_ERROR; }
 
 private:
-	kty::DaoInput _dao[2]{};
-	kty::DaoTrack _tracks[2]{};
 	kty::HeadingFrames _frames{};
 	px4::atomic<unsigned> _queue_gap{0}, _raw_gap{0}, _time_gap{0}, _cal_change{0}, _source_change{0}, _other{0};
 	px4::atomic<int> _slot{-1};
@@ -329,7 +323,7 @@ private:
 	static constexpr bool buffered() { return true; }
 #endif
 
-	// One shared correction for the calibrated magnetometer and both UBX receivers.
+	// Heading comes from calibrated magnetic inputs only.
 	void trackHeading([[maybe_unused]] uint64_t sample, double dt)
 	{
 		kty::HeadingSelection::Source sources[kty::HeadingSelection::count]{};
@@ -387,24 +381,8 @@ private:
 			return;
 		}
 
-		const auto correction = _frames.correction * _alignment;
-
-		for (int i = 0; _history && i < 2; ++i) {
-			if (!_dao[i].device) {
-				continue;
-			}
-
-			auto &track = _tracks[i];
-
-			if (track.step(_dao[i], *_history, correction, dt, 1.e6 / _last_gyro_dt_us, _mag_gain, _epoch)) {
-				const int id = kty::HeadingSelection::first_dao + i;
-				sources[id] = {track.score, track.angle};
-				mask |= 1u << id;
-			}
-		}
-
 		const bool slam[2]{};
-		kty::TrackingDifferentiator *td[2]{&_tracks[0].td, &_tracks[1].td};
+		kty::TrackingDifferentiator *td[2]{}; // Magnetic inputs only; no baseline slots in mask.
 #if defined(CONFIG_ARCH_BOARD_PX4_SITL)
 		const int prior = _frames.selection.selected;
 		const bool connected = _frames.dao_connected;
@@ -425,34 +403,6 @@ private:
 #endif
 	}
 
-	uORB::Subscription _baseline[2]{
-		{ORB_ID(kty_gnss_baseline), 0}, {ORB_ID(kty_gnss_baseline), 1}
-	};
-
-	bool configureDao()
-	{
-		if (param_get(param_find("KTY_DAO1_ID"), &_dao[0].device) != PX4_OK ||
-		    param_get(param_find("KTY_DAO1_X"), &_dao[0].forward) != PX4_OK ||
-		    param_get(param_find("KTY_DAO1_Y"), &_dao[0].left) != PX4_OK ||
-		    param_get(param_find("KTY_DAO1_Z"), &_dao[0].up) != PX4_OK ||
-		    param_get(param_find("KTY_DAO1_DLY"), &_dao[0].delay) != PX4_OK ||
-		    param_get(param_find("KTY_DAO2_ID"), &_dao[1].device) != PX4_OK ||
-		    param_get(param_find("KTY_DAO2_X"), &_dao[1].forward) != PX4_OK ||
-		    param_get(param_find("KTY_DAO2_Y"), &_dao[1].left) != PX4_OK ||
-		    param_get(param_find("KTY_DAO2_Z"), &_dao[1].up) != PX4_OK ||
-		    param_get(param_find("KTY_DAO2_DLY"), &_dao[1].delay) != PX4_OK) {
-			return false;
-		}
-
-		for (const auto &slot : _dao) {
-			if (slot.device && !slot.configured()) {
-				return false;
-			}
-		}
-
-		return !_dao[0].device || _dao[0].device != _dao[1].device;
-	}
-
 	kty::AccMidHistory *_mid{};
 	kty::PositionSelection _position_selection{};
 	bool _selected_latched{};
@@ -460,31 +410,16 @@ private:
 	kty::PositionTrack _position_tracks[2]{};
 	kty::PvtLever _arms[2]{};
 	kty::PvtInput _positions[2]{};
-	uORB::Subscription _pvt[2]{
-		{ORB_ID(kty_gnss_pvt), 0}, {ORB_ID(kty_gnss_pvt), 1}
-	};
+	uORB::Subscription _pvt{ORB_ID(kty_gnss_pvt)};
 
 	bool configurePvt()
 	{
 		auto &normal = _positions[0].device;
-		auto &mobile = _positions[1].device;
 		const bool ok = param_get(param_find("KTY_PVT_STD_ID"), &normal) == PX4_OK
-		       && param_get(param_find("KTY_PVT_MOB_ID"), &mobile) == PX4_OK
 		       && param_get(param_find("KTY_PVT_STD_X"), &_arms[0].forward) == PX4_OK
 		       && param_get(param_find("KTY_PVT_STD_Y"), &_arms[0].left) == PX4_OK
 		       && param_get(param_find("KTY_PVT_STD_Z"), &_arms[0].up) == PX4_OK
-		       && param_get(param_find("KTY_PVT_MOB_X"), &_arms[1].forward) == PX4_OK
-		       && param_get(param_find("KTY_PVT_MOB_Y"), &_arms[1].left) == PX4_OK
-		       && param_get(param_find("KTY_PVT_MOB_Z"), &_arms[1].up) == PX4_OK
-		       && normal >= 0 && mobile >= 0 && (!normal || normal != mobile);
-
-		for (auto &position : _positions) {
-			for (const auto &dao : _dao) {
-				if (dao.device && dao.device == position.device) {
-					position.delay = dao.delay;
-				}
-			}
-		}
+		       && normal >= 0;
 
 		for (const auto &arm : _arms) {
 			if (!PX4_ISFINITE(arm.forward) || !PX4_ISFINITE(arm.left) || !PX4_ISFINITE(arm.up)) {
@@ -605,58 +540,49 @@ private:
 		}
 
 #endif
-		for (auto &sub : _pvt) {
+		auto &slot = _positions[0];
+		auto &arm = _arms[0];
+		auto &track = _position_tracks[0];
+
+		for (unsigned i = 0; i < kty_gnss_pvt_s::ORB_QUEUE_LENGTH; ++i) {
+			const auto generation = _pvt.get_last_generation();
 			kty_gnss_pvt_s packet{};
 
-			for (unsigned i = 0; i < kty_gnss_pvt_s::ORB_QUEUE_LENGTH; ++i) {
-				const auto generation = sub.get_last_generation();
+			if (!_pvt.update(&packet)) {
+				break;
+			}
 
-				if (!sub.update(&packet)) {
-					break;
-				}
+			if (!slot.device || packet.device_id != static_cast<uint32_t>(slot.device)) {
+				continue;
+			}
 
-				const auto now = hrt_absolute_time();
-
-				for (unsigned j = 0; j < 2; ++j) {
-					auto &slot = _positions[j];
-
-					if (!slot.device || packet.device_id != static_cast<uint32_t>(slot.device)) {
-						continue;
-					}
-
-					const auto prior = slot.state.last;
-					// Ground-only diagnostic until the MAX flight state is available.
-					slot.observe(packet, now, _epoch, j == 1, false);
+			const bool gap = _pvt.get_last_generation() != generation + 1u;
+			const auto prior = slot.state.last;
+			// Single standard receiver; keep the existing ground accuracy limits.
+			slot.observe(packet, hrt_absolute_time(), _epoch, false, false);
 #if defined(CONFIG_ARCH_BOARD_MICOAIR_H743_V2)
-					if (slot.state.last != prior && slot.state.last == packet.timestamp) {
-						_accuracy[j][0] = static_cast<float>(packet.h_acc_mm) * .001f;
-						_accuracy[j][1] = static_cast<float>(packet.s_acc_mm_s) * .001f;
-					}
+			if (slot.state.last != prior && slot.state.last == packet.timestamp) {
+				_accuracy[0][0] = static_cast<float>(packet.h_acc_mm) * .001f;
+				_accuracy[0][1] = static_cast<float>(packet.s_acc_mm_s) * .001f;
+			}
 #endif
 
-					if (!slot.result.available || sub.get_last_generation() != generation + 1u ||
-					    (_position_tracks[j].epoch && _position_tracks[j].xyz != slot.result.xyz)) {
-						_position_tracks[j] = {};
-					}
+			if (!slot.result.available || gap || (track.epoch && track.xyz != slot.result.xyz)) {
+				track = {};
+			}
 
-					if (!slot.state.last || _initialization != tilt_aligned ||
-					    (!_frames.magnetic_seeded && !_frames.dao_connected)) {
-						_arms[j].clear();
+			if (!slot.state.last || _initialization != tilt_aligned || !_frames.magnetic_seeded) {
+				arm.clear();
 
-					} else if (_arms[j].configured() && prior != slot.state.last) {
-						_arms[j].update(slot, *_history, _frames.attitude(_alignment),
-								_last.timestamp_sample, sub.get_last_generation() != generation + 1u);
-					}
-				}
+			} else if (arm.configured() && prior != slot.state.last) {
+				arm.update(slot, *_history, _frames.attitude(_alignment), _last.timestamp_sample, gap);
 			}
 		}
 
-		for (unsigned j = 0; j < 2; ++j) {
-			_positions[j].expire(hrt_absolute_time());
+		slot.expire(hrt_absolute_time());
 
-			if (!_positions[j].state.last) {
-				_arms[j].clear();
-			}
+		if (!slot.state.last) {
+			arm.clear();
 		}
 	}
 
@@ -685,23 +611,6 @@ private:
 			if (track.epoch) {
 				track.health.update(*_mid, track.delay, track.td.value, sample - track.started, dt);
 			}
-		}
-	}
-
-	void updateDao()
-	{
-		for (auto &sub : _baseline) {
-			kty_gnss_baseline_s packet{};
-
-			if (sub.update(&packet)) {
-				for (auto &slot : _dao) {
-					slot.observe(packet, hrt_absolute_time(), _epoch);
-				}
-			}
-		}
-
-		for (auto &slot : _dao) {
-			slot.expire(hrt_absolute_time());
 		}
 	}
 
@@ -897,15 +806,6 @@ private:
 				for (auto &slot : _positions) {
 					slot.resetTracking();
 				}
-
-				for (auto &track : _tracks) {
-					track = {};
-				}
-
-				for (auto &slot : _dao) {
-					slot.available = false;
-					slot.stamp = slot.good = slot.pvt = 0;
-				}
 			}
 
 			_q = matrix::Quatf{};
@@ -941,10 +841,6 @@ private:
 
 				if (_mid) {
 					updatePvt();
-				}
-
-				if (_dao[0].device || _dao[1].device) {
-					updateDao();
 				}
 			}
 		}
@@ -1617,20 +1513,6 @@ private:
 								 (int)slot.device, slot.local.east, slot.local.north, slot.local.up,
 								 slot.local.interval, slot.targetDelay());
 						}
-					}
-				}
-
-				for (const auto &slot : _dao) {
-					if (slot.device) {
-						const auto *fixed = _history->lookup(slot.delay, 1.e6 / _last_gyro_dt_us);
-						const auto *paired = _history->atReceipt(slot.stamp, slot.delay);
-						PX4_INFO("DAO %d valid %d ENU %.0f %.0f %.0f history %d", (int)slot.device,
-							 (int)slot.available, slot.east_cm, slot.north_cm, slot.up_cm,
-							 (int)(fixed != nullptr));
-						PX4_INFO("DAO time %d pvt %llu rel %llu fixed %llu paired %llu", (int)slot.device,
-							 (unsigned long long)slot.pvt, (unsigned long long)slot.stamp,
-							 (unsigned long long)(fixed ? fixed->time_us : 0),
-							 (unsigned long long)(paired ? paired->time_us : 0));
 					}
 				}
 

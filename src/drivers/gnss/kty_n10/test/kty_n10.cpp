@@ -1,11 +1,12 @@
 #include "../KtyN10.hpp"
-#include "../devices/src/ubx.h"
+#include <uORB/topics/sensor_gps.h>
+#include <uORB/topics/kty_gnss_pvt.h>
 #include <cassert>
 #include <cstdio>
 
 int main()
 {
-	ubx_payload_rx_nav_pvt_t p{};
+	kty::N10Pvt p{};
 	p.iTOW = 604799900;
 	p.fixType = 3;
 	p.numSV = 10;
@@ -24,7 +25,7 @@ int main()
 
 	for (unsigned test = 0; test < 900; ++test) {
 		kty::N10Parser parser;
-		ubx_payload_rx_nav_pvt_t out{};
+		kty::N10Pvt out{};
 		const unsigned n = test < 800 ? 100 : test - 800;
 
 		for (unsigned i = 0; i < n; ++i) {
@@ -43,6 +44,10 @@ int main()
 	sensor_gps_s g{};
 	assert(parser.report(p, 100, g) && g.fix_type == 3 && g.vel_ned_valid);
 	assert(fabs(g.altitude_msl_m - 123.456) < 1.e-8 && fabs(g.vel_d_m_s + 1.245) < 1.e-5);
+	kty_gnss_pvt_s raw{};
+	parser.observation(p, g.vel_ned_valid, raw);
+	assert(raw.has_pvt && raw.fix_type == 3 && raw.flags == 1 && raw.velocity_ned_mm_s[2] == -1245);
+	assert(raw.altitude_msl_mm == 123456 && raw.itow_ms == 604799900);
 	assert(!parser.report(p, 101, g));
 	p.iTOW = 0;
 	assert(parser.report(p, 102, g));
@@ -53,5 +58,20 @@ int main()
 	p.iTOW = 100;
 	p.hAcc = UINT32_MAX;
 	assert(parser.report(p, 105, g) && !g.vel_ned_valid && g.fix_type == 0);
-	puts("PASS 800 bit flips, 100 truncated prefixes, week rollover, duplicate, reversed, invalid time, sentinel");
+	parser.observation(p, g.vel_ned_valid, raw);
+	assert(raw.has_pvt && !raw.flags && !raw.fix_type);
+	parser = {};
+	parser.beginBatch(100);
+	for (int i = 0; i < 50; ++i) { assert(!parser.push(frame[i], p)); }
+	parser.beginBatch(450000);
+	assert(!parser.timedOut(500099) && parser.timedOut(500100));
+	parser = {};
+	parser.beginBatch(500100);
+	for (int i = 50; i < 100; ++i) { assert(!parser.push(frame[i], p)); }
+	for (int i = 0; i < 100; ++i) { assert(parser.push(frame[i], p) == (i == 99)); }
+	assert(parser.report(p, 500300, g));
+	assert(!parser.timedOut(1000299) && parser.timedOut(1000300));
+	frame[0] = 0xb5;
+	for (auto byte : frame) { assert(!parser.push(byte, p)); }
+	puts("PASS partial timeout, N10-only framing, standard/KTY validity, 800 bit flips, 100 truncated prefixes, week rollover, duplicate, reversed, invalid time, sentinel");
 }

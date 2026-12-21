@@ -178,7 +178,14 @@ struct PvtInput {
 			local.changed = epoch;
 		}
 
-		// Integer UBX coordinates: reject malformed values before initializing a map.
+		// N10 marks rejected wire observations with fix_type=0. Never seed
+		// or integrate their altitude or velocity, even with a small vAcc.
+		if (!p.fix_type) {
+			resetTracking();
+			return;
+		}
+
+		// Reject malformed coordinates before initializing a map.
 		if (p.latitude_e7 < -900000000 || p.latitude_e7 > 900000000 ||
 		    p.longitude_e7 < -1800000000 || p.longitude_e7 > 1800000000) {
 			resetTracking();

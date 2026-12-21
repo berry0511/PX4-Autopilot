@@ -134,14 +134,6 @@ bool DShot::updateOutputs(float *outputs, unsigned num_outputs, unsigned num_con
 		hw_outputs[i] = static_cast<uint16_t>(lroundf(outputs[i]));
 	}
 
-#if defined(CONFIG_ARCH_BOARD_MICOAIR_H743_V2) && defined(CONFIG_MODULES_KTY_CONTROL)
-	// Do not translate idle into reverse thrust while cached setup lags
-	// a parameter change. Use the driver's actual applied settings.
-	if (_3d_enabled || !(_dshot_min >= 0.f && _dshot_min <= .055f)) {
-		for (auto &value : hw_outputs) { value = DSHOT_DISARM_VALUE; }
-	}
-
-#endif
 	_esc_status.esc_armed_flags = esc_armed_mask(hw_outputs, num_outputs);
 	bool armed = _esc_status.esc_armed_flags != 0;
 

@@ -1,7 +1,7 @@
 #!/bin/sh
 # H743-v2: N10 on GPS1, local log and KTY IMU cadence.
-param set-default GPS_1_CONFIG 201
-param set-default GPS_1_PROTOCOL 7
+param set-default GPS_1_CONFIG 0
+param set-default KTY_N10_CFG 201
 param set-default SER_GPS1_BAUD 460800
 param set-default KTY_PVT_STD_ID 11403285
 param set-default GPS_DUMP_COMM 1

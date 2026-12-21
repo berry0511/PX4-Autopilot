@@ -83,22 +83,19 @@ The per-slot magnetic score tracks the wrapped yaw-rate envelope and field
 strength rate after seeding. It is signed and can be strongly negative at
 startup. This is not the initial 50/-100 score or an estimator status.
 The single selected input uses the missing-slot baseline at each new seed.
-For one selected magnetometer and no DAO, a score above 0.4 captures
+For one selected magnetometer and no other source, a score above 0.4 captures
 the current residual as offset. A positive score retains the source; a
 nonpositive score freezes the diagnostic correction. Reacquisition captures
 a fresh offset so it cannot recover prior drift instantaneously. A new
 sensor epoch instead requires a fresh seed. Feedback changes the diagnostic
 yaw and its residual history only, not the underlying gravity or bias loop.
-The tracking selector accepts three magnetic and two dual-antenna scores.
-Slot 0 uses the selected calibrated field. Slots 3 and 4 require configured receivers. Missing slots are unavailable.
-A positive DAO takes precedence over magnetometers; retain a nonnegative
-current DAO, otherwise pick the first positive DAO. Without one, a positive
+The live heading selector receives only calibrated magnetic fields. A positive
 magnetic candidate permits retaining a nonnegative current source. Otherwise
 acquire the earliest highest magnetic score strictly above 0.4 or deselect.
 Offset capture is for tracking, not first-time absolute heading alignment.
 No heading bias feedback or readiness claim.
 
-Manual start -d allocates a 1500-entry gyro integral history for a DAO
+Manual start -d allocates a 1500-entry gyro integral history for a GPS
 delay probe; normal start does not allocate it. Each entry stores the actual
 KTY float quaternion and IMU sample timestamp (24 bytes). Every second
 accepted IMU integral writes a slot. A new IMU epoch discards all coverage.
@@ -111,84 +108,11 @@ No navigation feedback.
 Host selector regression from this directory:
 `c++ -std=c++17 test/heading_selection.cpp -o /tmp/kty-heading && /tmp/kty-heading`
 
-### UBX baseline transport (diagnostic only)
+### Heading input scope
 
-KTY builds apply a hash-guarded patch to a **build-directory output**, not to
-the GPSDrivers checkout. Requires the host patch utility. The same native UBX
-parser verifies checksums and lengths and emits normal GPS topics unchanged.
-The additional hooks capture NAV-PVT and RELPOSNED before conversion. Recheck
-both insertion points, raw units and message layouts on dependency updates.
-This overlay can be removed when a typed upstream callback exists.
-
-The standard relative topic combines integer cm with HP parts, and the GPS fix
-enum loses the original PVT flags. GPS dump is a chunked log, not a decoded
-stream. KtyGnssBaseline therefore publishes a single latest-value snapshot per
-relative packet with the most recently accepted PVT from that receiver. Neither
-time-of-week nor receipt time is a latency-corrected measurement timestamp.
-PVT may be absent or stale. Stopping reception or requesting a reset invalidates
-the cache even if reset fails. Consumers must check device, receiver epoch,
-has_relative, PVT age, observation age and antenna geometry independently.
-A lost end notification must not preserve validity. No driver-level fusion.
-
-### Dual receiver input probe (supersedes the no-subscription note above)
-
-Only start -d with a configured KTY_DAO1_ID or KTY_DAO2_ID consumes
-the two GPS driver instances. Match the actual device IDs, never infer
-mounting from advertisement order. Duplicate bindings fail startup.
-X/Y/Z are physical forward/left/up cm (minimum vector length 10 cm);
-DLY is receiver latency in seconds for a history coverage probe, not
-a gain. Neither the installation nor latency is encoded in RELPOSNED.
-Zero IDs leave the probe disabled. Negative delays are rejected.
-The ordinary GPS fix enum cannot reproduce MAX's raw PVT bit test.
-
-Validity is for baseline input only. Invalid fixes do not refresh a
-held sample for 2 s; availability independently expires after 1.5 s.
-PVT silence over 2 s clears state. The snapshot only exposes PVT on
-relative updates; it is not a separate PVT heartbeat. Local receipt
-times govern expiry. End notifications retire the receiver epoch.
-See the shared diagnostic below for heading correction.
-Run: c++ -std=c++17 test/dao_input.cpp -o /tmp/kty-dao && /tmp/kty-dao
-
-### Timing probes
-
-After the first REL, PVT-only events republish the last pair with only
-latest_pvt_timestamp advanced. timestamp remains REL receipt, pvt_timestamp
-and fix fields stay paired to that REL. Thus a coalesced notification still
-carries the original fix, not a retroactive upgrade. No pre-REL heartbeat.
-The PVT timeout now uses this separate clock; REL expiry is unchanged.
-
-DAO time logs show latest PVT, last written baseline, MAX fixed-delay
-history and an independent receipt-minus-delay comparison in local us.
-The latter rounds the delay to microseconds and picks the preceding or
-equal half-rate sample within coverage. Zero means unavailable. This is
-a diagnostic, not a replacement for MAX indexing or a GNSS time solution.
-
-### Shared tracking diagnostic
-
-The selected calibrated magnetometer (slot 0) and two optional receivers
-(slots 3 and 4, start -d) use one selector and one correction frame.
-PX4 relative heading alone cannot encode the FLU lever arm, length error,
-delayed projection or MAX derivative state. Convert FLU cm to FRD once.
-Each eligible tilt tick evaluates even a held baseline against advancing
-fixed-delay history. Invalid geometry, history or availability resets that
-tracker. A new IMU epoch clears all heading factors.
-
-Initial magnetic yaw seeds correction once. The initial field scan is one-shot,
-even if no calibrated field is available. First ordinary DAO acquisition
-sets a separate absolute heading. It is excluded from heading-source
-residuals but enters the inverse rotation of the ENU position reference.
-On eligible ticks the heading update uses pre-step tilt and precedes
-position arbitration and tilt correction (MS_Attitude 0x2cc4). Thus the
-first DAO alignment is visible to the aided diagnostic on that same tick.
-The local acceleration window still gates heading. Position corrections
-are not applied to the running attitude.
-Subsequent switches retain absolute alignment and capture a tracking
-offset. A correction shifts the magnetic angle history and rotates the
-horizontal TD4 values of valid DAO slots, not their derivatives.
-The shared heading attitude log is normalized FRD/NED wxyz. Magnetic
-comparison logs stop after the first DAO alignment. Health is only the
-seed, first DAO and no-source tracking branch, not a readiness flag.
-No early realignment, SLAM, fixed INS or navigation publication.
+The product has no GNSS baseline transport, receiver-pair binding or
+dual-antenna heading input. Reference-only math fixtures do not enable
+a driver or supply live heading.
 
 ### Magnetic role bindings (supersedes single-field input notes)
 
@@ -206,14 +130,13 @@ mode accepts at most one explicit ID. All-instance mode requires at least
 one binding. Duplicate configured IDs fail startup. No fallback for a
 missing binding. Ambiguous simultaneous reports for a bound ID invalidate
 that slot until unique. A calibration change resets only the affected TD4
-and score. The first scan uses slot order; initial ID changes
-on first ordinary DAO alignment. Re-acquisition never assumes on-ground
+and score. The first scan uses slot order. Re-acquisition never assumes on-ground
 state for boot-window realignment. No navigation outputs.
 
 The heading scan ends on the first eligible tilt update. A missing field
 leaves initial ID -1 and does not block relative tracking. A later magnetic
 source may score and be selected, but cannot directly seed absolute yaw.
-Withhold heading attitude logs until magnetic seed or ordinary DAO alignment.
+Withhold heading attitude logs until magnetic seed.
 This is distinct from MAX early ground realignment, which still needs its
 own controller flight state. An IMU epoch reset reopens the scan.
 
@@ -239,20 +162,14 @@ belong to the caller. No new runtime parameter until the aided path is wired.
 
 ### Independent raw position input
 
-KTY builds also publish `kty_gnss_pvt` from the existing checked UBX hook.
-`sensor_gps` can replace the PVT position/accuracy with HPPOSLLH and
-converts units and fix flags; the DAO snapshot intentionally freezes
-the fix paired with RELPOSNED. Neither represents the PVT stream needed
-by MAX. Match device ID and session epoch, not topic instance. A PVT
-with no fix is still a sample; session end publishes has_pvt=false even
-without RELPOSNED. The queue is bounded; consumers must enforce freshness
-and detect session changes even if they missed the end marker. No position
-feedback or flight-state inference is enabled by this transport.
+Only the standalone kty_n10 driver publishes kty_gnss_pvt. It provides the
+native integer observations, time of week, flags and a session ID missing
+from sensor_gps. Invalid fixes are marked with zero fix_type and flags.
+Match device ID and session epoch. Timeout, serial error or driver exit
+ends a reporting session (has_pvt=false). Consumers must still enforce
+freshness and session changes if the end marker is missed.
 
-In diagnostic mode (-d), KTY_PVT_STD_ID binds the MAX ordinary Ublox
-profile and KTY_PVT_MOB_ID the UbloxMobile profile. Both default off.
-These are physical roles, not automatic assignments by instance, RTK
-status or DAO binding. Duplicate nonzero IDs are rejected. The ordinary
+KTY_PVT_STD_ID binds one N10 device; zero disables hardware input. The
 profile uses ground accuracy limits on physical inputs. In SITL -v only,
 KtyFlightState supplies the MAX post-allocation airborne flag at the next
 GPS read. It only changes retention of an already valid standard receiver
@@ -273,17 +190,16 @@ The PVT map probe is per receiver and assumes zero antenna offset. MAX
 uses a 637139300 cm radius and the cosine of the current latitude, not
 PX4 geo's azimuthal equidistant projection. XY is relative to the first
 available fix; Z is not rebased and is usable only for valid XYZ. Short
-fix losses hold the origin, but timeout, session change, IMU restart or
+quality losses hold the origin, but an N10 rejection (zero fix type), timeout, session change, IMU restart or
 out-of-range coordinates clear it. MAX repeats the latitude check in
 place of a longitude check; KTY rejects malformed coordinates instead.
-The target delay is the shared receiver DAO delay if bound, otherwise
-the MAX GPS default (0.1 s), plus half the PVT receipt interval. This
+The target delay is the MAX GPS default (0.1 s), plus half the PVT receipt interval. This
 does not apply a time shift, smooth the delay or compensate a lever arm.
 
 ### Nonzero PVT lever probe (-d only)
 
-KTY_PVT_STD_X/Y/Z and KTY_PVT_MOB_X/Y/Z are physical IMU-to-antenna
-offsets in FLU centimetres. Device ID and DAO baseline cannot supply
+KTY_PVT_STD_X/Y/Z are physical IMU-to-antenna
+offsets in FLU centimetres. Device ID alone cannot supply
 this information. Zero disables the extra probe. PX4 already rotates
 the IMU to FRD; no second mounting rotation is applied. The raw map and
 receiver altitude integration remain independent of this diagnostic.
@@ -300,7 +216,7 @@ previous offset. The signed offset change affects velocity only above
 
 ### PVT acceleration tracking (-d, diagnostics only)
 
-Each bound ordinary/mobile input uses fixed storage and the shared
+The bound N10 input uses fixed storage and the shared
 KTY_ACC_TD4P. This is not PX4 IMU selection or GNSS blending. Raw ENU
 velocity (cm/s), or lever-corrected velocity when configured, is sampled
 at the accepted acceleration tick. Three changed PVT stamps warm the
@@ -333,9 +249,7 @@ not a validity decision. No candidate selection or attitude feedback.
 ### Diagnostic position arbitration
 
 PVT choice reports MAX current_pos_sensor, not a heading source or an
-instruction to use the candidate. -1 means pure acceleration. Bound STD
-and MOB are assigned the MAX default GPS1/GPS2 indices 6 and 7, not uORB
-instance numbers. KTY only presents mature tracks with covered history
+instruction to use the candidate. -1 means pure acceleration. The N10 occupies MAX GPS1 index 6, independent of uORB instance. KTY only presents mature tracks with covered history
 and finite scores. IMU restart clears selection. The order is XYZ, XY,
 Z; a positive peer of the same dimension does not displace a positive
 current source. Equal group scores retain the first in sensor order
@@ -453,10 +367,10 @@ envelopes and receiver accuracy are not state error standard deviations;
 eph/epv/evh/evv remain unknown outside the -v experiment below.
 
 SITL only: start -g instead of -n for the stock gz_x500 NavSat sensor.
-Leave PVT and DAO IDs and the standard arm zero. Reads sensor_gps instance
+Leave the PVT ID and the standard arm zero. Reads sensor_gps instance
 0 with the gz_bridge simulation device ID, after the bridge noise model.
 This identifies a simulated device, not cryptographic publisher identity;
-run only the native bridge. No raw PVT/DAO fallback or synthetic uORB UBX.
+run only the native bridge. No raw PVT fallback or synthetic hardware publication.
 Convert metres and NED m/s to integer mm and mm/s, degrees to E7. Only
 ordinary autonomous 3D is representable here; use eph/epv as simulated
 receiver accuracies, not state covariance. Use IMU epoch as the session
