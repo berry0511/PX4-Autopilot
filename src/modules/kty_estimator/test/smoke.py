@@ -8,7 +8,7 @@ import time
 
 import pexpect
 
-build = pathlib.Path(__file__).resolve().parents[4] / 'build/px4_sitl_default'
+build = pathlib.Path(__file__).resolve().parents[4] / 'build/px4_sitl_kty'
 topics = ('vehicle_attitude', 'vehicle_local_position', 'vehicle_global_position',
           'vehicle_odometry', 'estimator_sensor_bias', 'estimator_selector_status',
           'estimator_status', 'estimator_status_flags')
