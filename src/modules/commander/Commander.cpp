@@ -2011,6 +2011,9 @@ void Commander::run()
 		systemPowerUpdate();
 
 		landDetectorUpdate();
+#if defined(CONFIG_ARCH_BOARD_PX4_SITL) && defined(CONFIG_MODULES_KTY_CONTROL)
+		_user_mode_intention.retryTakeoffCancel();
+#endif
 
 		safetyButtonUpdate();
 
@@ -2551,7 +2554,7 @@ bool Commander::handleModeIntentionAndFailsafe()
 
 	// Force intended mode if changed by the failsafe state machine
 	if (state.user_intended_mode != updated_user_intented_mode) {
-		_user_mode_intention.change(updated_user_intented_mode, ModeChangeSource::User, false, true);
+		_user_mode_intention.change(updated_user_intented_mode, ModeChangeSource::User, false, true, true);
 		_user_mode_intention.getHadModeChangeAndClear();
 	}
 

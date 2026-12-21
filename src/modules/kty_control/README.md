@@ -14,7 +14,12 @@ For KTY SITL the Commander takeoff event/time follows the first valid MAX
 airborne observation after arming (sample age at most 50 ms). Loss of contact
 in PX4 is not a physical lift timestamp. PX4 still owns the land detector,
 home position capture, auto-disarm interlock and disarming. Before MAX lift,
-LAND cancels the ramp; in flight DirectLand brakes and commands descent.
+ordinary LAND and HOLD requests during armed takeoff are rejected as mode
+changes and cancel the ramp for this arming epoch. The native mode remains
+TAKEOFF during the abort, not a fabricated LAND or HOLD. Ground idle is not
+disarm. The cancellation notification is not a flight or motor command:
+TakeoffStatus reports a phase and ActionRequest has no per-arm abort action.
+In flight DirectLand brakes and commands descent.
 Failsafe modes and repeated takeoffs in one process are not qualified.
 
 Timing.hpp derives numerical steps, filters and control spacing from each build.

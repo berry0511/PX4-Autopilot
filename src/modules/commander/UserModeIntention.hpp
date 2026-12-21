@@ -33,7 +33,12 @@
 
 #pragma once
 
+#include <px4_platform_common/defines.h>
 #include <uORB/topics/vehicle_status.h>
+#if defined(CONFIG_ARCH_BOARD_PX4_SITL) && defined(CONFIG_MODULES_KTY_CONTROL)
+#include <uORB/Publication.hpp>
+#include <uORB/topics/kty_takeoff_cancel.h>
+#endif
 #include "HealthAndArmingChecks/HealthAndArmingChecks.hpp"
 
 enum class ModeChangeSource {
@@ -87,10 +92,11 @@ public:
 	 * @param source calling reason
 	 * @param allow_fallback allow to fallback to a lower mode if current mode cannot run
 	 * @param force always set if true
+	 * @param from_failsafe The safety state machine owns this transition.
 	 * @return true if successfully set (also if unchanged)
 	 */
 	bool change(uint8_t user_intended_nav_state, ModeChangeSource source = ModeChangeSource::User,
-		    bool allow_fallback = false, bool force = false);
+		    bool allow_fallback = false, bool force = false, bool from_failsafe = false);
 
 	uint8_t get() const { return _user_intented_nav_state; }
 
@@ -98,6 +104,10 @@ public:
 	 * Change the user intention to the last user intended mode where arming is possible
 	 */
 	void onDisarm();
+
+#if defined(CONFIG_ARCH_BOARD_PX4_SITL) && defined(CONFIG_MODULES_KTY_CONTROL)
+	void retryTakeoffCancel();
+#endif
 
 	bool getHadModeChangeAndClear() { bool ret = _had_mode_change; _had_mode_change = false; return ret; }
 
@@ -112,5 +122,9 @@ private:
 	uint8_t _user_intented_nav_state{vehicle_status_s::NAVIGATION_STATE_POSCTL}; ///< Current user intended mode
 	uint8_t _nav_state_after_disarming{vehicle_status_s::NAVIGATION_STATE_POSCTL}; ///< Mode that is switched into after landing/disarming
 
-	bool _had_mode_change{false}; ///< true if there was a mode change call since the last getHadModeChangeAndClear()
+	bool _had_mode_change{false};
+#if defined(CONFIG_ARCH_BOARD_PX4_SITL) && defined(CONFIG_MODULES_KTY_CONTROL)
+	uint64_t _cancel_armed_time{};
+	uORB::Publication<kty_takeoff_cancel_s> _cancel_pub{ORB_ID(kty_takeoff_cancel)};
+#endif ///< true if there was a mode change call since the last getHadModeChangeAndClear()
 };

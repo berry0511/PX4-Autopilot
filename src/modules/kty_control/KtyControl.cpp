@@ -16,6 +16,7 @@
 #include <uORB/topics/kty_control_receipt.h>
 #endif
 #include <uORB/topics/kty_flight_state.h>
+#include <uORB/topics/kty_takeoff_cancel.h>
 #include <uORB/topics/vehicle_local_position.h>
 #include <drivers/drv_hrt.h>
 #include <lib/perf/perf_counter.h>
@@ -126,7 +127,7 @@ private:
 		}
 	}
 
-	bool permitted(const vehicle_local_position_s &l, bool &land)
+	bool permitted(const vehicle_local_position_s &l, bool &land, bool *cancel = nullptr)
 	{
 		vehicle_status_s v{};
 		actuator_armed_s a{};
@@ -145,6 +146,18 @@ private:
 		const bool takeoff = v.nav_state == vehicle_status_s::NAVIGATION_STATE_AUTO_TAKEOFF;
 		const bool hold = v.nav_state == vehicle_status_s::NAVIGATION_STATE_AUTO_LOITER;
 		land = v.nav_state == vehicle_status_s::NAVIGATION_STATE_AUTO_LAND;
+
+		if (cancel && takeoff && a.armed && v.armed_time) {
+			kty_takeoff_cancel_s request{};
+
+			if (_cancel_sub.update(&request) && request.armed_time == v.armed_time
+			    && request.timestamp >= v.armed_time && request.timestamp <= hrt_absolute_time()) {
+				_cancelled_arm = v.armed_time;
+				PX4_INFO("takeoff cancelled before lift");
+			}
+
+			*cancel = _cancelled_arm == v.armed_time;
+		}
 
 		if (!_output_started && v.arming_state == vehicle_status_s::ARMING_STATE_ARMED && !takeoff) {
 			_disarmed_seen = false;
@@ -415,7 +428,8 @@ private:
 		}
 
 		bool land{};
-		const bool authorized = !history && permitted(l, land);
+		bool cancel{};
+		const bool authorized = !history && permitted(l, land, &cancel);
 		_native.feedback(s);
 
 		if (_output_started && !history && !authorized) {
@@ -423,11 +437,11 @@ private:
 			return;
 		}
 
-		if (authorized && !_output_started) {
+		if (authorized && !_output_started && !cancel) {
 			z.command = kty::HeightControl::Command::Takeoff;
 			z.goal = _height_cm;
 
-		} else if (authorized && land && !_landing && !_trace.flight.airborne) {
+		} else if (authorized && cancel && !_landing && !_trace.flight.airborne) {
 			// Abort the ground ramp. This is a real down command (idle on the
 			// ground), not a disarm request or a latched output interruption.
 			_cancelling = true;
@@ -435,7 +449,8 @@ private:
 			z.command = kty::HeightControl::Command::Velocity;
 			z.goal = kty::DirectLand::velocity(z.position - z.home);
 
-		} else if (authorized && land) {
+		} else if (authorized && (land || cancel)) {
+			// If lift occurred in transit, use controlled descent, never ground idle.
 			_cancelling = false;
 
 			if (!_landing && !_land.enter(_trace.flight.airborne, true, 0.)) {
@@ -564,6 +579,8 @@ private:
 	kty::NativeAllocation _native;
 	kty::DirectLand _land{};
 	bool _landing{}, _cancelling{};
+	uint64_t _cancelled_arm{};
+	uORB::Subscription _cancel_sub{ORB_ID(kty_takeoff_cancel)};
 	uORB::Publication<trajectory_setpoint_s> _trajectory{ORB_ID(trajectory_setpoint)};
 	bool _history_ready{};
 
