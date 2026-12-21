@@ -1,11 +1,11 @@
-#include "../BenchModes.hpp"
+#include "../PilotModes.hpp"
 #include <cassert>
 #include <cstdio>
 #include <initializer_list>
 
 int main()
 {
-	using Modes = kty::BenchModes;
+	using Modes = kty::PilotModes;
 	using Loop = kty::QuadRateLoop;
 	Modes m;
 	Loop::Trace trace{};

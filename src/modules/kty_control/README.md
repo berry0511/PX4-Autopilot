@@ -11,7 +11,9 @@ CH1..4 functions 103,102,104,101. The radio must be SBUS or CRSF.
 Manual input follows COM_RC_LOSS_T, separate from live receiver health.
 SITL supports native Gazebo X500 auto takeoff and hold only.
 
-The numerical steps are still 1.25 ms, with a demand every two steps.
+Timing.hpp derives numerical steps, filters and control spacing from each build.
+Native X500: 250 Hz IMU and control (4 ms). H743: 800 Hz observer grid
+(1.25 ms), 400 Hz control. Physical board rates must be measured separately.
 KTY publishes vehicle_thrust_setpoint then vehicle_torque_setpoint in FRD.
 PX4 control_allocator alone generates actuator_motors. The stock mixer, DShot
 and Gazebo ESC retain PX4 arming, test, idle, timeout and failsafe behavior.

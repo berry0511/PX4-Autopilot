@@ -1,5 +1,5 @@
 #include <lib/kty/Timing.hpp>
-#include "BenchGrid.hpp"
+#include "ImuGrid.hpp"
 #include "MotorSession.hpp"
 #include "NativeAllocation.hpp"
 #include <uORB/topics/vehicle_thrust_setpoint.h>
@@ -18,17 +18,17 @@
 #include <uORB/topics/debug_array.h>
 
 // H743 Quad X. Commander owns arming. One RC session, rate loop and setpoint publisher across pilot modes.
-class KtyBench final : public ModuleBase, public px4::ScheduledWorkItem
+class KtyBoardControl final : public ModuleBase, public px4::ScheduledWorkItem
 {
 public:
 	static Descriptor desc;
-	KtyBench() : ScheduledWorkItem(MODULE_NAME, px4::wq_configurations::INS2) {}
+	KtyBoardControl() : ScheduledWorkItem(MODULE_NAME, px4::wq_configurations::INS2) {}
 
 	static int spawn(int argc, char **)
 	{
 		if (argc != 1) { return PX4_ERROR; }
 
-		auto *p = new KtyBench;
+		auto *p = new KtyBoardControl;
 
 		if (!p) { return PX4_ERROR; }
 
@@ -66,7 +66,7 @@ public:
 	}
 
 private:
-	using Modes = kty::BenchModes;
+	using Modes = kty::PilotModes;
 
 	// Read only at startup or on parameter changes, not at sensor rate.
 	static bool quadConfigured()
@@ -153,7 +153,7 @@ private:
 		const auto sample = _trace.allocation_time;
 		// Publish at the configured control cadence. No history backfill.
 		if (!sample || sample < _first_live || sample <= _sent || sample > now
-		    || now - sample > kty::BenchGrid::max_age) {
+		    || now - sample > kty::ImuGrid::max_age) {
 			if (!_driving) { stop(now); }
 
 			return;
@@ -272,7 +272,7 @@ private:
 		}
 
 		if (_history.updated()) { ScheduleNow(); }
-		if (!code && (!_active || hrt_elapsed_time(&_last_bin) > kty::BenchGrid::max_age)) { code = 12; }
+		if (!code && (!_active || hrt_elapsed_time(&_last_bin) > kty::ImuGrid::max_age)) { code = 12; }
 
 		_status.store(code);
 		const uint64_t now = hrt_absolute_time();
@@ -362,7 +362,7 @@ private:
 		const uint64_t now = hrt_absolute_time();
 
 		if (!stamp || stamp != l.timestamp_sample || stamp != imu.timestamp_sample
-		    || stamp > _h.timestamp || _h.timestamp > now || now - stamp > kty::BenchGrid::max_age
+		    || stamp > _h.timestamp || _h.timestamp > now || now - stamp > kty::ImuGrid::max_age
 		    || !_h.accel_end || _h.accel_end > imu.timestamp || imu.timestamp > _h.timestamp
 		    || !imu.gyro_device_id || !imu.accel_device_id) { return 2; }
 
@@ -444,12 +444,12 @@ private:
 			_position_entry = stamp;
 		}
 
-		return _grid.push(imu, _h.accel_end, {q, nav}, now, [&](const kty::BenchGrid::Bin &bin) {
+		return _grid.push(imu, _h.accel_end, {q, nav}, now, [&](const kty::ImuGrid::Bin &bin) {
 			return observe(bin, pilot);
 		});
 	}
 
-	bool observe(const kty::BenchGrid::Bin &bin, const Modes::Pilot &pilot)
+	bool observe(const kty::ImuGrid::Bin &bin, const Modes::Pilot &pilot)
 	{
 		const auto &q = bin.pose.q;
 		const auto aligned = matrix::Quatd{matrix::Euler<double>{0., 0., M_PI / 2.}}
@@ -457,7 +457,7 @@ private:
 		const double yaw = 2. * atan2(aligned(3), aligned(0));
 		kty::QuadRateLoop::Sample s{};
 		s.time_us = bin.end;
-		s.observer_only = hrt_elapsed_time(&bin.end) > kty::BenchGrid::max_age;
+		s.observer_only = hrt_elapsed_time(&bin.end) > kty::ImuGrid::max_age;
 		s.stopped = !_session.epoch || bin.end < _first_live;
 		s.tilt = matrix::Quatd{matrix::Euler<double>{0., 0., -yaw}} * aligned;
 		s.idle = !s.stopped && Modes::idleStick(_mode == Modes::Mode::Stabilized, pilot.throttle);
@@ -489,7 +489,7 @@ private:
 	uint64_t _sent{}, _first_live{}, _watchdog{};
 	uint64_t _neutral_after{};
 	bool _driving{};
-	kty::BenchGrid _grid{};
+	kty::ImuGrid _grid{};
 	uint64_t _last_bin{}, _position_entry{};
 	bool _active{}, _have_generation{};
 	uint32_t _generation{};
@@ -510,9 +510,9 @@ private:
 	uint8_t _reset{}, _xy{}, _z{};
 };
 
-ModuleBase::Descriptor KtyBench::desc{spawn, unknown, usage};
+ModuleBase::Descriptor KtyBoardControl::desc{spawn, unknown, usage};
 
 extern "C" __EXPORT int kty_control_main(int argc, char *argv[])
 {
-	return ModuleBase::main(KtyBench::desc, argc, argv);
+	return ModuleBase::main(KtyBoardControl::desc, argc, argv);
 }

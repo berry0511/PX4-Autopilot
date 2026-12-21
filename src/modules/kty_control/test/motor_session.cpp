@@ -1,6 +1,6 @@
 #include "../MotorSession.hpp"
-#include "../X500Shadow.hpp"
-#include "../BenchModes.hpp"
+#include "X500Shadow.hpp"
+#include "../PilotModes.hpp"
 #include <cassert>
 #include <cstdio>
 #include <initializer_list>
@@ -168,7 +168,7 @@ int main()
 		q.rotor[3] = NAN;
 		assert(!kty::x500Shadow(q, t, t, frame));
 	}
-	kty::BenchModes modes;
+	kty::PilotModes modes;
 	kty::QuadRateLoop::Sample in{};
 	in.idle = true;
 	in.cosine = cos(.35);
@@ -177,7 +177,7 @@ int main()
 	for (unsigned i = 0; i < 800; ++i) {
 		in.time_us = t + 1250 * i;
 		kty::QuadRateLoop::Trace trace{};
-		assert(modes.step(kty::BenchModes::Mode::Stabilized, {1., -1., 1., -.81}, {}, in, 0., trace, true));
+		assert(modes.step(kty::PilotModes::Mode::Stabilized, {1., -1., 1., -.81}, {}, in, 0., trace, true));
 
 		if (i) {
 			assert(trace.allocation_time == in.time_us - (i % 2 ? 0 : 1250));
@@ -194,7 +194,7 @@ int main()
 		in.up_acceleration = i < 500 ? 220. : 0.;
 		in.idle = i >= 500;
 		kty::QuadRateLoop::Trace trace{};
-		assert(modes.step(kty::BenchModes::Mode::Stabilized, {0., 0., 0., in.idle ? -1. : 0.}, {}, in, 0., trace, true));
+		assert(modes.step(kty::PilotModes::Mode::Stabilized, {0., 0., 0., in.idle ? -1. : 0.}, {}, in, 0., trace, true));
 		if (in.idle) { assert(trace.flight.airborne && trace.flight.pre_rp && trace.flight.pre_yaw); }
 	}
 

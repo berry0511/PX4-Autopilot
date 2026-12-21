@@ -24,13 +24,13 @@ before rc.kty_h743. Do not insert KTY logic in px4fmu_common.
   GZ_DISTRO=harmonic). Use make px4_sitl_kty gz_x500. Optionally use HEADLESS=1.
   The startup script starts both KTY modules. Do not start them twice.
   Only the default native X500 world/model launched by this target is
-  qualified here for startup testing. The build stages the 800 Hz IMU and
-  1.25 ms step under kty_gz, without modifying the Gazebo submodule.
+  qualified here for startup testing. Use the original 250 Hz IMU and
+  4 ms physics step. No KTY world or model override is needed.
   An attached server or custom world must not be assumed to have this timing.
 
 Check the generated etc/init.d/rc.kty_apps and platform rcS, then the
 running kty_estimator, kty_control, land_detector and Commander status.
-Without arming, check synchronized kty_imu timestamps and 1250 us integrals,
+Without arming, check synchronized kty_imu timestamps and 4000 us SITL integrals,
 vehicle_attitude and vehicle_local_position publication after initialization,
 and that control_allocator runs but the stock multicopter controllers do not.
 A stock allocator may publish even while disarmed; verify actual ESC output.

@@ -5,7 +5,7 @@
 namespace kty
 {
 // Single pilot-input path. Only the caller can publish an allocation.
-class BenchModes
+class PilotModes
 {
 public:
 	enum class Mode { Stabilized, Altitude, Position };
@@ -60,8 +60,7 @@ public:
 		}
 
 		if (!_started || (!board && mode != _mode)) {
-			if (s.airborne || !_loop.reset(true, z, xy, board,
-						       board ? QuadAllocation::Spin::X500 : QuadAllocation::Spin::Reference)) {
+			if (s.airborne || !_loop.reset(true, z, xy, board)) {
 				clear();
 				return false;
 			}

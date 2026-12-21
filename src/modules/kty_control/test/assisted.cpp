@@ -1,10 +1,10 @@
-#include "../BenchModes.hpp"
+#include "../PilotModes.hpp"
 #include "../MotorSession.hpp"
 #include <cassert>
 #include <cstdio>
 #include <initializer_list>
 
-using Modes = kty::BenchModes;
+using Modes = kty::PilotModes;
 using Mode = Modes::Mode;
 using Loop = kty::QuadRateLoop;
 
@@ -120,7 +120,7 @@ static void translate(double hover, double heading, int phase)
 		const double yaw = 2. * atan2(q(3), q(0));
 		s.tilt = Q{matrix::Euler<double>{0., 0., -yaw}} * q;
 		const V up = q.rotateVector(V{0., 0., 1.});
-		// Same expression as KtyBench; rotating a unit vector can round above one.
+		// Same expression as KtyBoardControl; rotating a unit vector can round above one.
 		s.cosine = 1. - 2. * (q(1) * q(1) + q(2) * q(2));
 		const V acc = lift ? up * (980.665 * drive / hover) - V{0., 0., 980.665} : V{};
 		s.up_acceleration = acc(2);

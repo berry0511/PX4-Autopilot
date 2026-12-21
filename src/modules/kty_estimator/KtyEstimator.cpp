@@ -69,7 +69,7 @@ public:
 		if (vehicle) {
 			const char *model = std::getenv("PX4_SIM_MODEL");
 			if (!model || strcmp(model, "gz_x500") != 0) {
-				PX4_ERR("vehicle probe requires gz_x500 profile");
+				PX4_ERR("vehicle navigation requires gz_x500");
 				return PX4_ERROR;
 			}
 		}
@@ -220,7 +220,7 @@ public:
 #elif defined(CONFIG_ARCH_BOARD_PX4_SITL)
 				if (output) {
 					instance->_output = new kty::NavigationOutput(vehicle);
-					instance->_flight_profile = vehicle;
+
 
 					if (!instance->_output) {
 						delete instance;
@@ -261,9 +261,9 @@ public:
 		PX4_INFO("Gazebo GPS: %s; estimator aliases: %s", _gazebo ? "on" : "off", _output ? "on" : "off");
 		perf_print_counter(_caught);
 		PX4_INFO("PVT flight reports: %u fresh, %u airborne", _flight_reports.load(), _air_reports.load());
-		PX4_INFO("vehicle probe: %s", _output && _output->vehicle_enabled ? "on (stop only)" : "off");
+		PX4_INFO("vehicle navigation: %s", _output && _output->vehicle_enabled ? "on" : "off");
 #else
-		PX4_INFO("bench navigation publisher: %s", _output ? "enabled" : "disabled");
+		PX4_INFO("vehicle navigation: %s", _output ? "enabled" : "disabled");
 #endif
 		PX4_INFO("TD4 base %.3f", (double)_gain);
 		PX4_INFO("gyro history: %s", _history ? "enabled" : "off");
@@ -291,11 +291,11 @@ public:
 		PRINT_MODULE_USAGE_COMMAND("start");
 		PRINT_MODULE_USAGE_PARAM_FLAG('d', "Probe PVT and gyro history", true);
 #if defined(CONFIG_ARCH_BOARD_MICOAIR_H743_V2)
-		PRINT_MODULE_USAGE_PARAM_FLAG('b', "H743 bench: publish KTY navigation; no actuator authority", true);
+		PRINT_MODULE_USAGE_PARAM_FLAG('b', "H743: publish KTY navigation; no actuator authority", true);
 #endif
 		PRINT_MODULE_USAGE_PARAM_FLAG('f', "Ground diagnostics with continuous PVT feedback, no publication", true);
 #if defined(CONFIG_ARCH_BOARD_PX4_SITL)
-		PRINT_MODULE_USAGE_PARAM_FLAG('v', "x500 STOP/FLIGHT SITL: mirror KTY navigation to vehicle topics", true);
+		PRINT_MODULE_USAGE_PARAM_FLAG('v', "x500 SITL: mirror KTY navigation to vehicle topics", true);
 		PRINT_MODULE_USAGE_PARAM_FLAG('g', "SITL estimator aliases using only native simulated GPS for PVT", true);
 		PRINT_MODULE_USAGE_PARAM_FLAG('n', "SITL navigation probe on estimator aliases only", true);
 #endif
@@ -422,7 +422,7 @@ private:
 	}
 
 #if defined(CONFIG_ARCH_BOARD_PX4_SITL)
-	bool _gazebo{}, _flight_profile{};
+	bool _gazebo{};
 #if defined(KTY_SITL_RECEIPTS)
 	uORB::Publication<kty_estimator_receipt_s> _input_receipts{ORB_ID(kty_estimator_receipt)};
 	kty_estimator_receipt_s _receipt{};
@@ -1411,9 +1411,9 @@ private:
 						     _frames.health);
 				const auto now = hrt_absolute_time();
 
-				// Never extend flight authority with the STOP heading propagation window.
+				// Require a current magnetic sample for control, not just propagated heading.
 				const auto mag_stamp = _fields.slots[0].sample.timestamp_sample;
-				_output->heading_aided = _flight_profile && heading && _frames.magnetic_seeded
+				_output->heading_aided = _output->vehicle_enabled && heading && _frames.magnetic_seeded
 						       && _frames.selection.selected == 0 && mag_stamp && now - mag_stamp <= 250000;
 				const bool historical = buffered() && (_backlog || _imu.updated() || now - sample > kty::Timing::pair_age_us);
 				_output->update(now, sample, _epoch, _frames.attitude(_alignment * integral),

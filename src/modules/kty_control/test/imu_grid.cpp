@@ -1,9 +1,9 @@
-#include "../BenchGrid.hpp"
+#include "../ImuGrid.hpp"
 #include <cassert>
 #include <cstdio>
 #include <algorithm>
 
-using Grid = kty::BenchGrid;
+using Grid = kty::ImuGrid;
 struct Imu {
 	uint64_t timestamp_sample{};
 	unsigned delta_angle_dt{}, delta_velocity_dt{};
@@ -116,7 +116,7 @@ static void check_latency(bool nearest, unsigned latency)
 // extrapolate it backwards or emit a new allocation from older history.
 static void entry(unsigned gyro, unsigned accel)
 {
-	using Modes = kty::BenchModes;
+	using Modes = kty::PilotModes;
 	using Mode = Modes::Mode;
 	for (unsigned n = 10; n < 42; ++n) {
 		Grid grid;
@@ -161,7 +161,7 @@ static void entry(unsigned gyro, unsigned accel)
 // existing 10 ms output watchdog expire.
 static void fresh_entry()
 {
-	using Modes = kty::BenchModes;
+	using Modes = kty::PilotModes;
 	using Mode = Modes::Mode;
 	Modes modes;
 	kty::QuadRateLoop::Sample s{};

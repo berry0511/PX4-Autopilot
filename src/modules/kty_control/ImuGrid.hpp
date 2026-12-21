@@ -1,19 +1,19 @@
 #pragma once
 
 #include <lib/kty/Timing.hpp>
-#include "BenchModes.hpp"
+#include "PilotModes.hpp"
 
 namespace kty
 {
 // Observer-only rate conversion. PX4 has already calibrated and integrated each
 // sensor (including gyro coning). Treat its increment as uniform over its own
 // measured interval. Never extrapolate, advance on wall time or publish IMU.
-class BenchGrid
+class ImuGrid
 {
 public:
 	static constexpr unsigned period = Timing::period_us;
 	static constexpr unsigned max_age = Timing::pair_age_us;
-	using Nav = BenchModes::Nav;
+	using Nav = PilotModes::Nav;
 	struct Pose {
 		matrix::Quatd q{};
 		Nav nav{};

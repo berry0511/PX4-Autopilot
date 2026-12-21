@@ -1,6 +1,6 @@
 #pragma once
 
-#include "BenchModes.hpp"
+#include "PilotModes.hpp"
 #include <uORB/topics/actuator_armed.h>
 #include <uORB/topics/vehicle_status.h>
 #include <uORB/topics/manual_control_setpoint.h>
@@ -19,7 +19,7 @@ struct MotorSession {
 
 	static bool safe(const vehicle_status_s &v, const manual_control_setpoint_s &m)
 	{
-		return BenchModes::idleStick(v.nav_state == vehicle_status_s::NAVIGATION_STATE_STAB, m.throttle);
+		return PilotModes::idleStick(v.nav_state == vehicle_status_s::NAVIGATION_STATE_STAB, m.throttle);
 	}
 
 	// No new control tuple. A valid arm edge may be pending, but do not

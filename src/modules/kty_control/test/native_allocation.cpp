@@ -1,6 +1,6 @@
 // Host regression. Compile with KtyControl.cpp's SITL definitions and
 // libControlAllocation, not the historical QuadAllocation test path.
-#include "../BenchGrid.hpp"
+#include "../ImuGrid.hpp"
 #include "../NativeAllocation.hpp"
 #include <uORB/topics/vehicle_imu.h>
 #include <cassert>
@@ -18,8 +18,8 @@ static void batch()
 	Loop::Command reference[32]{};
 
 	for (int batch_size : {1, 2}) {
-		kty::BenchGrid grid;
-		kty::BenchModes modes;
+		kty::ImuGrid grid;
+		kty::PilotModes modes;
 		Loop::Trace trace{};
 		unsigned count{};
 		uint64_t sent{};
@@ -29,24 +29,24 @@ static void batch()
 			imu.timestamp_sample = 1000000 + i * 1250;
 			imu.delta_angle_dt = imu.delta_velocity_dt = 1250;
 			imu.delta_angle[0] = .0001f;
-			kty::BenchGrid::Pose pose{};
+			kty::ImuGrid::Pose pose{};
 			pose.q = matrix::Quatd{matrix::Euler<double>{.15, -.1, 0.}};
 			const bool wait = batch_size == 2 && i >= 2 && !(i % 2);
 			const uint64_t now = imu.timestamp_sample + 150 + (wait ? 1250 : 0);
-			const unsigned rc = grid.push(imu, imu.timestamp_sample, pose, now, [&](const kty::BenchGrid::Bin &bin) {
+			const unsigned rc = grid.push(imu, imu.timestamp_sample, pose, now, [&](const kty::ImuGrid::Bin &bin) {
 				Loop::Sample sample{};
 				sample.time_us = bin.end;
 				sample.tilt = bin.pose.q;
 				sample.cosine = sample.tilt.dcm_z()(2);
 				sample.gyro = bin.angle * 800.;
 				const double stick = .12 * sin(.05 * double(i));
-				return modes.step(kty::BenchModes::Mode::Stabilized, {.2, -.1, .4, stick}, {}, sample, 0., trace, true);
+				return modes.step(kty::PilotModes::Mode::Stabilized, {.2, -.1, .4, stick}, {}, sample, 0., trace, true);
 			});
 			assert(rc == 0);
 
-			// Model KtyBench's batch-end publish eligibility, not actual arming.
+			// Model KtyBoardControl's batch-end publish eligibility, not actual arming.
 			if (wait || trace.allocation_time <= sent || trace.allocation_time > now
-			    || now - trace.allocation_time > kty::BenchGrid::max_age) { continue; }
+			    || now - trace.allocation_time > kty::ImuGrid::max_age) { continue; }
 
 			assert(count < 32 && trace.throttle > 0.);
 			sent = trace.allocation_time;

@@ -5,7 +5,9 @@
 #include "HeightControl.hpp"
 #include "FlightState.hpp"
 #include "HorizontalControl.hpp"
-#include "QuadAllocation.hpp"
+#ifndef KTY_PX4_ALLOCATION
+#include "test/QuadAllocation.hpp"
+#endif
 #include "RateObserver.hpp"
 #include "VerticalObserver.hpp"
 
@@ -69,14 +71,15 @@ public:
 #endif
 	};
 
-	bool reset(bool angle_mode = false, bool height_mode = false, bool horizontal_mode = false, bool detect = false,
-		   QuadAllocation::Spin spin = QuadAllocation::Spin::Reference)
+	bool reset(bool angle_mode = false, bool height_mode = false, bool horizontal_mode = false, bool detect = false)
 	{
 		for (auto &spectrum : _spectra) {
 			spectrum.reset();
 		}
 
-		_spin = spin;
+#ifndef KTY_PX4_ALLOCATION
+		_spin = detect ? QuadAllocation::Spin::X500 : QuadAllocation::Spin::Reference;
+#endif
 		_detect = detect;
 		_flight = {};
 		_horizontal = {};
@@ -336,7 +339,9 @@ private:
 		return false;
 	}
 
+#ifndef KTY_PX4_ALLOCATION
 	QuadAllocation::Spin _spin{};
+#endif
 	FlightState _flight{};
 	bool _detect{};
 	HorizontalControl _horizontal{};

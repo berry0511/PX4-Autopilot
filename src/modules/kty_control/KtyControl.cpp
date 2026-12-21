@@ -396,9 +396,7 @@ private:
 			z.goal = _height_cm;
 		}
 
-		using Spin = kty::QuadAllocation::Spin;
-
-		if ((!_last.timestamp_sample && !_loop.reset(true, true, true, true, Spin::X500))
+		if ((!_last.timestamp_sample && !_loop.reset(true, true, true, true))
 		    || !_loop.stepAngles(s, t, _trace, &z, &xy)) {
 			interrupt();
 			perf_count(_rejects);
