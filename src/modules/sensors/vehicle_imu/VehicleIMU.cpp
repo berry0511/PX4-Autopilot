@@ -32,10 +32,6 @@
  ****************************************************************************/
 
 #include "VehicleIMU.hpp"
-#if defined(CONFIG_ARCH_BOARD_PX4_SITL) && defined(CONFIG_MODULES_KTY_ESTIMATOR)
-#include <cstdlib>
-#include <cstring>
-#endif
 
 #include <px4_platform_common/log.h>
 #include <px4_platform_common/events.h>
@@ -80,11 +76,7 @@ VehicleIMU::VehicleIMU(int instance, uint8_t accel_index, uint8_t gyro_index, co
 	// advertise immediately to ensure consistent ordering
 	_vehicle_imu_pub.advertise();
 #if defined(CONFIG_ARCH_BOARD_PX4_SITL) && defined(CONFIG_MODULES_KTY_ESTIMATOR)
-	const char *stop = std::getenv("PX4_KTY_X500_STOP");
-	const char *model = std::getenv("PX4_SIM_MODEL");
-	const char *flight = std::getenv("PX4_KTY_X500_FLIGHT");
-	_kty_buffer = _instance == 0 && model && !strcmp(model, "gz_x500")
-		      && ((stop && !strcmp(stop, "1")) || (flight && !strcmp(flight, "1")));
+	_kty_buffer = _instance == 0;
 #elif defined(CONFIG_ARCH_BOARD_MICOAIR_H743_V2) && defined(CONFIG_MODULES_KTY_ESTIMATOR)
 	_kty_pub.advertise();
 #endif
