@@ -76,6 +76,23 @@ public:
 		return _active;
 	}
 
+#ifdef KTY_PX4_ALLOCATION
+	// Run after the current observer update. Idle must zero torque as well
+	// as thrust. If lift was detected on this tick, hold the last allocated
+	// wrench for this interval; the next tick enters airborne braking.
+	static void resolveRampCancel(QuadRateLoop::Trace &frame)
+	{
+		if (frame.flight.airborne) {
+			frame.request = frame.allocation.realized;
+			frame.throttle = frame.allocation.collective;
+
+		} else {
+			frame.request.zero();
+			frame.throttle = 0.;
+		}
+	}
+#endif
+
 	// Reference replay retains the original internal disarm request.
 	Decision step(const Input &in)
 	{

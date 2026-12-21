@@ -6,6 +6,20 @@ int main()
 {
 	using Land = kty::DirectLand;
 	using R = Land::Result;
+#ifdef KTY_PX4_ALLOCATION
+	kty::QuadRateLoop::Trace command{};
+	command.allocation_time = 4000;
+	command.request = {1., -2., 3.};
+	command.throttle = 45.;
+	command.allocation.realized = {-2., 3., 1.};
+	command.allocation.collective = 68.;
+	Land::resolveRampCancel(command);
+	assert(command.request.norm() < 1.e-10 && fabs(command.throttle) < 1.e-10);
+	command.flight.airborne = true;
+	Land::resolveRampCancel(command);
+	assert((command.request - command.allocation.realized).norm() < 1.e-10);
+	assert(fabs(command.throttle - 68.) < 1.e-10 && command.allocation_time == 4000);
+#endif
 	Land mode;
 	Land::Input s{true, true, true, true, false, {12., -31.}, 2100., 100.};
 	Land::XY::Input xy{};

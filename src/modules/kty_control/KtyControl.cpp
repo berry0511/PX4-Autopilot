@@ -532,6 +532,10 @@ private:
 			if (authorized) {
 				_output_started = true;
 
+				if (_cancelling) {
+					kty::DirectLand::resolveRampCancel(_trace);
+				}
+
 				const float down = z.command == kty::HeightControl::Command::Velocity ? static_cast<float>(-z.goal * .01) : NAN;
 
 				if (now - gps_time > 250000 || _trace.flight.crash || ((_landing || _cancelling) && !publishDescent(down))
