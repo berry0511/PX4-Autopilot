@@ -6,7 +6,7 @@ if kty_estimator start $KTY_EST_ARGS
 then
 	if land_detector start multicopter
 	then
-		if [ "$KTY_EST_ARGS" = "-b" ]
+		if [ "$KTY_CTRL_ARGS" = board ]
 		then
 			if kty_control start
 			then
