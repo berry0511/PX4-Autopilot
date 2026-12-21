@@ -709,15 +709,23 @@ private:
 			sequence_gap = _have_sequence && packet.sequence != _sequence + 1u;
 			_sequence = packet.sequence;
 			_have_sequence = true;
-#if defined(CONFIG_ARCH_BOARD_MICOAIR_H743_V2)
-			_accel_end = packet.accel_end;
+			// A continuous publication sequence cannot rule out raw sensor loss.
+			bool invalid_packet = packet.data_gap || !packet.accel_end || packet.accel_end > imu.timestamp
+					      || packet.accel_end < imu.delta_velocity_dt;
+#if defined(CONFIG_ARCH_BOARD_PX4_SITL)
+			// The native X500 delivers gyro and accel in one sample. Hardware is asynchronous.
+			invalid_packet |= packet.accel_end != imu.timestamp_sample;
+#endif
 
-			if (packet.data_gap || !_accel_end || _accel_end > imu.timestamp || _accel_end < imu.delta_velocity_dt) {
+			if (invalid_packet) {
 				_raw_gap.fetch_add(1);
 				_restart = true;
 				perf_count(_invalid);
 				return;
 			}
+
+#if defined(CONFIG_ARCH_BOARD_MICOAIR_H743_V2)
+			_accel_end = packet.accel_end;
 #else
 			_backlog = _imu.updated() || hrt_elapsed_time(&imu.timestamp_sample) > kty::Timing::pair_age_us;
 

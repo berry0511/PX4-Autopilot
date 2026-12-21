@@ -60,7 +60,12 @@ public:
 		}
 
 		if (!_started || (!board && mode != _mode)) {
+#ifdef KTY_PX4_ALLOCATION
 			if (s.airborne || !_loop.reset(true, z, xy, board)) {
+#else
+			if (s.airborne || !_loop.reset(true, z, xy, board,
+						       board ? QuadAllocation::Spin::X500 : QuadAllocation::Spin::Reference)) {
+#endif
 				clear();
 				return false;
 			}

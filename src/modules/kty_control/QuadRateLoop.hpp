@@ -71,14 +71,19 @@ public:
 #endif
 	};
 
+#ifdef KTY_PX4_ALLOCATION
 	bool reset(bool angle_mode = false, bool height_mode = false, bool horizontal_mode = false, bool detect = false)
+#else
+	bool reset(bool angle_mode = false, bool height_mode = false, bool horizontal_mode = false, bool detect = false,
+		   QuadAllocation::Spin spin = QuadAllocation::Spin::Reference)
+#endif
 	{
 		for (auto &spectrum : _spectra) {
 			spectrum.reset();
 		}
 
 #ifndef KTY_PX4_ALLOCATION
-		_spin = detect ? QuadAllocation::Spin::X500 : QuadAllocation::Spin::Reference;
+		_spin = spin;
 #endif
 		_detect = detect;
 		_flight = {};
