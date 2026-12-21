@@ -145,6 +145,8 @@ if (gz-transport_FOUND)
 	endforeach()
 
 
+elseif(config_romfs_root STREQUAL "kty_common")
+	message(FATAL_ERROR "KTY SITL requires Gazebo transport (source the Gazebo environment before configuration)")
 else()
 	# Create fallback targets that provide helpful error messages when Gazebo dependencies are missing
 	foreach(gz_airframe IN LISTS gz_airframes)
