@@ -13,8 +13,8 @@ struct Packet {
 int main()
 {
 	using P = kty::PvtInput;
-	assert(P::freshFlight(100, 101, 100, 100, 2600));
-	assert(!P::freshFlight(100, 101, 100, 100, 2601));
+	assert(P::freshFlight(100, 101, 100, 100, 100 + kty::Timing::pair_age_us));
+	assert(!P::freshFlight(100, 101, 100, 100, 101 + kty::Timing::pair_age_us));
 	assert(!P::freshFlight(0, 101, 100, 100, 101));
 	assert(!P::freshFlight(100, 101, 101, 101, 102));
 	assert(!P::freshFlight(100, 101, 1, 99, 102));

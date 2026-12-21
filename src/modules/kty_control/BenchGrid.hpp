@@ -1,5 +1,6 @@
 #pragma once
 
+#include <lib/kty/Timing.hpp>
 #include "BenchModes.hpp"
 
 namespace kty
@@ -10,8 +11,8 @@ namespace kty
 class BenchGrid
 {
 public:
-	static constexpr unsigned period = 1250;
-	static constexpr unsigned max_age = 2500;
+	static constexpr unsigned period = Timing::period_us;
+	static constexpr unsigned max_age = Timing::pair_age_us;
 	using Nav = BenchModes::Nav;
 	struct Pose {
 		matrix::Quatd q{};

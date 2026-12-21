@@ -1,4 +1,5 @@
 #pragma once
+#include <lib/kty/Timing.hpp>
 #include <stdint.h>
 #include <cmath>
 namespace kty
@@ -8,7 +9,7 @@ struct PvtInput {
 	static bool freshFlight(uint64_t sample, uint64_t published, uint64_t epoch, uint64_t last_imu, uint64_t now)
 	{
 		return epoch && sample >= epoch && sample <= last_imu && last_imu <= now
-		       && sample <= published && published <= now && now - sample <= 2500;
+		       && sample <= published && published <= now && now - sample <= Timing::pair_age_us;
 	}
 
 	struct Result {

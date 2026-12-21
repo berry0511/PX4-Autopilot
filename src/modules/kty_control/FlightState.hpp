@@ -1,5 +1,6 @@
 #pragma once
 
+#include <lib/kty/Timing.hpp>
 #include "ObserverSection.hpp"
 #include <stdint.h>
 
@@ -15,9 +16,9 @@ public:
 
 	FlightState()
 	{
-		_low.lowpass(400., 1.5, .125);
-		_high.lowpass(400., 1.5, .375);
-		_lean.lowpass(400., 5.);
+		_low.lowpass(Timing::control_hz, 1.5, .125);
+		_high.lowpass(Timing::control_hz, 1.5, .375);
+		_lean.lowpass(Timing::control_hz, 5.);
 	}
 
 	const Flags &flags() const { return _flags; }
@@ -53,7 +54,7 @@ public:
 			}
 
 		} else if (hover < 2. && lean > 0. && fabs(up) < 35.) {
-			if (++_ground_count >= 400) {
+			if (++_ground_count >= Timing::control_hz) {
 				_flags = {};
 			}
 
@@ -62,7 +63,7 @@ public:
 		}
 
 		if (_flags.airborne && angle_error > 30. * (M_PI / 180.) && rate_error > .3 && collective > 5.) {
-			if (_crash_count < 400) {
+			if (_crash_count < Timing::control_hz) {
 				++_crash_count;
 			}
 
@@ -70,7 +71,7 @@ public:
 			_crash_count = 0;
 		}
 
-		_flags.crash = _crash_count == 400;
+		_flags.crash = _crash_count == Timing::control_hz;
 		return true;
 	}
 

@@ -7,3 +7,4 @@ param set-default KTY_PVT_STD_ID 11403285
 param set-default GPS_DUMP_COMM 1
 param set-default SDLOG_MODE 2
 param set-default SDLOG_BACKEND 1
+param set-default IMU_INTEG_RATE 800

@@ -1,3 +1,4 @@
+#include <lib/kty/Timing.hpp>
 #include "QuadRateLoop.hpp"
 #include "NativeAllocation.hpp"
 #include <cstring>
@@ -216,13 +217,13 @@ private:
 		// The local callback can race the next attitude/IMU publication. Wait for
 		// its matching local callback, never drive or advance on a split tuple.
 		// recover() must still validate every skipped sample from the paired queue.
-		if (_last.timestamp_sample && l.timestamp_sample == _last.timestamp_sample + 1250
-		    && hrt_elapsed_time(&l.timestamp_sample) <= 2500
+		if (_last.timestamp_sample && l.timestamp_sample == _last.timestamp_sample + kty::Timing::period_us
+		    && hrt_elapsed_time(&l.timestamp_sample) <= kty::Timing::pair_age_us
 		    && (a.timestamp_sample > l.timestamp_sample || imu.timestamp_sample > l.timestamp_sample)
 		    && a.timestamp_sample >= l.timestamp_sample && imu.timestamp_sample >= a.timestamp_sample
-		    && imu.timestamp_sample - l.timestamp_sample <= 2500
-		    && (a.timestamp_sample - l.timestamp_sample) % 1250 == 0
-		    && (imu.timestamp_sample - l.timestamp_sample) % 1250 == 0) {
+		    && imu.timestamp_sample - l.timestamp_sample <= kty::Timing::pair_age_us
+		    && (a.timestamp_sample - l.timestamp_sample) % kty::Timing::period_us == 0
+		    && (imu.timestamp_sample - l.timestamp_sample) % kty::Timing::period_us == 0) {
 			perf_count(_split);
 
 			if (_local.updated()) {
@@ -248,7 +249,7 @@ private:
 			}
 		}
 
-		if (hrt_elapsed_time(&a.timestamp_sample) > 2500) {
+		if (hrt_elapsed_time(&a.timestamp_sample) > kty::Timing::pair_age_us) {
 			interrupt();
 			perf_count(_rejects);
 			return;
@@ -270,8 +271,8 @@ private:
 		const auto stamp = a.timestamp_sample;
 		const matrix::Quatd q{a.q[0], a.q[1], a.q[2], a.q[3]};
 
-		if (!stamp || stamp != imu.timestamp_sample || hrt_elapsed_time(&stamp) > 2500
-		    || imu.delta_angle_dt != 1250 || imu.delta_velocity_dt != 1250
+		if (!stamp || stamp != imu.timestamp_sample || hrt_elapsed_time(&stamp) > kty::Timing::pair_age_us
+		    || imu.delta_angle_dt != kty::Timing::period_us || imu.delta_velocity_dt != kty::Timing::period_us
 		    || imu.delta_angle_clipping || imu.delta_velocity_clipping || !imu.accel_device_id || !imu.gyro_device_id
 		    || !matrix::Vector3f{imu.delta_angle}.isAllFinite() || !matrix::Vector3f{imu.delta_velocity}.isAllFinite()
 		    || !q.isAllFinite() || fabs(q.norm_squared() - 1.) > 1.e-5) {
@@ -284,7 +285,7 @@ private:
 
 	bool continuous(const vehicle_attitude_s &a, const vehicle_local_position_s &l, const vehicle_imu_s &imu) const
 	{
-		return a.timestamp_sample == _last.timestamp_sample + 1250 && sameEpoch(a, l, imu);
+		return a.timestamp_sample == _last.timestamp_sample + kty::Timing::period_us && sameEpoch(a, l, imu);
 	}
 
 	bool sameEpoch(const vehicle_attitude_s &a, const vehicle_local_position_s &l, const vehicle_imu_s &imu) const
@@ -303,7 +304,7 @@ private:
 	{
 		const uint64_t gap = a.timestamp_sample - _last.timestamp_sample;
 
-		if ((gap != 2500 && gap != 3750) || !sameEpoch(a, l, imu)) {
+		if ((gap != 2 * kty::Timing::period_us && gap != 3 * kty::Timing::period_us) || !sameEpoch(a, l, imu)) {
 			return false;
 		}
 
@@ -351,9 +352,9 @@ private:
 		s.time_us = stamp;
 		s.tilt = matrix::Quatd{matrix::Euler<double>{0., 0., -yaw}} * aligned;
 		s.cosine = 1. - 2. * (q(1) * q(1) + q(2) * q(2));
-		s.gyro = matrix::Vector3d{imu.delta_angle[0], -imu.delta_angle[1], -imu.delta_angle[2]} * 800.;
+		s.gyro = matrix::Vector3d{imu.delta_angle[0], -imu.delta_angle[1], -imu.delta_angle[2]} * kty::Timing::observer_hz;
 		const matrix::Vector3d dv{imu.delta_velocity[0], imu.delta_velocity[1], imu.delta_velocity[2]};
-		s.up_acceleration = (-800. * q.rotateVector(dv)(2) - 9.80665) * 100.;
+		s.up_acceleration = (-double(kty::Timing::observer_hz) * q.rotateVector(dv)(2) - 9.80665) * 100.;
 		kty::QuadRateLoop::AngleTarget t{};
 		t.angles(2) = t.yaw = yaw;
 		t.gain_scale = 1.;

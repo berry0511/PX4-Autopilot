@@ -1,5 +1,6 @@
 #pragma once
 
+#include <lib/kty/Timing.hpp>
 #include "ObserverSection.hpp"
 #include "RateSpectrum.hpp"
 
@@ -10,7 +11,7 @@ class RateObserver
 {
 public:
 	struct Profile {
-		double hz{800.}, lag{.07f}, effectiveness{5.5}, rate_hz{12.}, disturbance_hz{7.};
+		double hz{Timing::observer_hz}, lag{.07f}, effectiveness{5.5}, rate_hz{12.}, disturbance_hz{7.};
 		double center[2]{}, width[2]{};
 
 		static Profile yaw(double frequency)

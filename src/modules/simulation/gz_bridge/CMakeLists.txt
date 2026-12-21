@@ -102,15 +102,6 @@ if (gz-transport_FOUND)
 		EXCLUDE_FROM_ALL true
 	)
 
-	# Setup the environment variables: PX4_GZ_MODELS, PX4_GZ_WORLDS, GZ_SIM_RESOURCE_PATH
-	# @ONLY disables ${VAR} substitution so that shell $VAR references in the
-	# template are passed through untouched.
-	configure_file(gz_env.sh.in ${PX4_BINARY_DIR}/rootfs/gz_env.sh @ONLY)
-
-	if(config_romfs_root STREQUAL "kty_common")
-		include(${PX4_SOURCE_DIR}/ROMFS/kty_common/gz.cmake)
-	endif()
-
 	# Below we setup the build targets for our worlds and models
 	# Syntax: gz_<model_name>_<world_name>
 	# Example: gz_x500_flow_forest
@@ -124,7 +115,6 @@ if (gz-transport_FOUND)
 			if(world_name STREQUAL "default")
 				add_custom_target(gz_${model_name}
 					COMMAND ${CMAKE_COMMAND} -E env PX4_SIM_MODEL=gz_${model_name} GZ_IP=127.0.0.1 $<TARGET_FILE:px4>
-					VERBATIM
 					WORKING_DIRECTORY ${SITL_WORKING_DIR}
 					USES_TERMINAL
 					DEPENDS px4 px4_gz_plugins
@@ -140,6 +130,10 @@ if (gz-transport_FOUND)
 		endforeach()
 	endforeach()
 
+	# Setup the environment variables: PX4_GZ_MODELS, PX4_GZ_WORLDS, GZ_SIM_RESOURCE_PATH
+	# @ONLY disables ${VAR} substitution so that shell $VAR references in the
+	# template are passed through untouched.
+	configure_file(gz_env.sh.in ${PX4_BINARY_DIR}/rootfs/gz_env.sh @ONLY)
 
 elseif(config_romfs_root STREQUAL "kty_common")
 	message(FATAL_ERROR "KTY SITL requires Gazebo transport (source the Gazebo environment before configuration)")

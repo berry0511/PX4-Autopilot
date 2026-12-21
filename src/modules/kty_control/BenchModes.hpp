@@ -1,4 +1,5 @@
 #pragma once
+#include <lib/kty/Timing.hpp>
 #include "QuadRateLoop.hpp"
 
 namespace kty
@@ -113,11 +114,11 @@ public:
 
 			} else if (_moving && _loop.controlDue()) {
 				// MAX M32 sends ZLock at 50 Hz. Each call re-anchors
-				// tracker position, even after braking. Leave the 400 Hz
+				// tracker position, even after braking. Leave the inner
 				// controller running between requests; never delay release.
 				if (_lock_skip == 0) {
 					height.command = HeightControl::Command::Lock;
-					_lock_skip = 7;
+					_lock_skip = Timing::control_hz / 50 - 1;
 
 				} else {
 					height.command = HeightControl::Command::Continue;

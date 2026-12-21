@@ -1,18 +1,19 @@
 #pragma once
 
+#include <lib/kty/Timing.hpp>
 #include <float.h>
 #include <stdint.h>
 #include <matrix/math.hpp>
 
 namespace kty
 {
-// Default MAX angle branch, 400 Hz. All vectors are in the reference domain, radians.
+// Default MAX angle branch. All vectors are in the reference domain, radians.
 class AngleTracker
 {
 	using V2 = matrix::Vector2<double>;
 	using V3 = matrix::Vector3d;
 	using Q = matrix::Quatd;
-	static constexpr double dt = 1. / 400.;
+	static constexpr double dt = Timing::control_dt;
 
 public:
 	enum class YawCommand : uint8_t { Angle, Rate, Lock, Offboard, Absolute, Relative, OffboardRelative, Continue };

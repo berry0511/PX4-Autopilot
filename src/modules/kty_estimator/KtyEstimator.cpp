@@ -1,3 +1,4 @@
+#include <lib/kty/Timing.hpp>
 #include "AidedTilt.hpp"
 #include "MagneticInputs.hpp"
 #include "HeadingFrames.hpp"
@@ -718,7 +719,7 @@ private:
 				return;
 			}
 #else
-			_backlog = _imu.updated() || hrt_elapsed_time(&imu.timestamp_sample) > 2500;
+			_backlog = _imu.updated() || hrt_elapsed_time(&imu.timestamp_sample) > kty::Timing::pair_age_us;
 
 			if (_backlog) {
 				perf_count(_caught);
@@ -1397,7 +1398,7 @@ private:
 				const int selected = _frames.selection.selected;
 				const auto mag = selected >= 0 && selected < 3 ? _fields.slots[selected].sample.timestamp_sample : 0;
 				const bool heading = tilt_valid && _frames.magnetic_seeded && mag && now >= mag && now - mag <= 250000
-						     && _frames.health > 0.f && now >= sample && now - sample <= 2500;
+						     && _frames.health > 0.f && now >= sample && now - sample <= kty::Timing::pair_age_us;
 				_output->heading_aided = heading;
 				_output->update(now, sample, _epoch, _frames.attitude(_alignment * integral),
 						_prediction, *_errors, heading, &imu, false, _accel_end);
@@ -1414,7 +1415,7 @@ private:
 				const auto mag_stamp = _fields.slots[0].sample.timestamp_sample;
 				_output->heading_aided = _flight_profile && heading && _frames.magnetic_seeded
 						       && _frames.selection.selected == 0 && mag_stamp && now - mag_stamp <= 250000;
-				const bool historical = buffered() && (_backlog || _imu.updated() || now - sample > 2500);
+				const bool historical = buffered() && (_backlog || _imu.updated() || now - sample > kty::Timing::pair_age_us);
 				_output->update(now, sample, _epoch, _frames.attitude(_alignment * integral),
 						_prediction, *_errors, heading, buffered() ? &imu : nullptr, historical);
 			}

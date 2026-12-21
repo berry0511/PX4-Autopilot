@@ -1,3 +1,4 @@
+#include <lib/kty/Timing.hpp>
 #include "BenchGrid.hpp"
 #include "MotorSession.hpp"
 #include "NativeAllocation.hpp"
@@ -150,7 +151,7 @@ private:
 		if (_mode == Modes::Mode::Stabilized) { publishVerticalIntent(now, NAN); }
 
 		const auto sample = _trace.allocation_time;
-		// 800 Hz observer / 400 Hz allocation. No history backfill.
+		// Publish at the configured control cadence. No history backfill.
 		if (!sample || sample < _first_live || sample <= _sent || sample > now
 		    || now - sample > kty::BenchGrid::max_age) {
 			if (!_driving) { stop(now); }
@@ -461,9 +462,9 @@ private:
 		s.tilt = matrix::Quatd{matrix::Euler<double>{0., 0., -yaw}} * aligned;
 		s.idle = !s.stopped && Modes::idleStick(_mode == Modes::Mode::Stabilized, pilot.throttle);
 		s.cosine = 1. - 2. * (q(1) * q(1) + q(2) * q(2));
-		s.gyro = matrix::Vector3d{bin.angle(0), -bin.angle(1), -bin.angle(2)} * 800.;
+		s.gyro = matrix::Vector3d{bin.angle(0), -bin.angle(1), -bin.angle(2)} * kty::Timing::observer_hz;
 		const auto &dv = bin.velocity;
-		s.up_acceleration = (-800. * q.rotateVector(dv)(2) - 9.80665) * 100.;
+		s.up_acceleration = (-double(kty::Timing::observer_hz) * q.rotateVector(dv)(2) - 9.80665) * 100.;
 		_native.feedback(s);
 		if (!_modes.step(_mode, pilot, bin.pose.nav, s, yaw, _trace, true, _position_entry)) { return false; }
 

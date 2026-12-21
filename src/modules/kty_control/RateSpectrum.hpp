@@ -41,7 +41,7 @@ public:
 
 	bool update(const Basis &basis, double value, double hz, double effectiveness, double manual = 0.)
 	{
-		if (!std::isfinite(value) || !(hz >= 400. && hz <= 800.) || !std::isfinite(manual)
+		if (!std::isfinite(value) || !(hz >= 250. && hz <= 800.) || !std::isfinite(manual)
 		    || !std::isfinite(effectiveness) || !(effectiveness > 0.)) {
 			return false;
 		}

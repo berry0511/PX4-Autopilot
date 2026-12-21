@@ -1,5 +1,6 @@
 #pragma once
 
+#include <lib/kty/Timing.hpp>
 #include "NavigationErrors.hpp"
 #include <uORB/Publication.hpp>
 #include <uORB/topics/kty_control_history.h>
@@ -309,7 +310,7 @@ struct NavigationOutput {
 		a.timestamp = l.timestamp = g.timestamp = o.timestamp = now;
 		// A delayed control callback can miss even a normally published frame.
 		// Cache the exact tuple before waking it; never reconstruct IMU from a later read.
-		if (vehicle_enabled && paired && paired->timestamp_sample == sample && now >= sample && now - sample <= 2500) {
+		if (vehicle_enabled && paired && paired->timestamp_sample == sample && now >= sample && now - sample <= Timing::pair_age_us) {
 			kty_control_history_s packet{};
 			packet.timestamp = now;
 			packet.imu = *paired;

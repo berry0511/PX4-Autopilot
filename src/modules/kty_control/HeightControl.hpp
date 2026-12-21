@@ -1,5 +1,6 @@
 #pragma once
 
+#include <lib/kty/Timing.hpp>
 #include "AngleTracker.hpp"
 #include "VerticalObserver.hpp"
 
@@ -242,7 +243,7 @@ private:
 		return fmin(100., fmax(minimum, previous + dt * 20.));
 	}
 
-	static constexpr double dt = 1. / 400.;
+	static constexpr double dt = Timing::control_dt;
 	AngleTracker::Jet _ref{};
 	double _error{}, _rate{}, _second{};
 	float _duration{};

@@ -1,5 +1,6 @@
 #pragma once
 
+#include <lib/kty/Timing.hpp>
 #include <float.h>
 #include <stdint.h>
 #include <matrix/math.hpp>
@@ -140,7 +141,7 @@ public:
 				_expected -= _expected * ((1. / length) * _deceleration * dt);
 				out.velocity = _expected;
 
-			} else if (++_wait >= 400) {
+			} else if (++_wait >= Timing::control_hz) {
 				_wait = 0;
 				_position = in.position + in.velocity * .5;
 				_mode = Command::Position;
@@ -195,7 +196,7 @@ public:
 			_heading = yaw;
 
 		} else {
-			_heading += tracker_rate / 400.;
+			_heading += tracker_rate * dt;
 			_heading = wrap(_heading + (2.5 / wind) * wrap(yaw - _heading));
 		}
 
@@ -265,7 +266,7 @@ private:
 		       && _expected.isAllFinite() && _position.isAllFinite();
 	}
 
-	static constexpr double dt = 1. / 400.;
+	static constexpr double dt = Timing::control_dt;
 	V _position{}, _velocity{}, _feed{}, _expected{}, _filtered{}, _rate{}, _second{};
 	double _roll{-1.}, _pitch{-1.}, _limit{600.}, _deceleration{}, _heading{};
 	unsigned _wait{};

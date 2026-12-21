@@ -17,5 +17,3 @@ fi
 
 param set-default RTL_RETURN_ALT 30
 param set-default RTL_DESCEND_ALT 10
-
-param set-default IMU_INTEG_RATE 800

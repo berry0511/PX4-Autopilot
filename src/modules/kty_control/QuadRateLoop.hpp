@@ -1,5 +1,6 @@
 #pragma once
 
+#include <lib/kty/Timing.hpp>
 #include <stdint.h>
 #include "HeightControl.hpp"
 #include "FlightState.hpp"
@@ -45,7 +46,7 @@ public:
 		bool pre_rp{}, pre_yaw{};
 	};
 
-	// One demand, even when an 800 Hz observer tick ends the batch.
+	// One demand, even when an observer tick ends the batch.
 	struct Command {
 		matrix::Vector3d request{};
 		double throttle{};
@@ -94,17 +95,17 @@ public:
 		_last = 0;
 		_scale = 1.;
 		_hover = 0.;
-		_due = false;
+		_phase = 0;
 		_angle_mode = angle_mode;
 		_ready = (!detect || angle_mode) && ((!height_mode && !horizontal_mode) || angle_mode)
-			 && _vertical.reset(800.) && _axes[0].reset({}) && _axes[1].reset({})
-			 && _axes[2].reset(RateObserver::Profile::yaw(800.));
+			 && _vertical.reset(Timing::observer_hz) && _axes[0].reset({}) && _axes[1].reset({})
+			 && _axes[2].reset(RateObserver::Profile::yaw(Timing::observer_hz));
 		return _ready;
 	}
 
 	// The pilot changes outer loops, not the IMU epoch or actuator session.
 	bool airborne() const { return _flight.flags().airborne; }
-	bool controlDue() const { return _due; }
+	bool controlDue() const { return _phase + 1 == Timing::control_divisor; }
 
 	void assist(bool height, bool horizontal, double up, double speed, const matrix::Vector2<double> &velocity_xy)
 	{
@@ -156,7 +157,7 @@ private:
 			return invalidate();
 		}
 
-		if (!_ready || !s.time_us || (_last && (s.time_us <= _last || s.time_us - _last != 1250))
+		if (!_ready || !s.time_us || (_last && (s.time_us <= _last || s.time_us - _last != Timing::period_us))
 		    || !(s.cosine > 0. && s.cosine <= 1.) || !s.tilt.isAllFinite()
 		    || fabs(s.tilt.norm_squared() - 1.) > 1.e-6 || !target.rate.isAllFinite()
 		    || !target.acceleration.isAllFinite() || !target.jerk.isAllFinite()
@@ -205,7 +206,7 @@ private:
 			return invalidate();
 		}
 
-		if (_due) {
+		if (controlDue()) {
 			if (horizontal && !_horizontal.advance(*horizontal, airborne, angles->yaw, _tracker.yawRate(), _horizontal_output)) {
 				return invalidate();
 			}
@@ -220,7 +221,7 @@ private:
 
 			// Before tracker advance: use its previous acceleration in the tilt frame.
 			const auto error = _previous - s.tilt.rotateVector(acceleration);
-			_delay += (error - _delay) * (8. * 2. * M_PI / 400.);
+			_delay += (error - _delay) * (8. * 2. * M_PI * Timing::control_dt);
 			const matrix::Vector3d level_acc = _previous - _delay;
 			_filtered = s.tilt.rotateVectorInverse(level_acc);
 
@@ -303,7 +304,7 @@ private:
 		static_cast<Command &>(frame) = _command;
 		frame.filtered_acceleration = _filtered;
 		out = frame;
-		_due = !_due;
+		_phase = (_phase + 1) % Timing::control_divisor;
 		_last = s.time_us;
 		return true;
 	}
@@ -360,6 +361,7 @@ private:
 	Command _command{};
 	uint64_t _last{};
 	double _scale{1.}, _hover{};
-	bool _ready{}, _due{};
+	unsigned _phase{};
+	bool _ready{};
 };
 }

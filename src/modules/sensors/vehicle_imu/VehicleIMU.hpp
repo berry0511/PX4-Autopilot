@@ -104,6 +104,7 @@ private:
 	uORB::Publication<kty_imu_s> _kty_pub{ORB_ID(kty_imu)};
 	uint32_t _kty_sequence{};
 	bool _kty_buffer{};
+	bool _kty_gap{};
 #elif defined(CONFIG_ARCH_BOARD_MICOAIR_H743_V2) && defined(CONFIG_MODULES_KTY_ESTIMATOR)
 	uORB::PublicationMulti<kty_imu_s> _kty_pub{ORB_ID(kty_imu)};
 	uint32_t _kty_sequence{};
@@ -117,7 +118,9 @@ private:
 	uORB::SubscriptionInterval _parameter_update_sub{ORB_ID(parameter_update), 1_s};
 
 	// Used to check, save and use learned magnetometer biases
+#if !defined(CONFIG_MODULES_KTY_ESTIMATOR)
 	uORB::SubscriptionMultiArray<estimator_sensor_bias_s> _estimator_sensor_bias_subs{ORB_ID::estimator_sensor_bias};
+#endif
 
 #if defined(CONFIG_ARCH_BOARD_MICOAIR_H743_V2) && defined(CONFIG_MODULES_KTY_ESTIMATOR) && defined(CONFIG_MODULES_KTY_CONTROL)
 	uORB::SubscriptionCallbackWorkItem _sensor_accel_sub;
