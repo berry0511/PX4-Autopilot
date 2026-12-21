@@ -556,6 +556,23 @@ fi
 unset BOARD_RC_EXTRAS
 
 #
+if [ "$STORAGE_AVAILABLE" = yes ]
+then
+	if [ ! -d /fs/microsd/etc ]
+	then
+		mkdir /fs/microsd/etc
+	fi
+	# Use the native logger file only when no operator profile exists.
+	if [ ! -f /fs/microsd/etc/logging/logger_topics.txt ]
+	then
+		if [ ! -d /fs/microsd/etc/logging ]
+		then
+			mkdir /fs/microsd/etc/logging
+		fi
+		cp ${R}etc/kty_logger_topics.txt /fs/microsd/etc/logging/logger_topics.txt
+	fi
+fi
+
 # Start the logger.
 #
 set RC_LOGGING ${R}etc/init.d/rc.logging

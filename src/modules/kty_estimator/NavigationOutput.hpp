@@ -299,8 +299,21 @@ struct NavigationOutput {
 		// Commander still evaluates the actual navigation report.
 		if (vehicle_enabled) {
 			vehicle_attitude.publish(a);
-			vehicle_local.publish(l);
-			vehicle_global.publish(g);
+			// Keep reset history private. MAVLink LOCAL_POSITION_NED has no validity bits.
+			auto current = l;
+			if (!l.xy_valid) { current.x = current.y = NAN; }
+			if (!l.z_valid) { current.z = NAN; }
+			if (!l.v_xy_valid) { current.vx = current.vy = NAN; }
+			if (!l.v_z_valid) { current.vz = NAN; }
+			vehicle_local.publish(current);
+
+			// GLOBAL_POSITION_INT cannot encode invalid coordinates/velocities.
+			if (g.lat_lon_valid && g.alt_valid && l.v_xy_valid && l.v_z_valid
+			    && std::isfinite(g.lat) && std::isfinite(g.lon) && std::isfinite(g.alt)
+			    && std::isfinite(l.vx) && std::isfinite(l.vy) && std::isfinite(l.vz) && std::isfinite(l.heading)) {
+				vehicle_global.publish(g);
+			}
+
 			vehicle_odometry.publish(o);
 		}
 	}

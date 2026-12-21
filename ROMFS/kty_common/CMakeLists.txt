@@ -18,6 +18,7 @@ endfunction()
 # Native airframes source this exact filename on both platforms.
 kty_romfs(init.d/rc.kty_defaults init.d/rc.mc_defaults)
 kty_romfs(init.d/rc.kty_apps init.d/rc.kty_apps)
+kty_romfs(logger_topics.txt kty_logger_topics.txt)
 kty_romfs(init.d/airframes/4001_quad_x init.d/airframes/4001_quad_x)
 kty_romfs(${native}/init.d/rc.logging init.d/rc.logging)
 

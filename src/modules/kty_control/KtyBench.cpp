@@ -239,7 +239,10 @@ private:
 		parameter_update_s update{};
 
 		if (_params.update(&update) || !_checked) {
-			_configured = quadConfigured();
+			float timeout{};
+			_configured = quadConfigured() && param_get(param_find("COM_RC_LOSS_T"), &timeout) == PX4_OK
+				      && timeout > 0.f && timeout <= 1000.f;
+			_session.manual_timeout_us = _configured ? static_cast<uint64_t>(timeout * 1.e6f) : 0;
 			_checked = true;
 		}
 		unsigned code = 1;
@@ -381,7 +384,7 @@ private:
 		if (!v.timestamp || v.timestamp > now || now - v.timestamp > 1500000) { return 3; }
 
 		if (!m.timestamp_sample || m.timestamp_sample > now
-		    || now - m.timestamp_sample > 250000) { return 4; }
+		    || now - m.timestamp_sample >= _session.manual_timeout_us) { return 4; }
 
 		const auto previous_mode = _mode;
 

@@ -39,9 +39,9 @@ int main()
 	assert(!high.allow(t + 2, v, a, m));
 	assert(session.allow(t + 2, v, a, m));
 	m.throttle = 0.f;
-	assert(session.allow(t + 250002, v, a, m));
-	assert(session.canWait(t + 250002, v, a, m));
-	assert(!session.canWait(t + 250003, v, a, m));
+	assert(session.allow(t + 500001, v, a, m));
+	assert(session.canWait(t + 500001, v, a, m));
+	assert(!session.canWait(t + 500002, v, a, m));
 
 	for (int i = 0; i < 19; ++i) {
 		auto s = session;
@@ -70,10 +70,10 @@ int main()
 		case 18: status.is_vtol = true; break;
 		}
 
-		assert(!s.canWait(t + 250002, status, arm, rc));
+		assert(!s.canWait(t + 500001, status, arm, rc));
 		assert(s.epoch == session.epoch);
-		assert(!s.allow(t + 250002, status, arm, rc));
-		assert(!s.allow(t + 250002, v, a, m));
+		assert(!s.allow(t + 500001, status, arm, rc));
+		assert(!s.allow(t + 500001, v, a, m));
 	}
 
 	for (auto mode : {V::NAVIGATION_STATE_ALTCTL, V::NAVIGATION_STATE_POSCTL}) {

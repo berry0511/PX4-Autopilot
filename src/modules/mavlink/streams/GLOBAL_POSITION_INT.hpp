@@ -68,17 +68,6 @@ private:
 
 		if (_gpos_sub.update(&gpos) && _lpos_sub.update(&lpos)) {
 
-#if defined(CONFIG_MODULES_KTY_ESTIMATOR) && defined(CONFIG_ARCH_BOARD_MICOAIR_H743_V2)
-			// KTY publishes validity transitions, retaining prior coordinates for
-			// reset accounting. This wire message has no per-axis validity bits.
-			if (!gpos.lat_lon_valid || !gpos.alt_valid || !lpos.v_xy_valid || !lpos.v_z_valid
-			    || !PX4_ISFINITE(gpos.lat) || !PX4_ISFINITE(gpos.lon) || !PX4_ISFINITE(gpos.alt)
-			    || !PX4_ISFINITE(lpos.vx) || !PX4_ISFINITE(lpos.vy) || !PX4_ISFINITE(lpos.vz)
-			    || !PX4_ISFINITE(lpos.heading)) {
-				return false;
-			}
-
-#endif
 			mavlink_global_position_int_t msg{};
 
 			home_position_s home{};

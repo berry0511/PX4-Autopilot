@@ -461,12 +461,6 @@ void RCUpdate::Run()
 		 * some RC systems glitch after a reboot, we should ignore the first 100ms of regained signal
 		 * as the glitch might be interpreted as a commanded stick action or a flight mode switch
 		 */
-#if defined(CONFIG_ARCH_BOARD_MICOAIR_H743_V2) && defined(CONFIG_MODULES_KTY_CONTROL)
-		// RCUpdate labels its entire input as SOURCE_RC. Do not allow a
-		// forwarded RC override to masquerade as the H743 receiver.
-		signal_lost |= input_rc.input_source != input_rc_s::RC_INPUT_SOURCE_PX4FMU_SBUS
-			       && input_rc.input_source != input_rc_s::RC_INPUT_SOURCE_PX4FMU_CRSF;
-#endif
 		_rc_signal_lost_hysteresis.set_hysteresis_time_from(true, 100_ms);
 		_rc_signal_lost_hysteresis.set_state_and_update(signal_lost, hrt_absolute_time());
 
@@ -497,14 +491,8 @@ void RCUpdate::Run()
 					}
 				}
 
-				// Refresh only on a real, advancing signal after the normal RC validity gates.
-#if defined(CONFIG_ARCH_BOARD_MICOAIR_H743_V2) && defined(CONFIG_MODULES_KTY_ESTIMATOR) && defined(CONFIG_MODULES_KTY_CONTROL)
-				// KTY rejects pilot samples older than 250 ms, even at constant stick position.
-				constexpr hrt_abstime refresh = 100_ms;
-#else
-				constexpr hrt_abstime refresh = 300_ms;
-#endif
-				if (rc_updated || (hrt_elapsed_time(&_last_manual_control_input_publish) > refresh)) {
+				// limit processing if there's no update
+				if (rc_updated || (hrt_elapsed_time(&_last_manual_control_input_publish) > 300_ms)) {
 					UpdateManualControlInput(input_rc.timestamp_last_signal);
 				}
 

@@ -11,6 +11,7 @@ namespace kty
 // a task restart or re-acquire drive following a revoke in the same epoch.
 struct MotorSession {
 	uint64_t epoch{};
+	uint64_t manual_timeout_us{500000}; // refreshed from COM_RC_LOSS_T
 	bool ready{};
 
 	uint8_t ready_mode{};
@@ -50,7 +51,7 @@ struct MotorSession {
 		    || (!manual && !assisted)
 		    || a.kill || a.lockdown || a.termination || a.in_esc_calibration_mode
 		    || !m.valid || m.data_source != manual_control_setpoint_s::SOURCE_RC
-		    || !m.timestamp_sample || now - m.timestamp_sample > 250000
+		    || !m.timestamp_sample || now - m.timestamp_sample >= manual_timeout_us
 		    || !(m.throttle >= -1.f && m.throttle <= 1.f)) {
 			revoke();
 			return false;

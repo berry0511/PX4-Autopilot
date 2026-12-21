@@ -282,6 +282,16 @@ fi
 . px4-rc.mavlink
 
 set LOGGER_ARGS "-p vehicle_attitude"
+# Use the native logger file only when no operator profile exists.
+if [ ! -f ./etc/logging/logger_topics.txt ]
+then
+	if [ ! -d ./etc/logging ]
+	then
+		mkdir ./etc/logging
+	fi
+	cp ${R}etc/kty_logger_topics.txt ./etc/logging/logger_topics.txt
+fi
+
 . ${R}etc/init.d/rc.logging
 
 mavlink boot_complete
