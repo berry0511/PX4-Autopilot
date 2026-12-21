@@ -1,0 +1,20 @@
+#!/bin/sh
+# Both platforms. Start the only controller last. Never source rc.mc_apps.
+if ! kty_estimator start $KTY_EST_ARGS
+then
+	echo "ERROR [kty] estimator startup failed"
+	exit 1
+fi
+
+if ! land_detector start multicopter
+then
+	echo "ERROR [kty] land detector startup failed"
+	exit 1
+fi
+
+if ! kty_control start $KTY_CTRL_ARGS
+then
+	echo "ERROR [kty] controller startup failed"
+	exit 1
+fi
+echo "INFO [kty] applications started"

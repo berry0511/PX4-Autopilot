@@ -1,0 +1,37 @@
+# KTY owns the two rcS entry points. Stage only the required platform files
+# at their native paths for PX4's ROMFS tar, airframe and serial generators.
+if(NOT CONFIG_MODULES_KTY_ESTIMATOR OR NOT CONFIG_MODULES_KTY_CONTROL
+	OR NOT CONFIG_MODULES_LAND_DETECTOR OR NOT CONFIG_MODULES_COMMANDER)
+	message(FATAL_ERROR "Incomplete KTY startup configuration")
+endif()
+
+set(stage ${CMAKE_CURRENT_BINARY_DIR}/files)
+set(native ${CMAKE_CURRENT_SOURCE_DIR}/../px4fmu_common)
+set(romfs_src_dir ${stage} PARENT_SCOPE)
+set_property(GLOBAL APPEND PROPERTY PX4_ROMFS_CMAKE_FILES ${CMAKE_CURRENT_LIST_FILE})
+
+function(kty_romfs source destination)
+	configure_file(${source} ${stage}/${destination} COPYONLY)
+	set_property(GLOBAL APPEND PROPERTY PX4_ROMFS_FILES ${stage}/${destination})
+endfunction()
+
+# Native airframes source this exact filename on both platforms.
+kty_romfs(init.d/rc.kty_defaults init.d/rc.mc_defaults)
+kty_romfs(init.d/rc.kty_apps init.d/rc.kty_apps)
+kty_romfs(init.d/airframes/4001_quad_x init.d/airframes/4001_quad_x)
+kty_romfs(${native}/init.d/rc.logging init.d/rc.logging)
+
+if(PX4_BOARD STREQUAL "px4_sitl")
+	kty_romfs(init.d-posix/rcS init.d-posix/rcS)
+	foreach(file px4-rc.gzsim px4-rc.mavlink airframes/4001_gz_x500)
+		kty_romfs(${native}/init.d-posix/${file} init.d-posix/${file})
+	endforeach()
+elseif(PX4_BOARD STREQUAL "micoair_h743-v2")
+	kty_romfs(init.d/rcS init.d/rcS)
+	kty_romfs(init.d/rc.kty_h743 init.d/rc.kty_h743)
+	foreach(file rc.sysinit rc.sensors)
+		kty_romfs(${native}/init.d/${file} init.d/${file})
+	endforeach()
+else()
+	message(FATAL_ERROR "Unsupported KTY target: ${PX4_BOARD}")
+endif()
