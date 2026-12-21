@@ -1,0 +1,6 @@
+menuconfig MODULES_KTY_CONTROL
+	bool "kty_control"
+	depends on MODULES_KTY_ESTIMATOR
+	default n
+	---help---
+		H743-v2 prop-off bench; stabilized RC can drive real motors. SITL shadow by default; opt-in native x500 takeoff and hold.

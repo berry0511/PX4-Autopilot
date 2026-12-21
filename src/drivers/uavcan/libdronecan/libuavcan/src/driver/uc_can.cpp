@@ -14,7 +14,6 @@ const uint32_t CanFrame::MaskExtID;
 const uint32_t CanFrame::FlagEFF;
 const uint32_t CanFrame::FlagRTR;
 const uint32_t CanFrame::FlagERR;
-const uint8_t CanFrame::ClassicMaxDataLen;
 const uint8_t CanFrame::MaxDataLen;
 
 bool CanFrame::priorityHigherThan(const CanFrame& rhs) const
@@ -64,7 +63,7 @@ std::string CanFrame::toString(StringRepresentation mode) const
 
     static const unsigned AsciiColumnOffset = 36U;
 
-    char buf[24 + MaxDataLen * 4 + 8];
+    char buf[50];
     char* wpos = buf;
     char* const epos = buf + sizeof(buf);
     fill(buf, buf + sizeof(buf), '\0');
@@ -89,13 +88,7 @@ std::string CanFrame::toString(StringRepresentation mode) const
     }
     else
     {
-        const int data_len = getDataLength();
-        if (isCanFd())
-        {
-            wpos += snprintf(wpos, unsigned(epos - wpos), " FD");
-        }
-
-        for (int dlen = 0; dlen < data_len; dlen++)                            // hex bytes
+        for (int dlen = 0; dlen < dlc; dlen++)                                 // hex bytes
         {
             wpos += snprintf(wpos, unsigned(epos - wpos), " %02x", unsigned(data[dlen]));
         }
@@ -106,7 +99,7 @@ std::string CanFrame::toString(StringRepresentation mode) const
         }
 
         wpos += snprintf(wpos, unsigned(epos - wpos), "  \'");                 // ascii
-        for (int dlen = 0; dlen < data_len; dlen++)
+        for (int dlen = 0; dlen < dlc; dlen++)
         {
             uint8_t ch = data[dlen];
             if (ch < 0x20 || ch > 0x7E)

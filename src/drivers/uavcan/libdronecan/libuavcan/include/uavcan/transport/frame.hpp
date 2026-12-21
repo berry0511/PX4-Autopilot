@@ -16,12 +16,9 @@ namespace uavcan
 
 class UAVCAN_EXPORT Frame
 {
-public:
-    enum { ClassicPayloadCapacity = CanFrame::ClassicMaxDataLen - 1 };    // The last data byte is the tail byte
-    enum { MaxPayloadCapacity = CanFrame::MaxDataLen - 1 };
+    enum { PayloadCapacity = 7 };       // Will be redefined when CAN FD is available
 
-private:
-    uint8_t payload_[MaxPayloadCapacity];
+    uint8_t payload_[PayloadCapacity];
     TransferPriority transfer_priority_;
     TransferType transfer_type_;
     DataTypeID data_type_id_;
@@ -32,9 +29,6 @@ private:
     bool start_of_transfer_;
     bool end_of_transfer_;
     bool toggle_;
-#if UAVCAN_SUPPORT_CANFD
-    bool canfd_;
-#endif
 
 public:
     Frame() :
@@ -43,17 +37,13 @@ public:
         start_of_transfer_(false),
         end_of_transfer_(false),
         toggle_(false)
-#if UAVCAN_SUPPORT_CANFD
-        , canfd_(false)
-#endif
     { }
 
     Frame(DataTypeID data_type_id,
           TransferType transfer_type,
           NodeID src_node_id,
           NodeID dst_node_id,
-          TransferID transfer_id,
-          bool canfd = false) :
+          TransferID transfer_id) :
         transfer_priority_(TransferPriority::Default),
         transfer_type_(transfer_type),
         data_type_id_(data_type_id),
@@ -64,11 +54,7 @@ public:
         start_of_transfer_(false),
         end_of_transfer_(false),
         toggle_(false)
-#if UAVCAN_SUPPORT_CANFD
-        , canfd_(canfd)
-#endif
     {
-        (void)canfd;
         UAVCAN_ASSERT((transfer_type == TransferTypeMessageBroadcast) == dst_node_id.isBroadcast());
         UAVCAN_ASSERT(data_type_id.isValidForDataTypeKind(getDataTypeKindForTransferType(transfer_type)));
         UAVCAN_ASSERT(src_node_id.isUnicast() ? (src_node_id != dst_node_id) : true);
@@ -78,15 +64,9 @@ public:
     TransferPriority getPriority() const { return transfer_priority_; }
 
     /**
-     * Payload bytes one frame carries: 7 on classic CAN, 63 on CAN FD.
+     * Max payload length depends on the transfer type and frame index.
      */
-    uint8_t getPayloadCapacity() const { return isCanFd() ? uint8_t(MaxPayloadCapacity) : uint8_t(ClassicPayloadCapacity); }
-
-#if UAVCAN_SUPPORT_CANFD
-    bool isCanFd() const { return canfd_; }
-#else
-    bool isCanFd() const { return false; }
-#endif
+    uint8_t getPayloadCapacity() const { return PayloadCapacity; }
     uint8_t setPayload(const uint8_t* data, unsigned len);
 
     unsigned getPayloadLen() const { return payload_len_; }

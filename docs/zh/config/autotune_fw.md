@@ -1,6 +1,6 @@
 ---
 title: Fixed-wing Auto-Tuning
-frame: 飞机
+frame: Plane
 newEditLink: en/config/_autotune.md
 ---
 

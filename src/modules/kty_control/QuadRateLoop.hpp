@@ -1,0 +1,332 @@
+#pragma once
+
+#include <stdint.h>
+#include "HeightControl.hpp"
+#include "FlightState.hpp"
+#include "HorizontalControl.hpp"
+#include "QuadAllocation.hpp"
+#include "RateObserver.hpp"
+#include "VerticalObserver.hpp"
+
+namespace kty
+{
+// Synchronous numerical replay only. Inputs are in the MAX reference domain.
+class QuadRateLoop
+{
+public:
+	struct Sample {
+		uint64_t time_us{};
+		matrix::Vector3d gyro{};
+		matrix::Quatd tilt{}; // yaw removed, forward rotation for acceleration filtering
+		double up_acceleration{}, cosine{};
+		bool airborne{};
+		bool idle{}; // equal motor minimum, no attitude torque
+		bool observer_only{}; // catch-up bin; keep previously applied command
+		bool stopped{}; // actual output inhibited; do not feed fictitious thrust to ESO
+	};
+
+	struct Target {
+		matrix::Vector3d rate{}, acceleration{}, jerk{}; // post-tracker body rate branch
+		double throttle{}, gain_scale{};
+		bool pre_rp{}, pre_yaw{};
+	};
+
+	struct AngleTarget {
+		matrix::Vector3d angles{}; // tilt vector; z is a yaw command (rad), rate (rad/s) or ignored by Lock/Continue
+		double yaw{}, throttle{}, gain_scale{};
+		AngleTracker::YawReference yaw_reference{};
+		AngleTracker::YawCommand yaw_command{AngleTracker::YawCommand::Angle};
+		bool pre_rp{}, pre_yaw{};
+	};
+
+	struct Trace {
+		FlightState::Flags flight{};
+		HorizontalControl::Output horizontal{};
+		HeightControl::Output height{};
+		AngleTracker::Output tracking{};
+		RateObserver::Estimate axes[3]{};
+		double notch_hz[3][2]{}; // tracked centers; high bands may be bypassed
+		VerticalObserver::Estimate vertical{};
+		matrix::Vector3d request{}, filtered_acceleration{};
+		QuadAllocation allocation{};
+		uint64_t allocation_time{};
+	};
+
+	bool reset(bool angle_mode = false, bool height_mode = false, bool horizontal_mode = false, bool detect = false,
+		   QuadAllocation::Spin spin = QuadAllocation::Spin::Reference)
+	{
+		for (auto &spectrum : _spectra) {
+			spectrum.reset();
+		}
+
+		_spin = spin;
+		_detect = detect;
+		_flight = {};
+		_horizontal = {};
+		_horizontal_output = {};
+		_horizontal_mode = horizontal_mode;
+		_height = {};
+		_height_output = {};
+		_height_mode = height_mode;
+		_tracker = {};
+		_tracking = {};
+		_held = {};
+		_previous.zero();
+		_delay.zero();
+		_filtered.zero();
+		_request.zero();
+		_last = _stamp = 0;
+		_scale = 1.;
+		_hover = 0.;
+		_due = false;
+		_angle_mode = angle_mode;
+		_ready = (!detect || angle_mode) && ((!height_mode && !horizontal_mode) || angle_mode)
+			 && _vertical.reset(800.) && _axes[0].reset({}) && _axes[1].reset({})
+			 && _axes[2].reset(RateObserver::Profile::yaw(800.));
+		return _ready;
+	}
+
+	// The pilot changes outer loops, not the IMU epoch or actuator session.
+	bool airborne() const { return _flight.flags().airborne; }
+	bool controlDue() const { return _due; }
+
+	void assist(bool height, bool horizontal, double up, double speed, const matrix::Vector2<double> &velocity_xy)
+	{
+		if (_height_mode != height) {
+			_height = {};
+			_height_output = {};
+			if (height && airborne()) { _height.capture(up, speed); }
+			_height_mode = height;
+		}
+		if (_horizontal_mode != horizontal) {
+			_horizontal = {};
+			if (horizontal) {
+				_horizontal.seedVelocity(velocity_xy);
+			}
+			_horizontal_output = {};
+			_horizontal_mode = horizontal;
+		}
+	}
+
+	bool step(const Sample &s, const Target &target, Trace &out)
+	{
+		return advance(s, target, nullptr, out);
+	}
+
+	double yawTrackError() const { return _ready && _angle_mode && _stamp ? _tracker.yawTrackError() : static_cast<double>(NAN); }
+
+	bool stepAngles(const Sample &s, const AngleTarget &angles, Trace &out, const HeightControl::Input *height = nullptr,
+			 const HorizontalControl::Input *horizontal = nullptr)
+	{
+		Target target{};
+		target.throttle = angles.throttle;
+		target.gain_scale = angles.gain_scale;
+		target.pre_rp = angles.pre_rp;
+		target.pre_yaw = angles.pre_yaw;
+		return advance(s, target, &angles, out, height, horizontal);
+	}
+
+private:
+	bool advance(const Sample &s, Target target, const AngleTarget *angles, Trace &out, const HeightControl::Input *height = nullptr,
+			 const HorizontalControl::Input *horizontal = nullptr)
+	{
+		out = {};
+
+		if (_horizontal_mode != (horizontal != nullptr) || (horizontal && !horizontal->valid())
+		    || _height_mode != (height != nullptr) || (height && !height->valid())
+		    || _angle_mode != (angles != nullptr)
+		    || (angles && (!angles->yaw_reference.valid(angles->yaw_command)
+				    || !angles->angles.isAllFinite() || !std::isfinite(angles->yaw)))) {
+			return invalidate();
+		}
+
+		if (!_ready || !s.time_us || (_last && (s.time_us <= _last || s.time_us - _last != 1250))
+		    || !(s.cosine > 0. && s.cosine <= 1.) || !s.tilt.isAllFinite()
+		    || fabs(s.tilt.norm_squared() - 1.) > 1.e-6 || !target.rate.isAllFinite()
+		    || !target.acceleration.isAllFinite() || !target.jerk.isAllFinite()
+		    || !(target.throttle >= 0. && std::isfinite(target.throttle))
+		    || !(target.gain_scale > 0. && std::isfinite(target.gain_scale))) {
+			return invalidate();
+		}
+
+		const bool ground_idle = s.idle && !_flight.flags().airborne;
+
+		if (s.stopped || ground_idle) {
+			_flight = {};
+		}
+
+		if (s.stopped) {
+			_held = {};
+			_stamp = 0;
+		}
+
+		const bool airborne = _detect ? _flight.flags().airborne : s.airborne;
+
+		if (_detect) {
+			target.pre_rp = _flight.flags().pre_rp;
+			target.pre_yaw = _flight.flags().pre_yaw;
+		}
+
+		Trace frame{};
+		matrix::Vector3d acceleration{};
+
+		for (int i = 0; i < 3; ++i) {
+			if (!_axes[i].correctAdaptive(s.gyro(i), airborne, frame.axes[i], _spectra[i], _basis)) {
+				return invalidate();
+			}
+
+			for (unsigned j = 0; j < 2; ++j) {
+				frame.notch_hz[i][j] = _spectra[i].band(j).center;
+			}
+
+			acceleration(i) = frame.axes[i].acceleration;
+		}
+
+		if (!_vertical.correct(s.up_acceleration, frame.vertical)) {
+			return invalidate();
+		}
+
+		if (_due) {
+			if (horizontal && !_horizontal.advance(*horizontal, airborne, angles->yaw, _tracker.yawRate(), _horizontal_output)) {
+				return invalidate();
+			}
+
+			if (height) {
+				if (!_height.advance(*height, frame.vertical, s.cosine, airborne, _held.collective, _height_output)) {
+					return invalidate();
+				}
+
+				target.throttle = _height_output.throttle;
+			}
+
+			// Before tracker advance: use its previous acceleration in the tilt frame.
+			const auto error = _previous - s.tilt.rotateVector(acceleration);
+			_delay += (error - _delay) * (8. * 2. * M_PI / 400.);
+			const matrix::Vector3d level_acc = _previous - _delay;
+			_filtered = s.tilt.rotateVectorInverse(level_acc);
+
+			if (angles) {
+				const matrix::Vector3d rate{frame.axes[0].rate, frame.axes[1].rate, frame.axes[2].rate};
+
+				auto goal = angles->angles;
+
+				if (horizontal) {
+					goal(0) = _horizontal_output.tilt(0);
+					goal(1) = _horizontal_output.tilt(1);
+				}
+
+				if (!_tracker.advance(goal, angles->yaw, airborne, s.tilt, s.tilt.rotateVector(rate),
+						      level_acc, _tracking, angles->yaw_command, &angles->yaw_reference)) {
+					return invalidate();
+				}
+
+				target.rate = _tracking.rate;
+				target.acceleration = _tracking.acceleration;
+				target.jerk = _tracking.jerk;
+				_previous = _tracking.tracker_acceleration;
+
+			} else {
+				_previous = target.acceleration;
+			}
+
+			_request = demand(target, frame.axes, _filtered, _scale);
+
+			if (!s.observer_only && !QuadAllocation::solve(target.throttle, _hover, _request, _held, _spin)) {
+				return invalidate();
+			}
+
+			if (s.stopped || (ground_idle && !s.observer_only)) {
+				_held = {};
+
+				if (ground_idle && !s.stopped) {
+					for (double &r : _held.rotor) { r = 10.; }
+				}
+
+			} else if (_detect && !s.observer_only) {
+				const matrix::Vector3d rates{frame.axes[0].rate, frame.axes[1].rate, frame.axes[2].rate};
+
+				if (!_flight.update(_held.collective, frame.vertical.hover, height ? height->acceleration : s.up_acceleration, s.cosine,
+						    rates(0), rates(1), rates(2), _tracking.angle_error, (target.rate - rates).norm())) {
+					return invalidate();
+				}
+			}
+
+			_scale = target.gain_scale;
+			if (!s.observer_only) { _stamp = s.time_us; }
+			_hover = frame.vertical.hover;
+		}
+
+		for (int i = 0; i < 3; ++i) {
+			if (!_axes[i].feedback(_held.realized(i), _scale)) {
+				return invalidate();
+			}
+		}
+
+		if (!_vertical.feedback(_held.collective, s.cosine)) {
+			return invalidate();
+		}
+
+		frame.flight = _flight.flags();
+		frame.horizontal = _horizontal_output;
+		frame.height = _height_output;
+		frame.tracking = _tracking;
+		frame.allocation = _held;
+		frame.allocation_time = _stamp;
+		frame.request = _request;
+		frame.filtered_acceleration = _filtered;
+		out = frame;
+		_due = !_due;
+		_last = s.time_us;
+		return true;
+	}
+
+public:
+	static matrix::Vector3d demand(const Target &t, const RateObserver::Estimate (&axes)[3],
+				     const matrix::Vector3d &acc, double scale)
+	{
+		matrix::Vector3d u{};
+
+		for (int i = 0; i < 2; ++i) {
+			const double desired = 10. * (t.rate(i) - axes[i].rate) + t.acceleration(i);
+			const double slope = 10. * (t.acceleration(i) - acc(i)) + t.jerk(i);
+			const double change = 36. * (desired - acc(i)) + slope;
+			const double active = acc(i) - axes[i].filtered + static_cast<double>(.07f) * change;
+			u(i) = (t.pre_rp ? active : 10. * t.rate(i)) / (5.5 * scale);
+		}
+
+		const double yaw = 5. * (t.rate(2) - axes[2].rate) + t.acceleration(2);
+		u(2) = (t.pre_yaw ? yaw - axes[2].filtered : t.rate(2)) / scale;
+		return u;
+	}
+
+private:
+	bool invalidate()
+	{
+		// No further outputs until reset reinitializes every observer and held value.
+		_ready = false;
+		return false;
+	}
+
+	QuadAllocation::Spin _spin{};
+	FlightState _flight{};
+	bool _detect{};
+	HorizontalControl _horizontal{};
+	HorizontalControl::Output _horizontal_output{};
+	bool _horizontal_mode{};
+	HeightControl _height{};
+	HeightControl::Output _height_output{};
+	bool _height_mode{};
+	AngleTracker _tracker{};
+	AngleTracker::Output _tracking{};
+	bool _angle_mode{};
+	RateSpectrum::Basis _basis{};
+	RateSpectrum _spectra[3]{};
+	RateObserver _axes[3]{};
+	VerticalObserver _vertical{};
+	QuadAllocation _held{};
+	matrix::Vector3d _previous{}, _delay{}, _filtered{}, _request{};
+	uint64_t _last{}, _stamp{};
+	double _scale{1.}, _hover{};
+	bool _ready{}, _due{};
+};
+}

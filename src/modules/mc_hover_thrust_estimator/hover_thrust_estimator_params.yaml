@@ -31,9 +31,8 @@ parameters:
       description:
         short: 1-sigma initial hover thrust uncertainty
         long: |-
-          Initial standard deviation of the hover thrust state estimate.
-          Larger values allow the estimate to move farther from the initial
-          hover thrust before process noise takes over.
+          Sets the number of standard deviations used
+          by the innovation consistency test.
       type: float
       default: 0.1
       decimal: 3

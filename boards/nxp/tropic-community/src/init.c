@@ -47,7 +47,7 @@
 
 #include "board_config.h"
 
-#include <arch/barriers.h>
+#include <barriers.h>
 #include <stdbool.h>
 #include <stdio.h>
 #include <string.h>
@@ -153,7 +153,7 @@ __EXPORT void board_on_reset(int status)
  ****************************************************************************/
 struct flexspi_nor_config_s g_bootConfig;
 
-locate_code(".ramfunc") __attribute__((noinline))
+locate_code(".ramfunc")
 void imxrt_flash_romapi_initialize(void)
 {
 	memcpy((struct flexspi_nor_config_s *)&g_bootConfig, &g_flash_config,
@@ -165,12 +165,12 @@ void imxrt_flash_romapi_initialize(void)
 	ROM_FLEXSPI_NorFlash_Init(NOR_INSTANCE, (struct flexspi_nor_config_s *)&g_bootConfig);
 	ROM_FLEXSPI_NorFlash_ClearCache(NOR_INSTANCE);
 
-	arm_dsb();
-	arm_isb();
-	arm_dmb();
+	ARM_DSB();
+	ARM_ISB();
+	ARM_DMB();
 }
 
-locate_code(".ramfunc") __attribute__((noinline))
+locate_code(".ramfunc")
 void imxrt_flash_setup_prefetch_partition(void)
 {
 //Prefetch tuning to be determined
@@ -212,9 +212,9 @@ void imxrt_flash_setup_prefetch_partition(void)
 				    FLEXSPI_AHBRXBUFCR0_REGIONEN(0);
 #endif
 
-	arm_dsb();
-	arm_isb();
-	arm_dmb();
+	ARM_DSB();
+	ARM_ISB();
+	ARM_DMB();
 }
 
 /****************************************************************************

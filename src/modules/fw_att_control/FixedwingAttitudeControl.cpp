@@ -32,7 +32,6 @@
  ****************************************************************************/
 
 #include "FixedwingAttitudeControl.hpp"
-#include <lib/airspeed/airspeed.h>
 #include <lib/geo/geo.h>
 
 
@@ -149,7 +148,7 @@ FixedwingAttitudeControl::vehicle_land_detected_poll()
 	}
 }
 
-float FixedwingAttitudeControl::get_true_airspeed_constrained()
+float FixedwingAttitudeControl::get_airspeed_constrained()
 {
 	_airspeed_validated_sub.update();
 	const bool airspeed_valid = PX4_ISFINITE(_airspeed_validated_sub.get().calibrated_airspeed_m_s)
@@ -172,15 +171,7 @@ float FixedwingAttitudeControl::get_true_airspeed_constrained()
 		}
 	}
 
-	vehicle_air_data_s air_data;
-
-	if (_vehicle_air_data_sub.update(&air_data) && PX4_ISFINITE(air_data.rho) && (air_data.rho > FLT_EPSILON)) {
-		_air_density = air_data.rho;
-	}
-
-	// limits are calibrated airspeeds, so convert after constraining
-	return calc_true_from_calibrated_airspeed(
-		       math::constrain(airspeed, _param_fw_airspd_stall.get(), _param_fw_airspd_max.get()), _air_density);
+	return math::constrain(airspeed, _param_fw_airspd_stall.get(), _param_fw_airspd_max.get());
 }
 
 void FixedwingAttitudeControl::Run()
@@ -282,7 +273,7 @@ void FixedwingAttitudeControl::Run()
 					body_rates_setpoint = _proportional_gain.emult(att_err);
 
 					// Turn coordination
-					const float V = math::max(get_true_airspeed_constrained(), 0.1f);
+					const float V = math::max(get_airspeed_constrained(), 0.1f);
 					const float q1 = 2.f * (q_current(0) * q_current(1) + q_current(2) * q_current(3)); // equivalent to 2.f * sin(roll) * cos(pitch)
 					const float yawrate_ff = CONSTANTS_ONE_G * q1 / V;
 					const float pitchrate_ff = q1 * yawrate_ff / (1.f - 2.f * q_current(1) * q_current(1) - 2.f * q_current(2) * q_current(2));
@@ -310,7 +301,7 @@ void FixedwingAttitudeControl::Run()
 						     || pid_autotune.state == autotune_attitude_control_status_s::STATE_PITCH_AMPLITUDE_DETECTION
 						     || pid_autotune.state == autotune_attitude_control_status_s::STATE_YAW_AMPLITUDE_DETECTION
 						     || pid_autotune.state == autotune_attitude_control_status_s::STATE_TEST)
-						    && (hrt_absolute_time() < pid_autotune.timestamp + 1_s)) {
+						    && ((hrt_absolute_time() - pid_autotune.timestamp) < 1_s)) {
 
 							bodyrate_autotune_ff = matrix::Vector3f(pid_autotune.rate_sp);
 							body_rates_setpoint += bodyrate_autotune_ff;
@@ -319,7 +310,7 @@ void FixedwingAttitudeControl::Run()
 
 					/* add yaw rate setpoint from sticks in all attitude-controlled modes */
 					if (_vcontrol_mode.flag_control_manual_enabled) {
-						body_rates_setpoint(2) += math::constrain(_manual_control_setpoint.yaw * radians(_param_fw_man_yr_max.get()),
+						body_rates_setpoint(2) += math::constrain(_manual_control_setpoint.yaw * radians(_param_man_yr_max.get()),
 									  -radians(_param_fw_y_rmax.get()), radians(_param_fw_y_rmax.get()));
 					}
 
@@ -368,12 +359,8 @@ void FixedwingAttitudeControl::Run()
 
 			}
 
-			// track the heading commanded by the mode manager (e.g. the runway bearing towards the
-			// takeoff waypoint); if none is provided, hold the heading captured when steering engaged
-			if (PX4_ISFINITE(runway_control.wheel_steering_yaw_setpoint)) {
-				_steering_wheel_yaw_setpoint = runway_control.wheel_steering_yaw_setpoint;
-
-			} else if (!PX4_ISFINITE(_steering_wheel_yaw_setpoint)) {
+			// set now yaw setpoint once we're entering the first time
+			if (!PX4_ISFINITE(_steering_wheel_yaw_setpoint)) {
 				_steering_wheel_yaw_setpoint = euler_angles.psi();
 			}
 

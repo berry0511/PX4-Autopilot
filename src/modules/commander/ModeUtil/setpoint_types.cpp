@@ -93,7 +93,7 @@ void getControlMode(SetpointType setpoint_type, vehicle_control_mode_s &control_
 		control_mode.flag_control_attitude_enabled = true;
 		break;
 
-	case SetpointType::SurfaceVehiclePosition:
+	case SetpointType::RoverPosition:
 		control_mode.flag_control_allocation_enabled = true;
 		control_mode.flag_control_rates_enabled = true;
 		control_mode.flag_control_attitude_enabled = true;
@@ -101,37 +101,40 @@ void getControlMode(SetpointType setpoint_type, vehicle_control_mode_s &control_
 		control_mode.flag_control_position_enabled = true;
 		break;
 
-	case SetpointType::SurfaceVehicleSpeedAttitude:
+	case SetpointType::RoverSpeedAttitude:
 		control_mode.flag_control_allocation_enabled = true;
 		control_mode.flag_control_rates_enabled = true;
 		control_mode.flag_control_attitude_enabled = true;
 		control_mode.flag_control_velocity_enabled = true;
 		break;
 
-	case SetpointType::SurfaceVehicleSpeedRate:
+	case SetpointType::RoverSpeedRate:
 		control_mode.flag_control_allocation_enabled = true;
 		control_mode.flag_control_rates_enabled = true;
 		control_mode.flag_control_velocity_enabled = true;
 		break;
 
-	case SetpointType::SurfaceVehicleSpeedSteering:
+	case SetpointType::RoverSpeedSteering:
 		control_mode.flag_control_allocation_enabled = true;
 		control_mode.flag_control_velocity_enabled = true;
 		break;
 
-	case SetpointType::SurfaceVehicleThrustAttitude:
+	case SetpointType::RoverThrottleAttitude:
 		control_mode.flag_control_allocation_enabled = true;
 		control_mode.flag_control_rates_enabled = true;
 		control_mode.flag_control_attitude_enabled = true;
+		control_mode.flag_control_velocity_enabled = true;
 		break;
 
-	case SetpointType::SurfaceVehicleThrustRate:
+	case SetpointType::RoverThrottleRate:
 		control_mode.flag_control_allocation_enabled = true;
 		control_mode.flag_control_rates_enabled = true;
+		control_mode.flag_control_velocity_enabled = true;
 		break;
 
-	case SetpointType::SurfaceVehicleThrustSteering:
+	case SetpointType::RoverThrottleSteering:
 		control_mode.flag_control_allocation_enabled = true;
+		control_mode.flag_control_velocity_enabled = true;
 		break;
 
 	case SetpointType::Trajectory_6dof:
@@ -187,23 +190,15 @@ SetpointTypeResult isSetpointTypeValid(SetpointType setpoint_type, uint8_t vehic
 	case SetpointType::Trajectory:
 	case SetpointType::Rates:
 	case SetpointType::Attitude:
-	case SetpointType::ThrustAndTorque:
-	case SetpointType::PositionTriplet:
-
-		// In external modes the rover modules only run the controllers fed by the surface vehicle setpoints
-		if (vehicle_type == vehicle_status_s::VEHICLE_TYPE_ROVER) {
-			return SetpointTypeResult::Unsupported;
-		}
-
 		return SetpointTypeResult::Success;
 
-	case SetpointType::SurfaceVehiclePosition:
-	case SetpointType::SurfaceVehicleSpeedAttitude:
-	case SetpointType::SurfaceVehicleSpeedRate:
-	case SetpointType::SurfaceVehicleSpeedSteering:
-	case SetpointType::SurfaceVehicleThrustAttitude:
-	case SetpointType::SurfaceVehicleThrustRate:
-	case SetpointType::SurfaceVehicleThrustSteering:
+	case SetpointType::RoverPosition:
+	case SetpointType::RoverSpeedAttitude:
+	case SetpointType::RoverSpeedRate:
+	case SetpointType::RoverSpeedSteering:
+	case SetpointType::RoverThrottleAttitude:
+	case SetpointType::RoverThrottleRate:
+	case SetpointType::RoverThrottleSteering:
 		if (vehicle_type == vehicle_status_s::VEHICLE_TYPE_ROVER) {
 			return SetpointTypeResult::Success;
 		}
@@ -218,93 +213,14 @@ SetpointTypeResult isSetpointTypeValid(SetpointType setpoint_type, uint8_t vehic
 		}
 
 		return SetpointTypeResult::Unsupported;
+
+	case SetpointType::ThrustAndTorque:
+		return SetpointTypeResult::Success;
+
+	case SetpointType::PositionTriplet:
+		return SetpointTypeResult::Success;
 	}
 
 	return SetpointTypeResult::Unknown;
-}
-
-void getSetpointTopics(SetpointType setpoint_type, SetpointTopics &topics)
-{
-	for (ORB_ID &topic : topics) {
-		topic = ORB_ID::INVALID;
-	}
-
-	switch (setpoint_type) {
-	case SetpointType::Invalid:
-		break;
-
-	case SetpointType::DirectActuators:
-		topics[0] = ORB_ID::actuator_motors;
-		topics[1] = ORB_ID::actuator_servos;
-		break;
-
-	case SetpointType::Goto:
-		topics[0] = ORB_ID::goto_setpoint;
-		break;
-
-	case SetpointType::FixedwingLateralLongitudinal:
-		topics[0] = ORB_ID::fixed_wing_lateral_setpoint;
-		topics[1] = ORB_ID::fixed_wing_longitudinal_setpoint;
-		break;
-
-	case SetpointType::Trajectory:
-		topics[0] = ORB_ID::trajectory_setpoint;
-		break;
-
-	case SetpointType::Rates:
-		topics[0] = ORB_ID::vehicle_rates_setpoint;
-		break;
-
-	case SetpointType::Attitude:
-		topics[0] = ORB_ID::vehicle_attitude_setpoint;
-		break;
-
-	case SetpointType::SurfaceVehiclePosition:
-		topics[0] = ORB_ID::surface_vehicle_position_setpoint;
-		break;
-
-	case SetpointType::SurfaceVehicleSpeedAttitude:
-		topics[0] = ORB_ID::surface_vehicle_speed_setpoint;
-		topics[1] = ORB_ID::surface_vehicle_attitude_setpoint;
-		break;
-
-	case SetpointType::SurfaceVehicleSpeedRate:
-		topics[0] = ORB_ID::surface_vehicle_speed_setpoint;
-		topics[1] = ORB_ID::surface_vehicle_rate_setpoint;
-		break;
-
-	case SetpointType::SurfaceVehicleSpeedSteering:
-		topics[0] = ORB_ID::surface_vehicle_speed_setpoint;
-		topics[1] = ORB_ID::surface_vehicle_steering_setpoint;
-		break;
-
-	case SetpointType::SurfaceVehicleThrustAttitude:
-		topics[0] = ORB_ID::surface_vehicle_thrust_setpoint;
-		topics[1] = ORB_ID::surface_vehicle_attitude_setpoint;
-		break;
-
-	case SetpointType::SurfaceVehicleThrustRate:
-		topics[0] = ORB_ID::surface_vehicle_thrust_setpoint;
-		topics[1] = ORB_ID::surface_vehicle_rate_setpoint;
-		break;
-
-	case SetpointType::SurfaceVehicleThrustSteering:
-		topics[0] = ORB_ID::surface_vehicle_thrust_setpoint;
-		topics[1] = ORB_ID::surface_vehicle_steering_setpoint;
-		break;
-
-	case SetpointType::Trajectory_6dof:
-		topics[0] = ORB_ID::trajectory_setpoint6dof;
-		break;
-
-	case SetpointType::ThrustAndTorque:
-		topics[0] = ORB_ID::vehicle_thrust_setpoint;
-		topics[1] = ORB_ID::vehicle_torque_setpoint;
-		break;
-
-	case SetpointType::PositionTriplet:
-		topics[0] = ORB_ID::position_setpoint_triplet;
-		break;
-	}
 }
 } // namespace mode_util

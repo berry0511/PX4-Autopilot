@@ -42,6 +42,7 @@
 #include <sys/socket.h>
 
 #include <nuttx/can.h>
+#include <netpacket/can.h>
 
 namespace uavcan_socketcan
 {
@@ -49,48 +50,8 @@ namespace uavcan_socketcan
 class CanIface : public uavcan::ICanIface
 	, uavcan::Noncopyable
 {
-public:
-	/**
-	 * Controller fault confinement and error counters, from the NuttX
-	 * SIOCGCANERRORS ioctl. `errors` counts bus errors the driver has seen
-	 * since the interface came up and only ever grows; `tec`/`rec` are the
-	 * live CAN error counters, which fall again as the bus recovers.
-	 */
-	struct BusErrors {
-		uint8_t  state{0};
-		uint8_t  tec{0};
-		uint8_t  rec{0};
-		uint32_t errors{0};
-		uint32_t rx_overruns{0};
-
-		static constexpr uint8_t Active  = 0;
-		static constexpr uint8_t Warning = 1;
-		static constexpr uint8_t Passive = 2;
-		static constexpr uint8_t BusOff  = 3;
-	};
-
-private:
-	// The STM32H7 driver's data-phase sample point, so both chips time CAN FD the same way
-	static constexpr uint32_t DataSamplePointPercent = 75;
-
-	// Every node switches to the data phase at its own nominal sample point, so nodes whose nominal sample points
-	// differ disagree on where each data bit starts. NuttX's FlexCAN default of 80 % against ARK32's 90 % failed at
-	// 4 Mbit/s data. FlexCAN at 1 Mbit/s rounds this request to 85 %, which ran 4 and 5 Mbit/s cleanly; the STM32H7
-	// driver uses 87.5 %.
-	static constexpr uint32_t CanFdNominalSamplePointPercent = 90;
-
 	int               _fd{-1};
-	uint32_t          _index{0};
-	bool              _can_fd{false};             ///< the socket takes CAN FD frames (CAN_RAW_FD_FRAMES)
-	uint32_t          _requested_data_bitrate{0}; ///< UAVCAN_FD_RATEn, 0 for classic
-	uint32_t          _data_bitrate{0};           ///< data rate the controller runs, 0 while the port is classic
-	uint32_t          _data_samplep{0};           ///< data-phase sample point the controller applied, percent
-	uint32_t          _arbi_samplep{0};           ///< nominal sample point the controller applied, percent
-	uint32_t          _fd_rx_frames{0};
-	uint32_t          _fd_tx_frames{0};
-
-	mutable BusErrors _bus_errors;
-	mutable bool      _bus_errors_valid{false};
+	bool              _can_fd{false};
 
 	//// Send msg structure
 	struct iovec       _send_iov {};
@@ -123,17 +84,10 @@ private:
 	unsigned     _loopback_head{0};
 	unsigned     _loopback_count{0};
 
-	uint32_t     _frames_sent{0};
-
 	void pushLoopback(const uavcan::CanFrame &frame);
 
 public:
-	/**
-	 * Open and bind the socket for can<index>. A nonzero data_bitrate asks
-	 * for CAN FD on this port, which setBitRate() then programs.
-	 */
-	uavcan::uint32_t socketInit(uint32_t index, uint32_t data_bitrate = 0);
-	void socketClose();
+	uavcan::uint32_t socketInit(uint32_t index);
 
 	uavcan::int16_t send(const uavcan::CanFrame &frame,
 			     uavcan::MonotonicTime tx_deadline,
@@ -149,61 +103,11 @@ public:
 
 	uavcan::uint64_t getErrorCount() const override;
 
-#if UAVCAN_SUPPORT_CANFD
-	bool isCanFd() const override { return _data_bitrate != 0; }
-#endif
-	uavcan::uint32_t getDataBitRate() const { return _data_bitrate; }
-	uavcan::uint32_t getDataSamplePoint() const { return _data_samplep; }
-	uavcan::uint32_t getFdRxFrames() const { return _fd_rx_frames; }
-	uavcan::uint32_t getFdTxFrames() const { return _fd_tx_frames; }
-
-	/**
-	 * The NuttX driver works out the bit timing, and setBitRate() falls back
-	 * to classic when it refuses a rate, so only the ordering is checked here.
-	 */
-	static int checkDataBitRate(uavcan::uint32_t bitrate, uavcan::uint32_t data_bitrate)
-	{
-		return (data_bitrate >= bitrate) ? 0 : -1;
-	}
-
 	uavcan::uint16_t getNumFilters() const override;
 
 	int getFD();
 
 	bool hasLoopbackPending() const { return _loopback_count > 0; }
-
-	/// Frames NuttX has taken into a mailbox
-	uint32_t framesSent() const { return _frames_sent; }
-
-
-	/**
-	 * Read the counters from the driver into the cache. NuttX descriptor
-	 * tables are per task group, so this must run on the uavcan work queue
-	 * that owns the socket; getErrorCount() does that every status period.
-	 * Returns 0 on success, -1 if the ioctl is unavailable on this build.
-	 */
-	int pollErrors() const;
-
-	/**
-	 * Last polled counters, readable from any task (`uavcan status` runs in
-	 * the nsh task). Returns false until the first successful poll.
-	 */
-	bool lastErrors(BusErrors &out) const
-	{
-		out = _bus_errors;
-		return _bus_errors_valid;
-	}
-
-	static const char *busStateName(uint8_t state);
-
-	/**
-	 * Program the controller's nominal bit rate if it differs from what is
-	 * running, and on a CAN FD port the data rate too. A data rate the
-	 * controller refuses leaves the port classic.
-	 * Returns 0 on success or when the ioctl is unavailable,
-	 * negative if the controller rejected the rate.
-	 */
-	int setBitRate(uint32_t bitrate);
 };
 
 /**
@@ -222,21 +126,13 @@ public:
 	CanDriver() : update_event_(*this)
 	{}
 
-	uavcan::int32_t initIface(uint32_t index, uint32_t data_bitrate = 0)
+	uavcan::int32_t initIface(uint32_t index)
 	{
 		if (index > (UAVCAN_SOCKETCAN_NUM_IFACES - 1)) {
 			return -1;
 		}
 
-		return if_[index].socketInit(index, data_bitrate);
-	}
-
-	void closeIfaces()
-	{
-		for (int i = 0; i < UAVCAN_SOCKETCAN_NUM_IFACES; i++) {
-			if_[i].socketClose();
-			pfds[i].fd = -1;
-		}
+		return if_[index].socketInit(index);
 	}
 
 	/**
@@ -303,18 +199,6 @@ public:
 	{
 		for (int i = 0; i < UAVCAN_SOCKETCAN_NUM_IFACES; i++) {
 			driver.initIface(i);
-		}
-
-		return driver.init(bitrate);
-	}
-
-	/**
-	 * Same, with a CAN FD data bit rate per interface; 0 keeps that interface classic.
-	 */
-	int init(uavcan::uint32_t bitrate, const uavcan::uint32_t (&data_bitrates)[UAVCAN_SOCKETCAN_NUM_IFACES])
-	{
-		for (int i = 0; i < UAVCAN_SOCKETCAN_NUM_IFACES; i++) {
-			driver.initIface(i, data_bitrates[i]);
 		}
 
 		return driver.init(bitrate);

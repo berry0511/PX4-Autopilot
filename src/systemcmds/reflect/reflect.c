@@ -91,21 +91,11 @@ static void check_blocks(struct block **blocks, uint32_t nblocks)
 	}
 }
 
-static void free_blocks(struct block **blocks, uint32_t nblocks)
-{
-	for (uint32_t n = 0; n < nblocks; n++) {
-		free(blocks[n]);
-	}
-
-	free(blocks);
-}
-
 int
 reflect_main(int argc, char *argv[])
 {
 	uint32_t total = 0;
 	uint32_t nblocks = 0;
-	int ret = OK;
 	printf("Starting reflector\n");
 
 	struct block **blocks = NULL;
@@ -126,13 +116,14 @@ reflect_main(int argc, char *argv[])
 		char buf[128];
 		ssize_t n = read(0, buf, sizeof(buf));
 
-		if (n <= 0) {
+		if (n < 0) {
 			break;
 		}
 
-		if (write(1, buf, n) < 0) {
-			ret = -1;
-			break;
+		if (n > 0) {
+			if (write(1, buf, n) < 0) {
+				return -1;
+			}
 		}
 
 		total += n;
@@ -143,7 +134,5 @@ reflect_main(int argc, char *argv[])
 		}
 	}
 
-	free_blocks(blocks, nblocks);
-
-	return ret;
+	return OK;
 }

@@ -225,11 +225,15 @@ CDev::poll(file_t *filep, px4_pollfd_struct_t *fds, bool setup)
 			const uint8_t new_count = _max_pollwaiters > 0 ? _max_pollwaiters * 2 : 1;
 			px4_pollfd_struct_t **prev_pollset = _pollset;
 
+#ifdef __PX4_NUTTX
 			// malloc uses a semaphore, we need to call it enabled IRQ's
-			ATOMIC_PAUSE;
+			px4_leave_critical_section(flags);
+#endif
 			px4_pollfd_struct_t **new_pollset = new px4_pollfd_struct_t *[new_count];
 
-			ATOMIC_RESUME;
+#ifdef __PX4_NUTTX
+			flags = px4_enter_critical_section();
+#endif
 
 			if (prev_pollset == _pollset) {
 				// no one else updated the _pollset meanwhile, so we're good to go
@@ -248,23 +252,31 @@ CDev::poll(file_t *filep, px4_pollfd_struct_t *fds, bool setup)
 				_max_pollwaiters = new_count;
 
 				// free the previous _pollset (we need to unlock here which is fine because we don't access _pollset anymore)
-				ATOMIC_PAUSE;
+#ifdef __PX4_NUTTX
+				px4_leave_critical_section(flags);
+#endif
 
 				if (prev_pollset) {
 					delete[](prev_pollset);
 				}
 
-				ATOMIC_RESUME;
+#ifdef __PX4_NUTTX
+				flags = px4_enter_critical_section();
+#endif
 
 				// Success
 				ret = PX4_OK;
 				break;
 			}
 
-			ATOMIC_PAUSE;
+#ifdef __PX4_NUTTX
+			px4_leave_critical_section(flags);
+#endif
 			// We have to retry
 			delete[] new_pollset;
-			ATOMIC_RESUME;
+#ifdef __PX4_NUTTX
+			flags = px4_enter_critical_section();
+#endif
 		}
 
 		if (ret == PX4_OK) {
@@ -275,20 +287,10 @@ CDev::poll(file_t *filep, px4_pollfd_struct_t *fds, bool setup)
 			 */
 			fds->revents |= fds->events & poll_state(filep);
 
-			/* yes? invoke the callback */
-#ifdef __PX4_NUTTX
-
-			if (fds->revents != 0 && fds->cb != nullptr) {
-				fds->cb(fds);
-			}
-
-#else
-
+			/* yes? post the notification */
 			if (fds->revents != 0) {
 				px4_sem_post(fds->sem);
 			}
-
-#endif
 
 		}
 
@@ -333,19 +335,9 @@ CDev::poll_notify_one(px4_pollfd_struct_t *fds, px4_pollevent_t events)
 
 	PX4_DEBUG(" Events fds=%p %0x %0x %0x", fds, fds->revents, fds->events, events);
 
-#ifdef __PX4_NUTTX
-
-	if (fds->revents != 0 && fds->cb != nullptr) {
-		fds->cb(fds);
-	}
-
-#else
-
 	if (fds->revents != 0) {
 		px4_sem_post(fds->sem);
 	}
-
-#endif
 }
 
 int

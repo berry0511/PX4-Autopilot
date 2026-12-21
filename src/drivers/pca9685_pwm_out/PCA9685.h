@@ -83,7 +83,6 @@
 // common sense
 #define PCA9685_PWM_CHANNEL_COUNT 16
 #define PCA9685_PWM_RES 4096
-#define PCA9685_DEFAULT_CLOCK_FREQ 25000000
 
 namespace drv_pca9685_pwm
 {
@@ -119,12 +118,6 @@ public:
 	 * Get the real frequency
 	 */
 	float inline getFreq() {return currentFreq;}
-
-	/*
-	 * Get the clock source, read from the parameters when the driver starts
-	 */
-	bool inline hasExternalClock() {return externalClock;}
-	uint32_t inline getClockFreq() {return clockReference;}
 
 	uint16_t inline calcRawFromPulse(uint16_t pulse_width)
 	{
@@ -174,8 +167,6 @@ protected:
 	int writePWM(uint8_t idx, const uint16_t *value, uint8_t num);
 
 private:
-	bool externalClock{false};
-	uint32_t clockReference{PCA9685_DEFAULT_CLOCK_FREQ};
 	float currentFreq;
 };
 

@@ -17,10 +17,7 @@ Before calibration they must be [enabled via the corresponding parameter](../adv
 
 ## 执行校准
 
-All connected airspeed sensors are calibrated in one run.
-The zero reading is taken from every sensor at the same time, but you are prompted to blow into each pitot in turn.
-
-To calibrate the airspeed sensor(s):
+To calibrate the airspeed sensor:
 
 1. Start _QGroundControl_ and connect the vehicle.
 
@@ -37,7 +34,7 @@ To calibrate the airspeed sensor(s):
 
 6. Click **OK** to start the calibration.
 
-7. Once asked for, blow into the tip of each pitot tube to signal the end of its calibration.
+7. Once asked for, blow into the tip of the pitot tube to signal the end of calibration.
 
    :::tip
    Blowing into the tube is also a basic check that the dynamic and static ports are installed correctly.

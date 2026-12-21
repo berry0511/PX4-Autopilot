@@ -48,7 +48,7 @@ MavlinkULog *MavlinkULog::_instance = nullptr;
 px4_sem_t MavlinkULog::_lock;
 
 
-MavlinkULog::MavlinkULog(int datarate, float max_rate_factor, uint32_t target_system, uint8_t target_component)
+MavlinkULog::MavlinkULog(int datarate, float max_rate_factor, uint8_t target_system, uint8_t target_component)
 	: _target_system(target_system), _target_component(target_component),
 	  _max_rate_factor(max_rate_factor),
 	  _max_num_messages(math::max(1, (int)ceilf((_rate_calculation_delta_t / 1e6f) * _max_rate_factor * datarate /
@@ -99,12 +99,7 @@ int MavlinkULog::handle_update(mavlink_channel_t channel)
 	if (_last_sent_time) {
 		bool check_for_updates = false;
 
-		bool ack_received = false;
-		lock();
-		ack_received = _ack_received;
-		unlock();
-
-		if (ack_received) {
+		if (_ack_received) {
 			_last_sent_time = 0;
 			check_for_updates = true;
 
@@ -124,9 +119,10 @@ int MavlinkULog::handle_update(mavlink_channel_t channel)
 					msg.sequence = ulog_data.msg_sequence;
 					msg.length = ulog_data.length;
 					msg.first_message_offset = ulog_data.first_message_offset;
+					msg.target_system = _target_system;
 					msg.target_component = _target_component;
 					memcpy(msg.data, ulog_data.data, sizeof(msg.data));
-					mavlink_msg_send_struct_target(channel, LOGGING_DATA_ACKED, &msg, _target_system);
+					mavlink_msg_logging_data_acked_send_struct(channel, &msg);
 				}
 			}
 		}
@@ -160,18 +156,20 @@ int MavlinkULog::handle_update(mavlink_channel_t channel)
 				msg.sequence = ulog_data.msg_sequence;
 				msg.length = ulog_data.length;
 				msg.first_message_offset = ulog_data.first_message_offset;
+				msg.target_system = _target_system;
 				msg.target_component = _target_component;
 				memcpy(msg.data, ulog_data.data, sizeof(msg.data));
-				mavlink_msg_send_struct_target(channel, LOGGING_DATA_ACKED, &msg, _target_system);
+				mavlink_msg_logging_data_acked_send_struct(channel, &msg);
 
 			} else {
 				mavlink_logging_data_t msg;
 				msg.sequence = ulog_data.msg_sequence;
 				msg.length = ulog_data.length;
 				msg.first_message_offset = ulog_data.first_message_offset;
+				msg.target_system = _target_system;
 				msg.target_component = _target_component;
 				memcpy(msg.data, ulog_data.data, sizeof(msg.data));
-				mavlink_msg_send_struct_target(channel, LOGGING_DATA, &msg, _target_system);
+				mavlink_msg_logging_data_send_struct(channel, &msg);
 			}
 		}
 
@@ -182,19 +180,16 @@ int MavlinkULog::handle_update(mavlink_channel_t channel)
 	hrt_abstime t = hrt_absolute_time();
 
 	if (t > _next_rate_check) {
-		const float current_rate_factor = (_current_num_msgs < _max_num_messages)
-						  ? _max_rate_factor * (float)_current_num_msgs / _max_num_messages
-						  : _max_rate_factor;
+		if (_current_num_msgs < _max_num_messages) {
+			_current_rate_factor = _max_rate_factor * (float)_current_num_msgs / _max_num_messages;
 
-		// display_status() copies this value on the caller's thread; serialize
-		// the update with the same lock that protects the object's lifetime.
-		lock();
-		_current_rate_factor = current_rate_factor;
-		unlock();
+		} else {
+			_current_rate_factor = _max_rate_factor;
+		}
 
 		_current_num_msgs = 0;
 		_next_rate_check = t + _rate_calculation_delta_t;
-		PX4_DEBUG("current rate=%.3f (max=%i msgs in %.3fs)", (double)current_rate_factor, _max_num_messages,
+		PX4_DEBUG("current rate=%.3f (max=%i msgs in %.3fs)", (double)_current_rate_factor, _max_num_messages,
 			  (double)(_rate_calculation_delta_t / 1e6));
 	}
 
@@ -211,7 +206,7 @@ void MavlinkULog::initialize()
 	_init = true;
 }
 
-MavlinkULog *MavlinkULog::try_start(int datarate, float max_rate_factor, uint32_t target_system,
+MavlinkULog *MavlinkULog::try_start(int datarate, float max_rate_factor, uint8_t target_system,
 				    uint8_t target_component)
 {
 	MavlinkULog *ret = nullptr;
@@ -235,11 +230,11 @@ MavlinkULog *MavlinkULog::try_start(int datarate, float max_rate_factor, uint32_
 	return ret;
 }
 
-void MavlinkULog::stop(MavlinkULog *stream)
+void MavlinkULog::stop()
 {
 	lock();
 
-	if (stream && stream == _instance) {
+	if (_instance) {
 		delete _instance;
 		_instance = nullptr;
 	}
@@ -247,35 +242,18 @@ void MavlinkULog::stop(MavlinkULog *stream)
 	unlock();
 }
 
-void MavlinkULog::handle_ack(MavlinkULog *stream, const mavlink_logging_ack_t &ack)
+void MavlinkULog::handle_ack(mavlink_logging_ack_t ack)
 {
 	lock();
 
-	// Make sure the caller's pointer still refers to the live singleton: stop()
-	// may have deleted this link's stream and another link may have started one.
-	if (stream && stream == _instance && stream->_wait_for_ack_sequence == ack.sequence) {
-		stream->_ack_received = true;
-		stream->publish_ack(ack.sequence);
+	if (_instance) { // make sure stop() was not called right before
+		if (_wait_for_ack_sequence == ack.sequence) {
+			_ack_received = true;
+			publish_ack(ack.sequence);
+		}
 	}
 
 	unlock();
-}
-
-bool MavlinkULog::get_data_rates(const MavlinkULog *stream, float &current_data_rate, float &maximum_data_rate)
-{
-	lock();
-
-	// _lock also protects deletion in stop(), so the dereference below cannot
-	// race with the object being freed.
-	const bool valid = stream && stream == _instance;
-
-	if (valid) {
-		current_data_rate = stream->_current_rate_factor;
-		maximum_data_rate = stream->_max_rate_factor;
-	}
-
-	unlock();
-	return valid;
 }
 
 void MavlinkULog::publish_ack(uint16_t sequence)

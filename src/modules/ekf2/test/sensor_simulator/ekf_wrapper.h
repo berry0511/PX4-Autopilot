@@ -87,10 +87,10 @@ public:
 	void disableGpsHeadingFusion();
 	bool isIntendingGpsHeadingFusion() const;
 
-	void enableFlowFusion(uint8_t slot = 0);
-	void disableFlowFusion(uint8_t slot = 0);
+	void enableFlowFusion();
+	void disableFlowFusion();
 	bool isIntendingFlowFusion() const;
-	void setFlowOffset(const matrix::Vector3f &offset, uint8_t slot = 0);
+	void setFlowOffset(const matrix::Vector3f &offset);
 
 	void enableExternalVisionPositionFusion();
 	void disableExternalVisionPositionFusion();

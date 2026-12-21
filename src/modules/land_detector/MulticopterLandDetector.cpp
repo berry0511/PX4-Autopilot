@@ -82,9 +82,6 @@ MulticopterLandDetector::MulticopterLandDetector()
 	_paramHandle.crawlSpeed = param_find("MPC_LAND_CRWL");
 	_minimum_thrust_8s_hysteresis.set_hysteresis_time_from(false, 8_s);
 	_freefall_hysteresis.set_hysteresis_time_from(false, 300_ms);
-
-	// all detection states are time-based hysteresis of 300 ms or longer, so 50 Hz is plenty
-	_set_update_interval(20_ms);
 }
 
 void MulticopterLandDetector::_update_topics()
@@ -168,9 +165,7 @@ bool MulticopterLandDetector::_get_ground_contact_state()
 {
 	const hrt_abstime time_now_us = hrt_absolute_time();
 
-	const bool lpos_available = (time_now_us < _vehicle_local_position.timestamp + 1_s);
-
-	bool vertical_movement;
+	const bool lpos_available = ((time_now_us - _vehicle_local_position.timestamp) < 1_s);
 
 	if (lpos_available) {
 		// Check if we are moving vertically.
@@ -185,21 +180,20 @@ bool MulticopterLandDetector::_get_ground_contact_state()
 		}
 
 		if (_vehicle_local_position.v_z_valid && (fabsf(_vehicle_local_position.vz) < vertical_velocity_threshold)) {
-			vertical_movement = false;
+			_vertical_movement = false;
 
 		} else if (_vehicle_local_position.z_valid && (fabsf(_vehicle_local_position.z_deriv) < vertical_velocity_threshold)) {
 			// The Z derivative is often less accurate than VZ but is less affected by biased velocity measurements.
-			vertical_movement = false;
+			_vertical_movement = false;
 
 		} else {
-			vertical_movement = true;
+			_vertical_movement = true;
 		}
 
 	} else {
-		vertical_movement = true;
+		_vertical_movement = true;
 	}
 
-	_land_detected.vertical_movement |= vertical_movement;
 
 	// Check if we are moving horizontally.
 	if (lpos_available && _vehicle_local_position.v_xy_valid) {
@@ -210,16 +204,14 @@ bool MulticopterLandDetector::_get_ground_contact_state()
 		_horizontal_movement = false; // not known
 	}
 
-	_land_detected.horizontal_movement |= _horizontal_movement;
-
-	if (lpos_available && _vehicle_local_position.dist_bottom_valid && _param_lndmc_alt_gnd.get() > 0) {
-		_below_gnd_effect_hgt = _vehicle_local_position.dist_bottom < _param_lndmc_alt_gnd.get();
+	if (lpos_available && _vehicle_local_position.dist_bottom_valid && _param_lndmc_alt_gnd_effect.get() > 0) {
+		_below_gnd_effect_hgt = _vehicle_local_position.dist_bottom < _param_lndmc_alt_gnd_effect.get();
 
 	} else {
 		_below_gnd_effect_hgt = false;
 	}
 
-	const bool hover_thrust_estimate_valid = (time_now_us < _hover_thrust_estimate_last_valid + 1_s);
+	const bool hover_thrust_estimate_valid = ((time_now_us - _hover_thrust_estimate_last_valid) < 1_s);
 
 	if (!_in_descend || hover_thrust_estimate_valid) {
 		// continue using valid hover thrust if it became invalid during descent
@@ -237,9 +229,8 @@ bool MulticopterLandDetector::_get_ground_contact_state()
 	// so stale data would cause false landed-state detection. This intentionally disables
 	// thrust-based landing detection for that mode — the companion should handle its own
 	// landing logic.
-	const bool has_low_throttle = _vehicle_thrust_setpoint_valid && (_vehicle_thrust_setpoint_throttle <= sys_low_throttle);
-	_land_detected.has_low_throttle &= has_low_throttle;
-	bool ground_contact = has_low_throttle;
+	_has_low_throttle = _vehicle_thrust_setpoint_valid && (_vehicle_thrust_setpoint_throttle <= sys_low_throttle);
+	bool ground_contact = _has_low_throttle;
 
 	// if we have a valid velocity setpoint and the vehicle is demanded to go down but no vertical movement present,
 	// we then can assume that the vehicle hit ground
@@ -261,19 +252,16 @@ bool MulticopterLandDetector::_get_ground_contact_state()
 		_in_descend = false;
 	}
 
-	_land_detected.in_descend &= _in_descend;
-
 	// if there is no distance to ground estimate available then don't enforce using it.
 	// if a distance to the ground estimate is generally available (_dist_bottom_is_observable=true), then
 	// we already increased the hysteresis for the land detection states in order to reduce the chance of false positives.
 	const bool skip_close_to_ground_check = !_dist_bottom_is_observable || !_vehicle_local_position.dist_bottom_valid;
-	const bool close_to_ground_or_skipped_check = _is_close_to_ground() || skip_close_to_ground_check;
-	_land_detected.close_to_ground_or_skipped_check &= close_to_ground_or_skipped_check;
+	_close_to_ground_or_skipped_check = _is_close_to_ground() || skip_close_to_ground_check;
 
 	// TODO: we need an accelerometer based check for vertical movement for flying without GPS
 	return !_armed ||
-	       (close_to_ground_or_skipped_check && ground_contact
-		&& !_horizontal_movement && !vertical_movement);
+	       (_close_to_ground_or_skipped_check && ground_contact
+		&& !_horizontal_movement && !_vertical_movement);
 }
 
 bool MulticopterLandDetector::_get_maybe_landed_state()
@@ -306,16 +294,15 @@ bool MulticopterLandDetector::_get_maybe_landed_state()
 		max_rotation_threshold *= 2.5f;
 	}
 
-	const bool rotational_movement = _angular_velocity.xy().norm() > max_rotation_threshold;
-	_land_detected.rotational_movement |= rotational_movement;
+	_rotational_movement = _angular_velocity.xy().norm() > max_rotation_threshold;
 
 	// If vertical velocity is available: ground contact, no thrust, no movement -> landed
-	const bool local_position_updated = now < _vehicle_local_position.timestamp + 1_s;
+	const bool local_position_updated = (now - _vehicle_local_position.timestamp) < 1_s;
 	const bool vertical_velocity_valid = _vehicle_local_position.v_z_valid;
 	const bool vertical_estimate = local_position_updated && vertical_velocity_valid;
 
 	return !_armed ||
-	       (minimum_thrust_now && !_freefall_hysteresis.get_state() && !rotational_movement
+	       (minimum_thrust_now && !_freefall_hysteresis.get_state() && !_rotational_movement
 		&& ((vertical_estimate && _ground_contact_hysteresis.get_state())
 		    || (!vertical_estimate && _minimum_thrust_8s_hysteresis.get_state())));
 }

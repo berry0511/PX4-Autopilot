@@ -39,7 +39,7 @@
 
 
 #ifndef COMMS_H_
-#define COMMS_H_
+#define COMMS_H
 
 __EXPORT int open_uart(const char *device);
 

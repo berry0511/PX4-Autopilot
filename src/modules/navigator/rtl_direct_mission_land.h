@@ -33,7 +33,7 @@
 /**
  * @file rtl_direct_mission_land.h
  *
- * Helper class for Return
+ * Helper class for RTL
  *
  * @author Julian Oes <julian@oes.ch>
  * @author Anton Babushkin <anton.babushkin@me.com>
@@ -44,7 +44,6 @@
 #include "rtl_base.h"
 
 #include <lib/rtl/rtl_time_estimator.h>
-#include <matrix/math.hpp>
 
 #include <uORB/Subscription.hpp>
 #include <uORB/topics/home_position.h>
@@ -55,7 +54,7 @@ class Navigator;
 class RtlDirectMissionLand : public RtlBase
 {
 public:
-	RtlDirectMissionLand(Navigator *navigator, const mission_s &mission);
+	RtlDirectMissionLand(Navigator *navigator);
 	~RtlDirectMissionLand() = default;
 
 	void on_activation() override;
@@ -63,15 +62,8 @@ public:
 
 	rtl_time_estimate_s calc_rtl_time_estimate() override;
 
+	void setReturnAltMin(bool min) override { _enforce_rtl_alt = min; };
 	void setRtlAlt(float alt) override {_rtl_alt = alt;};
-
-#if CONFIG_NAVIGATOR_GEOFENCE_AVOIDANCE
-	/**
-	 * @brief Destination the geofence-avoidance planner should route to: the start of the mission
-	 * landing sequence (first position item after DO_LAND_START). (NaN, NaN) if not yet known.
-	 */
-	matrix::Vector2d getRtlPlannerDestination() override;
-#endif // CONFIG_NAVIGATOR_GEOFENCE_AVOIDANCE
 
 private:
 	bool setNextMissionItem() override;
@@ -80,8 +72,8 @@ private:
 	bool checkNeedsToClimb();
 
 	bool _needs_climbing{false}; 	//< Flag if climbing is required at the start
+	bool _enforce_rtl_alt{false};
 	float _rtl_alt{0.0f};	///< AMSL altitude at which the vehicle should return to the land position
-	position_setpoint_s _setpoint_on_activation{}; ///< snapshot of the current setpoint taken before reset on activation, used to continue an established loiter through the climb
 
 	RtlTimeEstimator _rtl_time_estimator;
 };

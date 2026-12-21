@@ -58,10 +58,11 @@
 
 #if defined(CONFIG_SENSORS_VEHICLE_AIRSPEED)
 # include <drivers/drv_sensor.h>
-# include <lib/drivers/device/Device.hpp>
 # include <drivers/drv_adc.h>
+# include <lib/airspeed/airspeed.h>
+# include <uORB/topics/airspeed.h>
 # include <uORB/topics/differential_pressure.h>
-# include "vehicle_airspeed/VehicleAirspeed.hpp"
+# include <uORB/topics/vehicle_air_data.h>
 #endif // CONFIG_SENSORS_VEHICLE_AIRSPEED
 
 #if defined(CONFIG_SENSORS_VEHICLE_AIR_DATA)
@@ -162,6 +163,14 @@ private:
 
 #if defined(CONFIG_SENSORS_VEHICLE_AIRSPEED)
 	/**
+	 * Poll the differential pressure sensor for updated data.
+	 *
+	 * @param raw	Combined sensor data structure into which
+	 *		data should be returned.
+	 */
+	void diff_pres_poll();
+
+	/**
 	 * Poll the ADC and update readings to suit.
 	 *
 	 * @param raw	Combined sensor data structure into which
@@ -169,23 +178,48 @@ private:
 	 */
 	void adc_poll();
 
-	void		InitializeVehicleAirspeed();
+	uORB::Subscription _diff_pres_sub {ORB_ID(differential_pressure)};
+	uORB::Subscription _vehicle_air_data_sub{ORB_ID(vehicle_air_data)};
 
-	VehicleAirspeed *_vehicle_airspeed_list[calibration::DifferentialPressure::MAX_SENSOR_COUNT] {};
-	uint8_t _n_diff_pres{0};
+	uORB::Publication<airspeed_s>             _airspeed_pub{ORB_ID(airspeed)};
+
+	DataValidator	_airspeed_validator;		/**< data validator to monitor airspeed */
+
+	float _diff_pres_pressure_sum{0.f};
+	float _diff_pres_temperature_sum{0.f};
+	float _baro_pressure_sum{0.f};
+
+	int _diff_pres_count{0};
+
+	uint64_t _airspeed_last_publish{0};
+	uint64_t _diff_pres_timestamp_sum{0};
 
 # ifdef ADC_AIRSPEED_VOLTAGE_CHANNEL
 	uORB::Subscription _adc_report_sub {ORB_ID(adc_report)};
 	uORB::PublicationMulti<differential_pressure_s> _diff_pres_pub{ORB_ID(differential_pressure)};
+# endif // ADC_AIRSPEED_VOLTAGE_CHANNEL
 
 	struct Parameters {
+		float diff_pres_offset_pa;
+#ifdef ADC_AIRSPEED_VOLTAGE_CHANNEL
 		float diff_pres_analog_scale;
-	} _parameters {}; /**< local copies of interesting parameters */
+#endif /* ADC_AIRSPEED_VOLTAGE_CHANNEL */
+
+		int32_t air_cmodel;
+		float air_tube_length;
+		float air_tube_diameter_mm;
+	} _parameters{}; /**< local copies of interesting parameters */
 
 	struct ParameterHandles {
+		param_t diff_pres_offset_pa;
+#ifdef ADC_AIRSPEED_VOLTAGE_CHANNEL
 		param_t diff_pres_analog_scale;
-	} _parameter_handles {};		/**< handles for interesting parameters */
-# endif // ADC_AIRSPEED_VOLTAGE_CHANNEL
+#endif /* ADC_AIRSPEED_VOLTAGE_CHANNEL */
+
+		param_t air_cmodel;
+		param_t air_tube_length;
+		param_t air_tube_diameter_mm;
+	} _parameter_handles{};		/**< handles for interesting parameters */
 #endif // CONFIG_SENSORS_VEHICLE_AIRSPEED
 
 #if defined(CONFIG_SENSORS_VEHICLE_ACCELERATION)
@@ -199,7 +233,6 @@ private:
 
 #if defined(CONFIG_SENSORS_VEHICLE_ANGULAR_VELOCITY)
 	VehicleAngularVelocity	_vehicle_angular_velocity;
-	VehicleAngularVelocity *_vehicle_angular_velocity_imu_list[MAX_SENSOR_COUNT] {}; // SENS_IMU_MODE 2 and 3
 #endif // CONFIG_SENSORS_VEHICLE_ANGULAR_VELOCITY
 
 #if defined(CONFIG_SENSORS_VEHICLE_MAGNETOMETER)
@@ -209,13 +242,11 @@ private:
 
 #if defined(CONFIG_SENSORS_VEHICLE_GPS_POSITION)
 	VehicleGPSPosition *_vehicle_gps_position {nullptr};
-	uint8_t _n_gnss{0};
+	uint8_t _n_gps{0};
 #endif // CONFIG_SENSORS_VEHICLE_GPS_POSITION
 
 #if defined(CONFIG_SENSORS_VEHICLE_OPTICAL_FLOW)
-	VehicleOpticalFlow *_vehicle_optical_flow[VehicleOpticalFlow::MAX_FLOW_INSTANCES] {};
-	SensorSlotBinder _flow_slot_binder{};
-	VehicleOpticalFlow::Publications _vehicle_optical_flow_pubs{};
+	VehicleOpticalFlow *_vehicle_optical_flow {nullptr};
 	uint8_t _n_optical_flow{0};
 #endif // CONFIG_SENSORS_VEHICLE_OPTICAL_FLOW
 
@@ -229,19 +260,6 @@ private:
 #if defined(CONFIG_SENSORS_VEHICLE_MAGNETOMETER)
 		(ParamInt<px4::params::SYS_HAS_MAG>) _param_sys_has_mag,
 #endif // CONFIG_SENSORS_VEHICLE_MAGNETOMETER
-		(ParamInt<px4::params::SENS_IMU_MODE>) _param_sens_imu_mode
+		(ParamBool<px4::params::SENS_IMU_MODE>) _param_sens_imu_mode
 	)
-
-	// Multi-EKF builds follow sensor_selection in SENS_IMU_MODE 0 and 3.
-	bool ekfSelectsImu() const
-	{
-#if defined(CONFIG_EKF2_MULTI_INSTANCE)
-		return (_param_sens_imu_mode.get() == 0) || (_param_sens_imu_mode.get() == 3);
-#else
-		return false;
-#endif
-	}
-
-	// SENS_IMU_MODE 2 and 3: the rate controller flies on the median of all gyros
-	bool gyroMedianEnabled() const { return (_param_sens_imu_mode.get() == 2) || (_param_sens_imu_mode.get() == 3); }
 };

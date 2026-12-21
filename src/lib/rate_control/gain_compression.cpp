@@ -36,8 +36,9 @@
 using matrix::Vector3f;
 using namespace time_literals;
 
-GainCompression3d::GainCompression3d()
+GainCompression3d::GainCompression3d(ModuleParams *parent) : ModuleParams(parent)
 {
+	updateParams();
 	_gain_compression_pub.advertise();
 }
 
@@ -46,27 +47,28 @@ void GainCompression3d::reset()
 	for (unsigned i = 0; i < 3; i++) {
 		_compression_gains[i].reset();
 	}
-
-	_gains.setOne();
 }
 
-void GainCompression3d::setCompressionGainMin(const float gain_min)
+void GainCompression3d::updateParams()
 {
+	ModuleParams::updateParams();
+
 	for (unsigned i = 0; i < 3; i++) {
-		_compression_gains[i].setCompressionGainMin(gain_min);
+		_compression_gains[i].setCompressionGainMin(_param_fw_gc_gain_min.get());
 	}
 }
 
 void GainCompression3d::update(const Vector3f &input, const float dt)
 {
-	if (!_enabled) {
+	if (!_param_fw_gc_en.get()) {
 		reset();
+		_gains.setOne();
 		return;
 	}
 
 	Vector3f hpf;
 	Vector3f lpf;
-	const float sample_freq = 1.f / math::constrain(dt, 0.125e-3f, 100e-3f); // supports rate loops up to 8kHz
+	const float sample_freq = 1.f / math::constrain(dt, 1e-3f, 100e-3f);
 
 	for (unsigned i = 0; i < 3; i++) {
 		_compression_gains[i].setLpfCutoffFrequency(sample_freq, _kLpfCutoffFrequency);
@@ -80,7 +82,7 @@ void GainCompression3d::update(const Vector3f &input, const float dt)
 
 	const hrt_abstime now = hrt_absolute_time();
 
-	if (now > _time_last_publication + 100_ms) {
+	if ((now - _time_last_publication) > 100_ms) {
 		gain_compression_s msg;
 		msg.timestamp = now;
 		_gains.copyTo(msg.compression_gains);
@@ -96,12 +98,6 @@ float GainCompression::update(const float input, const float dt)
 {
 	if (!PX4_ISFINITE(input)) {
 		return _compression_gain;
-	}
-
-	if (!_input_initialized) {
-		// seed the high-pass filter to avoid detecting a step on the first sample after a reset
-		_input_prev = input;
-		_input_initialized = true;
 	}
 
 	_hpf = _alpha_hpf * _hpf + _alpha_hpf * (input - _input_prev);

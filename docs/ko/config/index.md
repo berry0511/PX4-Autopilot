@@ -49,10 +49,6 @@ Joystick/GamePad:
 
 - [Joystick Setup](../config/joystick.md)
 
-Integrated GCS:
-
-- [Integrated Ground Control Stations](../config/integrated_gcs.md)
-
 ### Safety Configuration
 
 - [Battery Estimation Tuning](../config/battery.md) (requires [Power Module](../power_module/index.md))

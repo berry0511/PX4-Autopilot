@@ -20,11 +20,8 @@ else
 	bmm350 -I -R 8 start
 fi
 
-# BARO on I2C4.
-# Depending on market availability one of the two sensors may be populated.
-# Try to start both sensors and one will probe successfully.
-bmp388 -I -b 4 -a 0x77 -q start
-bmp581 -I -b 4 -a 0x47 -q start
+# BARO on I2C4
+bmp388 -I -b 4 -a 0x77 start
 
 
 # External sensors on I2C1
@@ -62,15 +59,8 @@ then
 	set INA_CONFIGURED yes
 fi
 
-# The Auterion autostarter also starts the PCA9685, from the EEPROM or through
-# PCA9685_EN_BUS. Only start it here when the autostarter is not available.
-if ! auterion_autostarter start
-then
-	if param greater PCA9685_EN_BUS 0
-	then
-		pca9685_pwm_out start -X
-	fi
-fi
+# Auterion auto starter
+auterion_autostarter start
 
 if param compare BAT1_V_CHANNEL -2
 then
@@ -82,3 +72,9 @@ fi
 
 # External compass IST8310 on I2C1
 ist8310 -X -b 1 -R 10 start
+
+# Start an external PWM generator
+if param greater PCA9685_EN_BUS 0
+then
+	pca9685_pwm_out start -X
+fi

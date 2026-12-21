@@ -92,13 +92,13 @@ This section contains videos that are specific to Tailsitter VTOL (videos that a
 :::: tabs
 
 :::tab WingtraOne
-[WingtraOne](https://wingtra.com/wingtraone-gen-ii-drone/)
+[WingtraOne](https://wingtra.com/mapping-drone-fast-accurate-surveying/)
 
 ![Wingtra: WingtraOne VTOL Duo Tailsitter](../../assets/airframes/vtol/wingtraone/hero.jpg)
 :::
 
 :::tab Skypull
-Skypull
+[Skypull](https://www.skypull.technology/)
 
 ![Skypull SP-1 VTOL QuadTailsitter](../../assets/airframes/vtol/skypull/skypull_sp1.jpg)
 :::

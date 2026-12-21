@@ -1,0 +1,5 @@
+menuconfig MODULES_KTY_ESTIMATOR
+	bool "kty_estimator"
+	default n
+	---help---
+		Manual-start KTY inertial input shadow. No standard estimate outputs.

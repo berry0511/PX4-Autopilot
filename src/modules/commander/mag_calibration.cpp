@@ -63,7 +63,7 @@
 #include <uORB/topics/sensor_mag.h>
 #include <uORB/topics/sensor_gyro.h>
 #include <uORB/topics/vehicle_attitude.h>
-#include <uORB/topics/vehicle_gnss.h>
+#include <uORB/topics/sensor_gps.h>
 #include <uORB/topics/mag_worker_data.h>
 
 using namespace matrix;
@@ -74,9 +74,6 @@ static constexpr int MAX_MAGS = 4;
 static constexpr float MAG_SPHERE_RADIUS_DEFAULT = 0.4f;
 static constexpr unsigned int calibration_total_points = 240;	///< The total points per magnetometer
 static constexpr unsigned int calibraton_duration_s = 42; 	///< The total duration the routine is allowed to take
-
-static constexpr float kWorstCaseEarthField = 0.65f;		///< [Gauss] maximum earth field magnitude
-static constexpr float kUnknownRangeFallback = 1.9f;		///< [Gauss] assumed full-scale range when the driver reports none
 
 calibrate_return mag_calibrate_all(orb_advert_t *mavlink_log_pub, int32_t cal_mask);
 
@@ -92,7 +89,6 @@ struct mag_worker_data_t {
 	unsigned int	calibration_points_perside;
 	uint64_t	calibration_interval_perside_us;
 	unsigned int	calibration_counter_total[MAX_MAGS];
-	float		sensor_range[MAX_MAGS];					///< [Gauss] full-scale range, 0 if unknown
 
 	float		*x[MAX_MAGS];
 	float		*y[MAX_MAGS];
@@ -173,15 +169,15 @@ static unsigned progress_percentage(mag_worker_data_t *worker_data)
 static float get_sphere_radius()
 {
 	// if GPS is available use real field intensity from world magnetic model
-	uORB::SubscriptionMultiArray<vehicle_gnss_s, 3> gnss_subs{ORB_ID::vehicle_gnss};
+	uORB::SubscriptionMultiArray<sensor_gps_s, 3> gps_subs{ORB_ID::vehicle_gps_position};
 
-	for (auto &gnss_sub : gnss_subs) {
-		vehicle_gnss_s gnss;
+	for (auto &gps_sub : gps_subs) {
+		sensor_gps_s gps;
 
-		if (gnss_sub.copy(&gnss)) {
-			if (hrt_elapsed_time(&gnss.timestamp) < 100_s && (gnss.receiver.fix_type >= 2) && (gnss.receiver.eph < 1000)) {
+		if (gps_sub.copy(&gps)) {
+			if (hrt_elapsed_time(&gps.timestamp) < 100_s && (gps.fix_type >= 2) && (gps.eph < 1000)) {
 				// magnetic field data returned by the geo library using the current GPS position
-				return get_mag_strength_gauss(gnss.receiver.latitude, gnss.receiver.longitude);
+				return get_mag_strength_gauss(gps.latitude_deg, gps.longitude_deg);
 			}
 		}
 	}
@@ -191,6 +187,7 @@ static float get_sphere_radius()
 
 static calibrate_return mag_calibration_worker(detect_orientation_return orientation, void *data)
 {
+	const hrt_abstime calibration_started = hrt_absolute_time();
 	calibrate_return result = calibrate_return_ok;
 
 	mag_worker_data_t *worker_data = (mag_worker_data_t *)(data);
@@ -220,12 +217,22 @@ static calibrate_return mag_calibration_worker(detect_orientation_return orienta
 
 	uORB::SubscriptionBlocking<sensor_gyro_s> gyro_sub{ORB_ID(sensor_gyro)};
 
+	hrt_abstime last_cancel_check = hrt_absolute_time();
+
 	while (fabsf(gyro_x_integral) < gyro_int_thresh_rad &&
 	       fabsf(gyro_y_integral) < gyro_int_thresh_rad &&
 	       fabsf(gyro_z_integral) < gyro_int_thresh_rad) {
 
-		if (calibrate_cancel_check(worker_data->mavlink_log_pub)) {
-			return calibrate_return_cancelled;
+		// Throttle cancel check — calibrate_cancel_check() creates a new
+		// uORB::Subscription each call, triggering an O(n) topic lookup.
+		// At high sensor rates this dominates CPU. Check at most every 200ms.
+		if (hrt_elapsed_time(&last_cancel_check) > 200_ms) {
+			last_cancel_check = hrt_absolute_time();
+
+			if (calibrate_cancel_check(worker_data->mavlink_log_pub, calibration_started)) {
+				result = calibrate_return_cancelled;
+				return result;
+			}
 		}
 
 		/* abort with timeout */
@@ -270,12 +277,21 @@ static calibrate_return mag_calibration_worker(detect_orientation_return orienta
 	unsigned poll_errcount = 0;
 	unsigned calibration_counter_side = 0;
 
+	last_cancel_check = hrt_absolute_time();
+
 	while (hrt_absolute_time() < calibration_deadline &&
 	       calibration_counter_side < worker_data->calibration_points_perside) {
 
-		if (calibrate_cancel_check(worker_data->mavlink_log_pub)) {
-			result = calibrate_return_cancelled;
-			break;
+		// Throttle cancel check — calibrate_cancel_check() creates a new
+		// uORB::Subscription each call, triggering an O(n) topic lookup.
+		// At high sensor rates this dominates CPU. Check at most every 200ms.
+		if (hrt_elapsed_time(&last_cancel_check) > 200_ms) {
+			last_cancel_check = hrt_absolute_time();
+
+			if (calibrate_cancel_check(worker_data->mavlink_log_pub, calibration_started)) {
+				result = calibrate_return_cancelled;
+				break;
+			}
 		}
 
 		// Yield CPU — updatedBlocking() returns immediately when data is
@@ -292,10 +308,6 @@ static calibrate_return mag_calibration_worker(detect_orientation_return orienta
 					sensor_mag_s mag;
 
 					while (mag_sub[cur_mag].update(&mag)) {
-						if (mag.range > 0.f) {
-							worker_data->sensor_range[cur_mag] = mag.range;
-						}
-
 						if (worker_data->append_to_existing_calibration) {
 							// keep and update the existing calibration when we are not doing a full 6-axis calibration
 							const Matrix3f &scale = worker_data->calibration[cur_mag].scale();
@@ -468,7 +480,6 @@ calibrate_return mag_calibrate_all(orb_advert_t *mavlink_log_pub, int32_t cal_ma
 		worker_data.y[cur_mag] = nullptr;
 		worker_data.z[cur_mag] = nullptr;
 		worker_data.calibration_counter_total[cur_mag] = 0;
-		worker_data.sensor_range[cur_mag] = 0.f;
 	}
 
 	const unsigned int calibration_points_maxcount = worker_data.calibration_sides * worker_data.calibration_points_perside;
@@ -502,7 +513,7 @@ calibrate_return mag_calibrate_all(orb_advert_t *mavlink_log_pub, int32_t cal_ma
 		}
 
 		if ((mag_data.device_id != 0) && (mag_data.timestamp > 0)) {
-			worker_data.calibration[cur_mag].set_device_id(mag_data.device_id, mag_data.is_external);
+			worker_data.calibration[cur_mag].set_device_id(mag_data.device_id);
 		}
 
 		// reset calibration index to match uORB numbering
@@ -560,7 +571,6 @@ calibrate_return mag_calibrate_all(orb_advert_t *mavlink_log_pub, int32_t cal_ma
 	Vector3f diag[MAX_MAGS];
 	Vector3f offdiag[MAX_MAGS];
 	float sphere_radius[MAX_MAGS];
-	bool fit_valid[MAX_MAGS] {};
 
 	const float mag_sphere_radius = get_sphere_radius();
 
@@ -642,14 +652,11 @@ calibrate_return mag_calibrate_all(orb_advert_t *mavlink_log_pub, int32_t cal_ma
 					fail_reason = "negative scale";
 					result = calibrate_return_error;
 
-				} else {
-					const float range = worker_data.sensor_range[cur_mag];
-					const float offset_limit = ((range > 0.f) ? range : kUnknownRangeFallback) - kWorstCaseEarthField;
-
-					if (sphere[cur_mag].longerThan(offset_limit)) {
-						fail_reason = "large offsets";
-						result = calibrate_return_error;
-					}
+				} else if (sphere[cur_mag].longerThan(1.3f)) {
+					// maximum measurement range is ~1.9 Ga, the earth field is ~0.6 Ga,
+					// so an offset larger than ~1.3 Ga means the mag will saturate in some directions.
+					fail_reason = "large offsets";
+					result = calibrate_return_error;
 				}
 
 				const bool enabled = worker_data.calibration[cur_mag].enabled();
@@ -674,9 +681,6 @@ calibrate_return mag_calibrate_all(orb_advert_t *mavlink_log_pub, int32_t cal_ma
 						offdiag[cur_mag].zero();
 						result = calibrate_return_ok;
 					}
-
-				} else {
-					fit_valid[cur_mag] = true;
 				}
 			}
 		}
@@ -732,18 +736,13 @@ calibrate_return mag_calibrate_all(orb_advert_t *mavlink_log_pub, int32_t cal_ma
 
 		if ((worker_data.calibration_sides >= 3) && (param_sens_mag_autorot == 1)) {
 
-			// find first internal mag with a valid fit to use as reference
+			// find first internal mag to use as reference
 			int internal_index = -1;
-			bool has_internal = false;
 
 			for (unsigned cur_mag = 0; cur_mag < MAX_MAGS; cur_mag++) {
 				if (!worker_data.calibration[cur_mag].external() && (worker_data.calibration[cur_mag].device_id() != 0)) {
-					has_internal = true;
-
-					if (fit_valid[cur_mag]) {
-						internal_index = cur_mag;
-						break;
-					}
+					internal_index = cur_mag;
+					break;
 				}
 			}
 
@@ -787,7 +786,7 @@ calibrate_return mag_calibrate_all(orb_advert_t *mavlink_log_pub, int32_t cal_ma
 
 				// external mags try all rotations and compute mean square error (MSE) compared with first internal mag
 				for (int cur_mag = 0; cur_mag < MAX_MAGS; cur_mag++) {
-					if ((worker_data.calibration[cur_mag].device_id() != 0) && fit_valid[cur_mag] && (cur_mag != internal_index)) {
+					if ((worker_data.calibration[cur_mag].device_id() != 0) && (cur_mag != internal_index)) {
 
 						const int last_sample_index = math::min(worker_data.calibration_counter_total[internal_index],
 											worker_data.calibration_counter_total[cur_mag]);
@@ -854,7 +853,7 @@ calibrate_return mag_calibrate_all(orb_advert_t *mavlink_log_pub, int32_t cal_ma
 
 
 						// Check that the average error across all samples (relative to internal mag) is less than the minimum earth field (~0.25 Gauss)
-						const float mag_error_gs = sqrtf(min_mse);
+						const float mag_error_gs = sqrt(min_mse / last_sample_index);
 						bool total_error_check_passed = (mag_error_gs < 0.25f);
 
 #if defined(DEBUG_BUILD)
@@ -893,7 +892,8 @@ calibrate_return mag_calibrate_all(orb_advert_t *mavlink_log_pub, int32_t cal_ma
 								}
 
 							} else {
-								calibration_log_critical(mavlink_log_pub, "Compass %d rotation unverified, check CAL_MAG%d_ROT", cur_mag, cur_mag);
+								PX4_ERR("External Mag: %d (%" PRIu32 ")), determining rotation failed", cur_mag,
+									worker_data.calibration[cur_mag].device_id());
 								print_all_mse = true;
 							}
 
@@ -916,20 +916,6 @@ calibrate_return mag_calibrate_all(orb_advert_t *mavlink_log_pub, int32_t cal_ma
 									cur_mag, worker_data.calibration[cur_mag].device_id(), r, (double)MSE[r]);
 							}
 						}
-					}
-				}
-
-			} else if (has_internal) {
-				// reference fit failed; stay silent when no internal mag exists as rotations are then configured manually
-				for (unsigned cur_mag = 0; cur_mag < MAX_MAGS; cur_mag++) {
-					const calibration::Magnetometer &cal = worker_data.calibration[cur_mag];
-
-					// skip disabled mags and mags with manually configured rotations
-					if (cal.external() && (cal.device_id() != 0) && cal.enabled()
-					    && (cal.rotation_enum() != ROTATION_CUSTOM)
-					    && (cal.rotation_enum() != ROTATION_ROLL_90_PITCH_68_YAW_293)) {
-						calibration_log_critical(mavlink_log_pub, "Compass %u rotation unverified, check CAL_MAG%u_ROT",
-									 cur_mag, cur_mag);
 					}
 				}
 			}
@@ -1014,13 +1000,13 @@ int do_mag_calibration_quick(orb_advert_t *mavlink_log_pub, float heading_radian
 		mag_earth_available = true;
 
 	} else {
-		uORB::Subscription vehicle_gnss_sub{ORB_ID(vehicle_gnss)};
-		vehicle_gnss_s gnss;
+		uORB::Subscription vehicle_gps_position_sub{ORB_ID(vehicle_gps_position)};
+		sensor_gps_s gps;
 
-		if (vehicle_gnss_sub.copy(&gnss)) {
-			if ((gnss.timestamp != 0) && (gnss.receiver.eph < 1000)) {
-				latitude_deg = (float)gnss.receiver.latitude;
-				longitude_deg = (float)gnss.receiver.longitude;
+		if (vehicle_gps_position_sub.copy(&gps)) {
+			if ((gps.timestamp != 0) && (gps.eph < 1000)) {
+				latitude_deg = (float)gps.latitude_deg;
+				longitude_deg = (float)gps.longitude_deg;
 				mag_earth_available = true;
 			}
 		}
@@ -1073,7 +1059,7 @@ int do_mag_calibration_quick(orb_advert_t *mavlink_log_pub, float heading_radian
 
 			if (mag_sub.advertised() && (mag.timestamp != 0) && (mag.device_id != 0)) {
 
-				calibration::Magnetometer cal{mag.device_id, mag.is_external};
+				calibration::Magnetometer cal{mag.device_id};
 
 				// use any existing scale and store the offset to the expected earth field
 				const Vector3f offset = Vector3f{mag.x, mag.y, mag.z} - (cal.scale().I() * cal.rotation().transpose() * expected_field);

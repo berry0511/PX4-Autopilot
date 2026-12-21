@@ -141,21 +141,12 @@ void BatteryChecks::checkAndReport(const Context &context, Report &reporter)
 		if (battery.connected) {
 			++num_connected_batteries;
 
-			// charging is a state, not a severity, so it must not outrank or latch over a real warning
-			const uint8_t warning = (battery.warning == battery_status_s::WARNING_CHARGING) ?
-						battery_status_s::WARNING_NONE : battery.warning;
-
-			if (warning > worst_warning) {
-				worst_warning = warning;
+			if (battery.warning > worst_warning) {
+				worst_warning = battery.warning;
 			}
 
 			if (battery.remaining < worst_battery_remaining) {
 				worst_battery_remaining = battery.remaining;
-			}
-
-			// arming failures have no effect while armed, so don't repeat the status text in flight
-			if (!context.isArmed() && (battery.remaining < 0.f)) {
-				unknownChargeCheck(reporter, battery, index);
 			}
 
 			if (battery.timestamp < oldest_update) {
@@ -310,65 +301,20 @@ void BatteryChecks::checkAndReport(const Context &context, Report &reporter)
 	_last_armed = context.isArmed();
 }
 
-void BatteryChecks::unknownChargeCheck(Report &reporter, const battery_status_s &battery, int index)
-{
-	// an unknown state of charge must block arming, the warning it gets is up to the source
-	// the battery library estimates the charge from the cell count, and sets the id to the BATn index
-	const bool estimated = (battery.source == battery_status_s::SOURCE_POWER_MODULE)
-			       || (battery.source == battery_status_s::SOURCE_ESCS);
-
-	if (estimated) {
-		/* EVENT
-		 * @description
-		 * The state of charge can't be estimated without knowing the number of cells.
-		 *
-		 * <profile name="dev">
-		 * Configure the cell count with <param>BAT1_N_CELLS</param> (or the respective battery's parameter).
-		 * </profile>
-		 */
-		reporter.armingCheckFailure<uint8_t>(NavModes::All, health_component_t::battery,
-						     events::ID("check_battery_cell_count_unknown"),
-						     events::Log::Error, "Battery {1}: charge unknown, set BAT{1}_N_CELLS", battery.id);
-
-		if (reporter.mavlink_log_pub()) {
-			mavlink_log_critical(reporter.mavlink_log_pub(), "Preflight Fail: Battery %u charge unknown, set BAT%u_N_CELLS\t",
-					     battery.id, battery.id);
-		}
-
-	} else {
-		/* EVENT
-		 * @description
-		 * The battery doesn't report its state of charge.
-		 *
-		 * <profile name="dev">
-		 * A DroneCAN battery with <param>UAVCAN_SUB_BAT</param> set to filter the data is estimated from its cell count:
-		 * configure it with <param>BAT1_N_CELLS</param> (or the respective battery's parameter).
-		 * </profile>
-		 */
-		reporter.armingCheckFailure<uint8_t>(NavModes::All, health_component_t::battery,
-						     events::ID("check_battery_charge_unknown"),
-						     events::Log::Error, "Battery {1}: charge unknown", index + 1);
-
-		if (reporter.mavlink_log_pub()) {
-			mavlink_log_critical(reporter.mavlink_log_pub(), "Preflight Fail: Battery %i charge unknown\t", index + 1);
-		}
-	}
-}
-
 void BatteryChecks::rtlEstimateCheck(const Context &context, Report &reporter, float worst_battery_time_s)
 {
 	rtl_time_estimate_s rtl_time_estimate;
 
-	// Compare estimate of return time to estimate of remaining flight time
+	// Compare estimate of RTL time to estimate of remaining flight time
 	// add hysteresis: if already in the condition, only get out of it if the remaining flight time is significantly higher again
 	const float hysteresis_factor = reporter.failsafeFlags().battery_low_remaining_time ? 1.1f : 1.0f;
 
 	reporter.failsafeFlags().battery_low_remaining_time = _rtl_time_estimate_sub.copy(&rtl_time_estimate)
-			&& (hrt_absolute_time() < rtl_time_estimate.timestamp + 3_s)
+			&& (hrt_absolute_time() - rtl_time_estimate.timestamp) < 3_s
 			&& rtl_time_estimate.valid
 			&& context.isArmed()
 			&& PX4_ISFINITE(worst_battery_time_s)
-			&& rtl_time_estimate.min_safe_time_estimate * hysteresis_factor >= worst_battery_time_s;
+			&& rtl_time_estimate.safe_time_estimate * hysteresis_factor >= worst_battery_time_s;
 
 
 	// Every COM_LOW_BAT_ACT option at least warns on low remaining flight time (distance-aware return options return)

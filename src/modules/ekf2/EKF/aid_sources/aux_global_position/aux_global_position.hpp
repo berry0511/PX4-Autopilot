@@ -38,6 +38,7 @@
 
 #if defined(CONFIG_EKF2_AUX_GLOBAL_POSITION) && defined(MODULE_NAME)
 
+#include <px4_platform_common/module_params.h>
 #include <px4_platform_common/log.h>
 #include <lib/parameters/param.h>
 #include <uORB/Subscription.hpp>
@@ -46,7 +47,7 @@
 
 class Ekf;
 
-class AuxGlobalPosition
+class AuxGlobalPosition : public ModuleParams
 {
 public:
 	static constexpr uint8_t MAX_AGP_IDS = 4;
@@ -55,6 +56,11 @@ public:
 	~AuxGlobalPosition();
 
 	void update(Ekf &ekf, const estimator::imuSample &imu_delayed);
+
+	void updateParameters()
+	{
+		updateParams();
+	}
 
 	/**
 	 * Returns the maximum filtered test ratio across all active AGP sources.

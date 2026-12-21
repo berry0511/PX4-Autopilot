@@ -40,7 +40,6 @@
 
 // Libraries
 #include <lib/rover_control/RoverControl.hpp>
-#include <lib/rover_control/RoverControllerWorkItem.hpp>
 #include <lib/pid/PID.hpp>
 #include <lib/slew_rate/SlewRateYaw.hpp>
 #include <math.h>
@@ -49,17 +48,17 @@
 // uORB includes
 #include <uORB/Publication.hpp>
 #include <uORB/Subscription.hpp>
-#include <uORB/topics/surface_vehicle_rate_setpoint.h>
+#include <uORB/topics/rover_rate_setpoint.h>
 #include <uORB/topics/vehicle_attitude.h>
-#include <uORB/topics/surface_vehicle_attitude_status.h>
-#include <uORB/topics/surface_vehicle_attitude_setpoint.h>
+#include <uORB/topics/rover_attitude_status.h>
+#include <uORB/topics/rover_attitude_setpoint.h>
 
 using namespace time_literals;
 
 /**
  * @brief Class for mecanum attitude control.
  */
-class MecanumAttControl : public ModuleParams, public RoverControllerWorkItem
+class MecanumAttControl : public ModuleParams
 {
 public:
 	/**
@@ -70,14 +69,14 @@ public:
 	~MecanumAttControl() = default;
 
 	/**
-	 * @brief Generate and publish surfaceVehicleRateSetpoint from surfaceVehicleAttitudeSetpoint.
+	 * @brief Generate and publish roverRateSetpoint from roverAttitudeSetpoint.
 	 */
 	void updateAttControl();
 
 	/**
-	 * @brief Reset attitude controller and drop pending setpoints.
+	 * @brief Reset attitude controller.
 	 */
-	void reset();
+	void reset() {_pid_yaw.resetIntegral(); _yaw_setpoint = NAN;};
 
 	/**
 	 * @brief Check if the necessary parameters are set.
@@ -92,16 +91,14 @@ protected:
 	void updateParams() override;
 
 private:
-	void runController() override { updateAttControl(); }
-	void onEnable() override { _timestamp = hrt_absolute_time(); } // The first dt after (re-)enabling must not span the time spent disabled
 
 	// uORB subscriptions
 	uORB::Subscription _vehicle_attitude_sub{ORB_ID(vehicle_attitude)};
-	uORB::Subscription _surface_vehicle_attitude_setpoint_sub{ORB_ID(surface_vehicle_attitude_setpoint)};
+	uORB::Subscription _rover_attitude_setpoint_sub{ORB_ID(rover_attitude_setpoint)};
 
 	// uORB publications
-	uORB::Publication<surface_vehicle_rate_setpoint_s>   _surface_vehicle_rate_setpoint_pub{ORB_ID(surface_vehicle_rate_setpoint)};
-	uORB::Publication<surface_vehicle_attitude_status_s> _surface_vehicle_attitude_status_pub{ORB_ID(surface_vehicle_attitude_status)};
+	uORB::Publication<rover_rate_setpoint_s>   _rover_rate_setpoint_pub{ORB_ID(rover_rate_setpoint)};
+	uORB::Publication<rover_attitude_status_s> _rover_attitude_status_pub{ORB_ID(rover_attitude_status)};
 
 	// Variables
 	float _vehicle_yaw{0.f};
@@ -119,7 +116,8 @@ private:
 
 	// Parameters
 	DEFINE_PARAMETERS(
-		(ParamFloat<px4::params::RO_YAW_RATE_LIM>) _param_ro_yaw_rate_lim,
-		(ParamFloat<px4::params::RO_YAW_P>)        _param_ro_yaw_p
+		(ParamFloat<px4::params::RO_YAW_RATE_LIM>) _param_ro_yaw_rate_limit,
+		(ParamFloat<px4::params::RO_YAW_P>)        _param_ro_yaw_p,
+		(ParamFloat<px4::params::RO_YAW_STICK_DZ>) _param_ro_yaw_stick_dz
 	)
 };

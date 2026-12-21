@@ -61,7 +61,7 @@ static void memFree(CanardInstance *const ins, void *const pointer) { o1heapFree
 
 CanardHandle::CanardHandle(uint32_t node_id, const size_t capacity, const size_t mtu_bytes)
 {
-	_cyphal_heap = aligned_alloc(O1HEAP_ALIGNMENT, HeapSize);
+	_cyphal_heap = memalign(O1HEAP_ALIGNMENT, HeapSize);
 	cyphal_allocator = o1heapInit(_cyphal_heap, HeapSize, nullptr, nullptr);
 
 	if (cyphal_allocator == nullptr) {

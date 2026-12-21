@@ -12,7 +12,7 @@ then
   fi
 fi
 
-if ! bmp280 -I -b 1 start
+if ! bmp280 -X start
 then
-	spa06 -I -b 1 start
+	spa06 -X start
 fi

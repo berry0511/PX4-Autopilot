@@ -41,9 +41,9 @@ using namespace time_literals;
 
 struct FunctionProvider {
 	using Constructor = FunctionProviderBase * (*)(const FunctionProviderBase::Context &context);
-	constexpr FunctionProvider(OutputFunction min_func_, OutputFunction max_func_, Constructor constructor_)
+	FunctionProvider(OutputFunction min_func_, OutputFunction max_func_, Constructor constructor_)
 		: min_func(min_func_), max_func(max_func_), constructor(constructor_) {}
-	constexpr FunctionProvider(OutputFunction func, Constructor constructor_)
+	FunctionProvider(OutputFunction func, Constructor constructor_)
 		: min_func(func), max_func(func), constructor(constructor_) {}
 
 	OutputFunction min_func;
@@ -51,7 +51,7 @@ struct FunctionProvider {
 	Constructor constructor;
 };
 
-static constexpr FunctionProvider all_function_providers[] = {
+static const FunctionProvider all_function_providers[] = {
 	// Providers higher up take precedence for subscription callback in case there are multiple
 	{OutputFunction::Constant_Min, &FunctionConstantMin::allocate},
 	{OutputFunction::Constant_Max, &FunctionConstantMax::allocate},
@@ -135,6 +135,12 @@ void MixingOutput::initParamHandles(const uint8_t instance_start)
 void MixingOutput::printStatus() const
 {
 	PX4_INFO("Param prefix: %s", _param_prefix);
+#if defined(CONFIG_ARCH_BOARD_PX4_SITL) && defined(CONFIG_MODULES_KTY_CONTROL)
+	if (_kty_stop) {
+		PX4_INFO("Motor source: kty_actuator_motors (stop only)");
+	}
+
+#endif
 	perf_print_counter(_control_latency_perf);
 
 	if (_wq_switched) {
@@ -267,7 +273,10 @@ bool MixingOutput::updateSubscriptions(bool allow_wq_switch)
 
 	cleanupFunctions();
 
-	const FunctionProviderBase::Context context{_interface, _param_thr_mdl_fac.reference()};
+	FunctionProviderBase::Context context{_interface, _param_thr_mdl_fac.reference()};
+#if defined(CONFIG_ARCH_BOARD_PX4_SITL) && defined(CONFIG_MODULES_KTY_CONTROL)
+	context.kty_stop = _kty_stop;
+#endif
 	int provider_indexes[MAX_ACTUATORS] {};
 	int next_provider = 0;
 	int subscription_callback_provider_index = INT_MAX;
@@ -442,7 +451,12 @@ bool MixingOutput::update()
 	}
 
 	if (_has_backup_schedule) {
+#if defined(CONFIG_ARCH_BOARD_MICOAIR_H743_V2) && defined(CONFIG_MODULES_KTY_CONTROL)
+		// Service the motor command expiry even if the KTY publisher dies.
+		_interface.ScheduleDelayed(5_ms);
+#else
 		_interface.ScheduleDelayed(50_ms);
+#endif
 	}
 
 	// check for actuator test
@@ -451,7 +465,6 @@ bool MixingOutput::update()
 	// get output values
 	float outputs[MAX_ACTUATORS];
 	bool all_disabled = true;
-	const uint32_t reversible_mask_prev = _reversible_mask;
 	_reversible_mask = 0;
 
 	for (int i = 0; i < _max_num_outputs; ++i) {
@@ -470,10 +483,6 @@ bool MixingOutput::update()
 		} else {
 			outputs[i] = NAN;
 		}
-	}
-
-	if (_reversible_mask != reversible_mask_prev) {
-		_interface.reversibleMaskChanged(_reversible_mask);
 	}
 
 	// Send output if any function mapped or one last disabling sample
@@ -545,6 +554,12 @@ float MixingOutput::output_limit_calc_single(int i, float value) const
 	}
 
 	if (_reverse_output_mask & (1 << i)) {
+#if defined(CONFIG_ARCH_BOARD_MICOAIR_H743_V2) && defined(CONFIG_MODULES_KTY_CONTROL)
+		if (_function_assignment[i] >= OutputFunction::Motor1 && _function_assignment[i] <= OutputFunction::MotorMax) {
+			return _disarmed_value[i];
+		}
+
+#endif
 		value = -1.f * value;
 	}
 
@@ -555,8 +570,8 @@ float MixingOutput::output_limit_calc_single(int i, float value) const
 	     || (_function_assignment[i] >= OutputFunction::Gimbal_Roll
 		 && _function_assignment[i] <= OutputFunction::Gimbal_Yaw))
 	    && _param_handles[i].center != PARAM_INVALID
-	    && _center_value[i] >= _min_value[i]
-	    && _center_value[i] <= _max_value[i]) {
+	    && _center_value[i] >= 800
+	    && _center_value[i] <= 2200) {
 		output = math::interpolateNXY(value, {-1.f, 0.f, 1.f}, {(float)_min_value[i], (float)_center_value[i], (float)_max_value[i]});
 	}
 

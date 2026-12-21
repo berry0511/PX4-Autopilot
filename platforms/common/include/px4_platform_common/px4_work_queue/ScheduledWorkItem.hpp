@@ -77,7 +77,7 @@ public:
 
 protected:
 
-	ScheduledWorkItem(const char *name, const wq_config_t &config);
+	ScheduledWorkItem(const char *name, const wq_config_t &config) : WorkItem(name, config) {}
 
 	virtual void print_run_status() override;
 

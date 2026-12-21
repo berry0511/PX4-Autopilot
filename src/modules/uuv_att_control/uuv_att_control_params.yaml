@@ -28,7 +28,7 @@ parameters:
       decimal: 2
     UUV_YAW_P:
       description:
-        short: Yaw proportional gain
+        short: Yawh proportional gain
       type: float
       default: 4.0
       decimal: 2
@@ -140,9 +140,8 @@ parameters:
       decimal: 2
     UUV_SP_MAX_AGE:
       description:
-        short: Maximum time before resetting setpoint
+        short: Maximum time (in seconds) before resetting setpoint
       type: float
-      unit: s
       default: 2.0
     UUV_STICK_MODE:
       description:

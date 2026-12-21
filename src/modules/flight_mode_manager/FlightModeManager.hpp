@@ -46,7 +46,6 @@
 #include <uORB/Publication.hpp>
 #include <uORB/topics/landing_gear.h>
 #include <uORB/topics/parameter_update.h>
-#include <uORB/topics/position_setpoint_triplet.h>
 #include <uORB/topics/takeoff_status.h>
 #include <uORB/topics/trajectory_setpoint.h>
 #include <uORB/topics/vehicle_attitude_setpoint.h>
@@ -97,11 +96,16 @@ private:
 
 	/**
 	 * Switch to a specific task (for normal usage)
-	 * @param new_task_index index to switch to
+	 * @param task index to switch to
 	 * @return 0 on success, <0 on error
 	 */
 	FlightTaskError switchTask(FlightTaskIndex new_task_index);
 	FlightTaskError switchTask(int new_task_index);
+
+	/**
+	 * Call this method to get the description of a task error.
+	 */
+	const char *errorToString(const FlightTaskError error);
 
 	/**
 	 * Check if any task is active
@@ -136,12 +140,8 @@ private:
 	vehicle_command_s _current_command{};
 	bool _command_failed{false};
 
-	uint8_t _takeoff_nav_state{vehicle_status_s::NAVIGATION_STATE_MAX}; ///< navigation state the takeoff setpoint belongs to
-	bool _takeoff_setpoint{false}; ///< Navigator requests a takeoff in the current navigation state
-
 	uORB::SubscriptionInterval _parameter_update_sub{ORB_ID(parameter_update), 1_s};
 
-	uORB::Subscription _position_setpoint_triplet_sub{ORB_ID(position_setpoint_triplet)};
 	uORB::Subscription _takeoff_status_sub{ORB_ID(takeoff_status)};
 	uORB::Subscription _vehicle_attitude_setpoint_sub{ORB_ID(vehicle_attitude_setpoint)};
 	uORB::Subscription _vehicle_command_sub{ORB_ID(vehicle_command)};
@@ -156,9 +156,6 @@ private:
 	uORB::Publication<vehicle_constraints_s> _vehicle_constraints_pub{ORB_ID(vehicle_constraints)};
 
 	DEFINE_PARAMETERS(
-#if defined(CONFIG_MODULES_VISION_TARGET_ESTIMATOR) && CONFIG_MODULES_VISION_TARGET_ESTIMATOR
-		(ParamBool<px4::params::MIS_TKO_PREC>) _param_mis_tko_prec,
-#endif // CONFIG_MODULES_VISION_TARGET_ESTIMATOR
 		(ParamInt<px4::params::MPC_POS_MODE>) _param_mpc_pos_mode
 	);
 };

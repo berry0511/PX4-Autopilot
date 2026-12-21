@@ -40,18 +40,15 @@
 // Libraries
 #include <matrix/matrix/math.hpp>
 #include <lib/pure_pursuit/PurePursuit.hpp>
-#include <lib/rover_control/RoverControl.hpp>
-#include <lib/rover_control/RoverControllerWorkItem.hpp>
 #include <math.h>
 
 // uORB includes
 #include <uORB/Publication.hpp>
 #include <uORB/Subscription.hpp>
-#include <uORB/topics/surface_vehicle_speed_setpoint.h>
-#include <uORB/topics/surface_vehicle_attitude_setpoint.h>
+#include <uORB/topics/rover_speed_setpoint.h>
+#include <uORB/topics/rover_attitude_setpoint.h>
 #include <uORB/topics/pure_pursuit_status.h>
-#include <uORB/topics/surface_vehicle_position_setpoint.h>
-#include <uORB/topics/surface_vehicle_course_setpoint.h>
+#include <uORB/topics/rover_position_setpoint.h>
 #include <uORB/topics/vehicle_attitude.h>
 #include <uORB/topics/vehicle_local_position.h>
 
@@ -68,7 +65,7 @@ enum class DrivingState {
 /**
  * @brief Class for differential position control.
  */
-class DifferentialPosControl : public ModuleParams, public RoverControllerWorkItem
+class DifferentialPosControl : public ModuleParams
 {
 public:
 	/**
@@ -79,7 +76,7 @@ public:
 	~DifferentialPosControl() = default;
 
 	/**
-	 * @brief Generate and publish surfaceVehicleSpeedSetpoint and surfaceVehicleAttitudeSetpoint from surfaceVehiclePositionSetpoint or surfaceVehicleCourseSetpoint.
+	 * @brief Generate and publish roverSpeedSetpoint and roverAttitudeSetpoint from roverPositionSetpoint.
 	 */
 	void updatePosControl();
 
@@ -90,9 +87,9 @@ public:
 	bool runSanityChecks();
 
 	/**
-	 * @brief Reset position controller and drop pending setpoints.
+	 * @brief Reset position controller.
 	 */
-	void reset();
+	void reset() {_start_ned = Vector2f{NAN, NAN}; _target_waypoint_ned = Vector2f{NAN, NAN}; _arrival_speed = 0.f; _cruising_speed = _param_ro_speed_limit.get(); _stopped = false;};
 
 protected:
 	/**
@@ -101,8 +98,6 @@ protected:
 	void updateParams() override;
 
 private:
-	void runController() override { updatePosControl(); }
-
 	/**
 	 * @brief Update uORB subscriptions used in position controller.
 	 */
@@ -111,21 +106,18 @@ private:
 	// uORB subscriptions
 	uORB::Subscription _vehicle_attitude_sub{ORB_ID(vehicle_attitude)};
 	uORB::Subscription _vehicle_local_position_sub{ORB_ID(vehicle_local_position)};
-	uORB::Subscription _surface_vehicle_position_setpoint_sub{ORB_ID(surface_vehicle_position_setpoint)};
-	uORB::Subscription _surface_vehicle_course_setpoint_sub{ORB_ID(surface_vehicle_course_setpoint)};
+	uORB::Subscription _rover_position_setpoint_sub{ORB_ID(rover_position_setpoint)};
 
 	// uORB publications
-	uORB::Publication<surface_vehicle_speed_setpoint_s> _surface_vehicle_speed_setpoint_pub{ORB_ID(surface_vehicle_speed_setpoint)};
+	uORB::Publication<rover_speed_setpoint_s> _rover_speed_setpoint_pub{ORB_ID(rover_speed_setpoint)};
 	uORB::Publication<pure_pursuit_status_s>     _pure_pursuit_status_pub{ORB_ID(pure_pursuit_status)};
-	uORB::Publication<surface_vehicle_attitude_setpoint_s> _surface_vehicle_attitude_setpoint_pub{ORB_ID(surface_vehicle_attitude_setpoint)};
+	uORB::Publication<rover_attitude_setpoint_s> _rover_attitude_setpoint_pub{ORB_ID(rover_attitude_setpoint)};
 
 	// Variables
 	Quatf _vehicle_attitude_quaternion{};
 	Vector2f _curr_pos_ned{};
 	Vector2f _start_ned{};
 	Vector2f _target_waypoint_ned{};
-	float _course{NAN};
-	RoverControl::DriftAngleEstimator _drift_angle_estimator{};
 	float _arrival_speed{0.f};
 	float _vehicle_yaw{0.f};
 	float _vehicle_speed{0.f};
@@ -139,9 +131,9 @@ private:
 		(ParamFloat<px4::params::RD_TRANS_TRN_DRV>) _param_rd_trans_trn_drv,
 		(ParamFloat<px4::params::RD_TRANS_DRV_TRN>) _param_rd_trans_drv_trn,
 		(ParamFloat<px4::params::RO_MAX_THR_SPEED>) _param_ro_max_thr_speed,
-		(ParamFloat<px4::params::RO_DECEL_LIM>)     _param_ro_decel_lim,
-		(ParamFloat<px4::params::RO_JERK_LIM>)      _param_ro_jerk_lim,
-		(ParamFloat<px4::params::RO_SPEED_LIM>)     _param_ro_speed_lim,
+		(ParamFloat<px4::params::RO_DECEL_LIM>)     _param_ro_decel_limit,
+		(ParamFloat<px4::params::RO_JERK_LIM>)      _param_ro_jerk_limit,
+		(ParamFloat<px4::params::RO_SPEED_LIM>)     _param_ro_speed_limit,
 		(ParamFloat<px4::params::PP_LOOKAHD_GAIN>)  _param_pp_lookahd_gain,
 		(ParamFloat<px4::params::PP_LOOKAHD_MAX>)   _param_pp_lookahd_max,
 		(ParamFloat<px4::params::PP_LOOKAHD_MIN>)   _param_pp_lookahd_min,

@@ -47,6 +47,7 @@ __END_DECLS
 #include <px4_platform_common/posix.h>
 
 #include <errno.h>
+#include <signal.h>
 
 ModuleBase::Descriptor CdcAcmAutostart::desc{task_spawn, custom_command, print_usage};
 
@@ -221,7 +222,7 @@ void CdcAcmAutostart::state_connecting()
 	// /dev/ttyACM0 immediately, but open() returns -ENOTCONN until the host has
 	// enumerated. mavlink exits if its own open retries run out, so only spawn it
 	// once the port is known to be openable, then release the probe.
-	if (_param_sys_usb_auto.get() == 2) {
+	if (_sys_usb_auto.get() == 2) {
 		if (_ttyacm_fd < 0) {
 			_ttyacm_fd = px4_open(USB_DEVICE_PATH, O_RDONLY | O_NONBLOCK);
 		}
@@ -247,7 +248,7 @@ void CdcAcmAutostart::state_connecting()
 	}
 
 	// SYS_USB_AUTO=0: sercon only, no protocol.
-	if (_param_sys_usb_auto.get() == 0) {
+	if (_sys_usb_auto.get() == 0) {
 		close_ttyacm();
 		_state = UsbAutoStartState::connected;
 		_active_protocol = UsbProtocol::none;
@@ -324,24 +325,6 @@ void CdcAcmAutostart::state_connecting()
 		return;
 	}
 
-#if defined(CONFIG_DRIVERS_ESC_4WAY)
-
-	// Parse for an MSP request from an ESC configurator.
-	if (scan_buffer_for_msp()) {
-		if (start_esc_4way()) {
-			_state = UsbAutoStartState::connected;
-			_active_protocol = UsbProtocol::esc_4way;
-
-		} else {
-			_state = UsbAutoStartState::disconnecting;
-			_reschedule_time = 100_ms;
-		}
-
-		return;
-	}
-
-#endif
-
 	// Parse for carriage returns indicating someone is trying to use the nsh.
 	if (scan_buffer_for_carriage_returns()) {
 		if (start_nsh()) {
@@ -385,6 +368,23 @@ fail:
 void CdcAcmAutostart::state_disconnecting()
 {
 	PX4_DEBUG("state_disconnecting");
+
+	// Wait for 'mavlink stop' to finish before serdis tears down the CDC/ACM
+	// driver: until then mavlink can still have /dev/ttyACM0 open.
+	if (_mavlink_stop_pid > 0) {
+		const bool stop_running = (kill(_mavlink_stop_pid, 0) == 0);
+
+		if (stop_running && (hrt_elapsed_time(&_mavlink_stop_time) < 5_s)) {
+			_reschedule_time = 100_ms;
+			return;
+		}
+
+		if (stop_running) {
+			PX4_WARN("mavlink stop on %s did not finish", USB_DEVICE_PATH);
+		}
+
+		_mavlink_stop_pid = -1;
+	}
 
 	close_ttyacm();
 
@@ -535,45 +535,10 @@ bool CdcAcmAutostart::scan_buffer_for_ublox_bytes()
 	return success;
 }
 
-#if defined(CONFIG_DRIVERS_ESC_4WAY)
-bool CdcAcmAutostart::scan_buffer_for_msp()
-{
-	// A whole MSP v1 request with a valid checksum, the first frame the ESC configurators send:
-	// '$' 'M' '<' size cmd payload[size] checksum (XOR of size, cmd and payload)
-	static constexpr int MSP_OVERHEAD = 6;
-
-	for (int i = 0; i + MSP_OVERHEAD <= _bytes_read; i++) {
-		if (_buffer[i] != '$' || _buffer[i + 1] != 'M' || _buffer[i + 2] != '<') {
-			continue;
-		}
-
-		const int size = (uint8_t)_buffer[i + 3];
-
-		if (i + MSP_OVERHEAD + size > _bytes_read) {
-			continue;
-		}
-
-		uint8_t checksum = 0;
-
-		for (int j = i + 3; j < i + MSP_OVERHEAD - 1 + size; j++) {
-			checksum ^= (uint8_t)_buffer[j];
-		}
-
-		if (checksum == (uint8_t)_buffer[i + MSP_OVERHEAD - 1 + size]) {
-			PX4_INFO("%s: launching esc_4way", USB_DEVICE_PATH);
-			_msp_offset = i;
-			return true;
-		}
-	}
-
-	return false;
-}
-#endif
-
 bool CdcAcmAutostart::start_mavlink()
 {
 	char mavlink_mode_string[16];
-	snprintf(mavlink_mode_string, sizeof(mavlink_mode_string), "%ld", _param_usb_mav_mode.get());
+	snprintf(mavlink_mode_string, sizeof(mavlink_mode_string), "%ld", _usb_mav_mode.get());
 
 	// Non-static argv: NuttX task_spawn copies argv into the new task stack before return.
 	char *argv[] { (char *)"mavlink", (char *)"start", (char *)"-d", (char *)USB_DEVICE_PATH,
@@ -586,7 +551,8 @@ bool CdcAcmAutostart::start_mavlink()
 void CdcAcmAutostart::stop_mavlink()
 {
 	char *stop_argv[] { (char *)"mavlink", (char *)"stop", (char *)"-d", (char *)USB_DEVICE_PATH, nullptr };
-	execute_process(stop_argv);
+	_mavlink_stop_pid = execute_process(stop_argv);
+	_mavlink_stop_time = hrt_absolute_time();
 }
 
 bool CdcAcmAutostart::start_nsh()
@@ -594,26 +560,6 @@ bool CdcAcmAutostart::start_nsh()
 	char *argv[] { (char *)"nshterm", (char *)USB_DEVICE_PATH, nullptr };
 	return execute_process(argv) > 0;
 }
-
-#if defined(CONFIG_DRIVERS_ESC_4WAY)
-// The server stops the output drivers itself at the first valid request
-bool CdcAcmAutostart::start_esc_4way()
-{
-	// The detected request was read from the port: hand it and what followed it to esc_4way
-	// as hex, so that the configurator's first request is answered
-	char request[2 * sizeof(_buffer) + 1] {};
-
-	for (int i = _msp_offset; i >= 0 && i < _bytes_read; i++) {
-		snprintf(&request[2 * (i - _msp_offset)], 3, "%02x", (uint8_t)_buffer[i]);
-	}
-
-	_msp_offset = -1;
-
-	char *argv[] { (char *)"esc_4way", (char *)"start", (char *)"-d", (char *)USB_DEVICE_PATH, (char *)"-r", request, nullptr };
-
-	return execute_process(argv) > 0;
-}
-#endif
 
 #if defined(CONFIG_SERIAL_PASSTHRU_UBLOX)
 bool CdcAcmAutostart::start_ublox_serial_passthru(speed_t baudrate)
@@ -643,9 +589,14 @@ int CdcAcmAutostart::execute_process(char *const *argv)
 	int pid = -1;
 	sched_lock();
 
-	pid = exec_builtin(argv[0], argv, nullptr);
+	pid = exec_builtin(argv[0], argv, nullptr, 0);
 
 	sched_unlock();
+
+	if (pid <= 0) {
+		PX4_ERR("exec_builtin(%s %s) failed: %d errno %d", argv[0], argv[1] ? argv[1] : "", pid, errno);
+	}
+
 	return pid;
 }
 
@@ -724,16 +675,12 @@ int CdcAcmAutostart::print_status()
 	case UsbProtocol::ublox:
 		protocol = "ublox";
 		break;
-
-	case UsbProtocol::esc_4way:
-		protocol = "esc_4way";
-		break;
 	}
 
 	PX4_INFO("State: %s", state);
 	PX4_INFO("Protocol: %s", protocol);
 	PX4_INFO("VBUS: %s", _vbus_present ? "present" : "absent");
-	PX4_INFO("SYS_USB_AUTO: %ld", _param_sys_usb_auto.get());
+	PX4_INFO("SYS_USB_AUTO: %ld", _sys_usb_auto.get());
 
 	return PX4_OK;
 }

@@ -82,7 +82,7 @@ private:
 	{
 		actuator_armed_s actuator_armed{};
 
-		if (msg.status == uavcan::equipment::safety::ArmingStatus::STATUS_FULLY_ARMED) {
+		if (msg.status) {
 			actuator_armed.armed = true;
 
 		} else {

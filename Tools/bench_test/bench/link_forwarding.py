@@ -29,10 +29,8 @@ import time
 
 sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 
-from px4bench import (Reporter, MavlinkShell, SHELL_OPEN_TIMEOUT,
-                      add_connection_args, connect, parse_mavlink_status,
-                      send_heartbeat, wait_heartbeat)
-from px4bench.params import recv_param_value
+from px4bench import (Reporter, MavlinkShell, add_connection_args, connect,
+                      parse_mavlink_status, send_heartbeat)
 
 
 HEARTBEAT_INTERVAL = 1.0        # GCS -> autopilot heartbeat cadence, seconds
@@ -85,7 +83,7 @@ class ParamDownloader(threading.Thread):
             if now - self._last_progress > PARAM_STALL_TIMEOUT:
                 self.error = 'no new param for {:.0f}s'.format(PARAM_STALL_TIMEOUT)
                 return
-            m = recv_param_value(self.mav, 0.2)
+            m = self.mav.recv_match(type='PARAM_VALUE', blocking=True, timeout=0.2)
             if m is None:
                 continue
             if self.expected == 0 and m.param_count > 0:
@@ -152,7 +150,7 @@ def phase1_liveness(report, mav1, mav2, global_deadline):
             report.fail('phase1_budget', 'global deadline hit before checking {}'.format(label))
             return False
         send_heartbeat(mav)
-        hb = wait_heartbeat(mav, timeout=5)
+        hb = mav.wait_heartbeat(timeout=5)
         if hb is None:
             report.fail('phase1_heartbeat_{}'.format(label),
                         'no heartbeat on {} within 5s (link dead)'.format(label))
@@ -208,10 +206,8 @@ def phase3_nested_hammer(report, mav1, mav2, global_deadline):
     """
     report.info('Phase 3: nested-send hammer (param download on link2, shell on link1)')
     shell = MavlinkShell(mav1)
-    if not shell.open():
-        report.fail('phase3_shell_open',
-                    'nsh shell over link1 did not respond within {:.0f}s'.format(
-                        SHELL_OPEN_TIMEOUT))
+    if not shell.open(timeout=5):
+        report.fail('phase3_shell_open', 'nsh shell over link1 did not respond within 5s')
         return False
 
     downloader = ParamDownloader(mav2)
@@ -277,7 +273,7 @@ def phase4_post_liveness(report, mav1, mav2, global_deadline):
             report.fail('phase4_budget', 'global deadline hit before checking {}'.format(label))
             return False
         send_heartbeat(mav)
-        hb = wait_heartbeat(mav, timeout=5)
+        hb = mav.wait_heartbeat(timeout=5)
         if hb is None:
             report.fail('phase4_heartbeat_{}'.format(label),
                         'no fresh heartbeat on {} within 5s after stress'.format(label))
@@ -285,7 +281,7 @@ def phase4_post_liveness(report, mav1, mav2, global_deadline):
         report.ok('phase4_heartbeat_{}'.format(label), 'link alive after stress')
 
     shell = MavlinkShell(mav1)
-    if not shell.open():
+    if not shell.open(timeout=5):
         report.fail('phase4_shell_open', 'nsh shell over link1 did not respond after stress')
         return False
     try:

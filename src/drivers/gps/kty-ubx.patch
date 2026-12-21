@@ -1,0 +1,14 @@
+--- ubx.cpp
++++ ubx.cpp
+@@ -57,0 +58 @@
++#include "KtyUbx.hpp"
+@@ -2294,0 +2296,4 @@
++		if (auto *sink = kty::UbxBaseline::owner(_callback, _callback_user)) {
++			sink->observe(_buf.payload_rx_nav_pvt, gps_absolute_time());
++		}
++
+@@ -2585,0 +2591,4 @@
++
++		if (auto *sink = kty::UbxBaseline::owner(_callback, _callback_user)) {
++			sink->observe(_buf.payload_rx_nav_relposned, gps_absolute_time());
++		}

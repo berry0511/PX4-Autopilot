@@ -54,7 +54,6 @@ public:
     uint64_t num_errors;
     uavcan::ISystemClock& iclock;
     bool enable_utc_timestamping;
-    bool canfd;
     uavcan::CanFrame pending_tx;
 
     CanIfaceMock(uavcan::ISystemClock& iclock)
@@ -64,7 +63,6 @@ public:
         , num_errors(0)
         , iclock(iclock)
         , enable_utc_timestamping(false)
-        , canfd(false)
     { }
 
     void pushRx(const uavcan::CanFrame& frame)
@@ -124,7 +122,7 @@ public:
     {
         assert(this);
         EXPECT_TRUE(writeable);        // Shall never be called when not writeable
-        if (tx_failure || (frame.isCanFd() && !canfd))
+        if (tx_failure)
         {
             return -1;
         }
@@ -187,9 +185,6 @@ public:
     // cppcheck-suppress unusedFunction
     virtual uavcan::uint16_t getNumFilters() const { return 4; } // decrease number of HW_filters from 9 to 4
     virtual uavcan::uint64_t getErrorCount() const { return num_errors; }
-#if UAVCAN_SUPPORT_CANFD
-    virtual bool isCanFd() const { return canfd; }
-#endif
 };
 
 class CanDriverMock : public uavcan::ICanDriver

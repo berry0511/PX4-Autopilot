@@ -88,12 +88,6 @@ public:
 
 	/** called whenever the mixer gets updated/reset */
 	virtual void mixerChanged() {}
-
-	/**
-	 * Called when the reversible output mask changes, before the new mask is used to compute outputs.
-	 * Drivers whose output range depends on reversibility must update it here, not from their Run().
-	 */
-	virtual void reversibleMaskChanged(uint32_t reversible_mask) {}
 };
 
 /**
@@ -184,8 +178,6 @@ public:
 	uint16_t &centerValue(int index) { return _center_value[index]; }
 	uint16_t &maxValue(int index) { return _max_value[index]; }
 
-	bool isAboveMidpoint(int index, float output) { return output > (minValue(index) + maxValue(index)) / 2.0f; }
-
 	param_t functionParamHandle(int index) const { return _param_handles[index].function; }
 	param_t disarmedParamHandle(int index) const { return _param_handles[index].disarmed; }
 	param_t minParamHandle(int index) const { return _param_handles[index].min; }
@@ -196,6 +188,11 @@ public:
 	 * Returns the actual failsafe value taking into account the assigned function
 	 */
 	float actualFailsafeValue(int index) const;
+
+#if defined(CONFIG_ARCH_BOARD_PX4_SITL) && defined(CONFIG_MODULES_KTY_CONTROL)
+	// Bind before the first subscription allocation; never switch a running provider.
+	void bindKtyStop() { _kty_stop = true; }
+#endif
 
 	void setIgnoreLockdown(bool ignore_lockdown) { _ignore_lockdown = ignore_lockdown; }
 
@@ -210,8 +207,7 @@ public:
 
 	/**
 	 * Get the bitmask of reversible outputs (motors only).
-	 * This might change at any time, including while armed (motor failure recovery reverses a motor in
-	 * flight). Drivers that must react to a change should override reversibleMaskChanged().
+	 * This might change at any time (while disarmed), so output drivers requiring this should query this regularly.
 	 */
 	uint32_t reversibleOutputs() const { return _reversible_mask; }
 
@@ -278,6 +274,9 @@ private:
 	unsigned _max_topic_update_interval_us{0}; ///< max topic update interval (0=unlimited)
 
 	bool _throttle_armed{false};
+#if defined(CONFIG_ARCH_BOARD_PX4_SITL) && defined(CONFIG_MODULES_KTY_CONTROL)
+	bool _kty_stop{false};
+#endif
 	bool _ignore_lockdown{false}; ///< if true, ignore the _armed.lockdown flag (for HIL outputs)
 
 	const SchedulingPolicy _scheduling_policy;

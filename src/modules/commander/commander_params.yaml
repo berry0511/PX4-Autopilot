@@ -44,8 +44,6 @@ parameters:
         long: |-
           Set home position automatically if possible.
 
-          If disabled, home is only set manually with MAV_CMD_DO_SET_HOME.
-
           During missions, the latitude/longitude of the home position is locked and will not reset during intermediate landings.
           It will only update once the mission is complete or landed outside of a mission.
           However, the altitude is still being adjusted to correct for GNSS vertical drift in the first 2 minutes after takeoff.
@@ -64,15 +62,27 @@ parameters:
     COM_RC_IN_MODE:
       description:
         short: Manual control input source configuration
-        long: RC receiver or MAVLink joystick (MANUAL_CONTROL message). Priority modes switch
-          to a higher-priority source as soon as it becomes valid. MAVL 1 is the lower
-          MAVLink instance.
+        long: |-
+          Selects stick input selection behavior:
+          either a traditional remote control receiver (RC) or a MAVLink joystick (MANUAL_CONTROL message)
+
+          Priority sources are immediately switched to whenever they get valid.
+
+          0 RC only. Requires valid RC calibration.
+          1 MAVLink only. RC and related checks are disabled.
+          2 Switches only if current source becomes invalid.
+          3 Locks to the first valid source until reboot.
+          4 Ignores all sources.
+          5 RC priority, then MAVLink (lower instance before higher)
+          6 MAVLink priority (lower instance before higher), then RC
+          7 RC priority, then MAVLink (higher instance before lower)
+          8 MAVLink priority (higher instance before lower), then RC
       type: enum
       values:
-        0: RC only (requires RC calibration)
-        1: MAVLink only (disables RC checks)
+        0: RC only
+        1: MAVLink only
         2: RC or MAVLink with fallback
-        3: RC or MAVLink keep first until reboot
+        3: RC or MAVLink keep first
         4: Disable manual control
         5: 'Prio: RC > MAVL 1 > MAVL 2'
         6: 'Prio: MAVL 1 > MAVL 2 > RC'
@@ -111,7 +121,7 @@ parameters:
         short: Arming without GNSS configuration
         long: |-
           Configures whether arming is allowed without GNSS, for modes that require a global position
-          (specifically, in those modes when a check defined by GNSS_CHECK fails).
+          (specifically, in those modes when a check defined by EKF2_GPS_CHECK fails).
           The settings deny arming and warn, allow arming and warn, or silently allow arming.
       type: enum
       values:
@@ -125,9 +135,8 @@ parameters:
         long: |-
           Action the system takes when a GNSS failure is detected during flight.
           Triggers when the active GNSS count drops below SYS_HAS_NUM_GNSS (disabled
-          when SYS_HAS_NUM_GNSS=0), or when two receivers disagree by more than
-          COM_GNSS_H_MAX or COM_GNSS_V_MAX and SYS_HAS_NUM_GNSS=2 (otherwise warning only).
-          Return and Land are skipped if the failure clears during the COM_FAIL_ACT_T Hold.
+          when SYS_HAS_NUM_GNSS=0), or when two receivers report positions inconsistent
+          with their reported accuracy and SYS_HAS_NUM_GNSS=2 (otherwise warning only).
           Any value above Warning also blocks arming.
       type: enum
       values:
@@ -135,40 +144,7 @@ parameters:
         1: Return
         2: Land
         3: Terminate
-        4: Warning, block arming
       default: 0
-    COM_GNSS_H_MAX:
-      description:
-        short: Maximum horizontal disagreement between GNSS receivers
-        long: |-
-          Two receivers diverge when their horizontal positions disagree by more than
-          this, after their antenna positions. The default suits standalone receivers.
-          Detecting swapped antennas needs a limit below twice the distance between them.
-          It also needs a heading that doesn't come from these two receivers.
-          Until the heading is aligned, a limit that low also reports a divergence.
-          Before arming a divergence is reported at once and clears after 2 s of
-          agreement. In flight it has to persist for 2 s. See COM_GNSSLOSS_ACT for the action.
-      type: float
-      default: 5.0
-      unit: m
-      min: 0.1
-      max: 20.0
-      decimal: 1
-      increment: 0.1
-    COM_GNSS_V_MAX:
-      description:
-        short: Maximum vertical disagreement between GNSS receivers
-        long: |-
-          Two receivers diverge when their heights disagree by more than this, after
-          their antenna positions. The default suits standalone receivers.
-          Same timing and action as COM_GNSS_H_MAX.
-      type: float
-      default: 10.0
-      unit: m
-      min: 0.1
-      max: 20.0
-      decimal: 1
-      increment: 0.1
     COM_ARM_SWISBTN:
       description:
         short: Arm switch is a momentary button
@@ -183,7 +159,7 @@ parameters:
         long: |-
           Action when the battery drops below the critical (BAT_CRIT_THR) or emergency (BAT_EMERGEN_THR) level.
 
-          Options 3 and 4 also engage Return mode when the remaining flight time is only just enough to return (distance-aware return, with the margin set by RTL_TIME_FACTOR and RTL_TIME_MARGIN).
+          Option 3 also engages Return mode when the remaining flight time is only just enough to return (distance-aware return, with the margin set by RTL_TIME_FACTOR and RTL_TIME_MARGIN).
           This needs a remaining flight time estimate, such as from BATn_CAPACITY or a smart battery.
           The other options only warn.
       type: enum
@@ -191,15 +167,13 @@ parameters:
         0: Warning
         2: Land mode
         3: Distance-aware return, Critical level return, Emergency level land
-        4: Distance-aware return, Critical level return, Emergency level terminate
         5: Critical level return, Emergency level land
-        6: Critical level return, Emergency level terminate
       default: 0
     COM_FAIL_ACT_T:
       description:
         short: Delay between failsafe condition triggered and failsafe reaction
         long: |-
-          Before entering failsafe (Return, Land, Hold), wait COM_FAIL_ACT_T seconds in Hold mode
+          Before entering failsafe (RTL, Land, Hold), wait COM_FAIL_ACT_T seconds in Hold mode
           for the user to realize.
           During that time the user can switch modes, but cannot take over control via the manual control override feature (see MAN_OVERRIDE_SPD).
           Afterwards the configured failsafe action is triggered and the user may use manual control override.
@@ -304,12 +278,6 @@ parameters:
         long: The default allows to arm the vehicle without a valid mission.
       type: boolean
       default: 0
-    COM_ARM_RTL_REQ:
-      description:
-        short: Require a Return destination to arm
-        long: RTL_TYPE 5 requires a rally point. RTL_TYPE 7 requires a multicopter, firmware with the mission route cache and a usable mission route. Set to 0 to only warn when arming.
-      type: boolean
-      default: 1
     COM_ARM_AUTH_REQ:
       description:
         short: Require arm authorization to arm
@@ -348,7 +316,7 @@ parameters:
       values:
         0: Manual
         1: Altitude
-        2: Position / Cruise
+        2: Position
         3: Mission
         4: Hold
         6: Position Slow
@@ -404,18 +372,6 @@ parameters:
       min: -1
       max: 400
       decimal: 1
-    COM_POS_FS_ACT:
-      description:
-        short: Loss of position failsafe action
-        long: |-
-          Final fallback failsafe action for loss of horizontal position in autonomous modes:
-          - Descend (potential for horizontal drift on landing)
-          - Flight termination (allows parachute landing)
-      type: enum
-      values:
-        0: Descend mode
-        1: Terminate
-      default: 0
     COM_VEL_FS_EVH:
       description:
         short: Horizontal velocity error threshold
@@ -484,7 +440,7 @@ parameters:
         long: |-
           Specify modes in which stick input is ignored and no failsafe action is triggered.
           External modes requiring stick input will still failsafe.
-          Auto modes are: Hold, Takeoff, Land, Return, Descend, Follow Target, Precland, Orbit.
+          Auto modes are: Hold, Takeoff, Land, RTL, Descend, Follow Target, Precland, Orbit.
       type: bitmask
       bit:
         0: Mission
@@ -554,37 +510,16 @@ parameters:
         long: |-
           Condition to enter the prearmed state, an intermediate state between disarmed and armed
           in which non-throttling actuators are active.
-
-          0: Never prearmed.
-          1: Prearmed when safety is off (COM_SAFETY_MODE)
-          2: Always prearmed.
       type: enum
       values:
         0: Disabled
-        1: When safety off
+        1: Safety button
         2: Always
       default: 0
-    COM_SAFETY_MODE:
-      description:
-        short: Condition to turn safety off
-        long: |-
-          Condition to turn safety off. Vehicle arming is prevented for as long as safety is on.
-
-          0: Always off.
-          1: Safety can be turned off either by pressing a physical safety switch, or by sending a MAV_CMD_DO_SET_SAFETY_SWITCH_STATE command.
-          2: Safety can only be turned off by pressing a physical safety switch. MAV_CMD_DO_SET_SAFETY_SWITCH_STATE commands are rejected.
-          3: Safety can only be turned off by sending a MAV_CMD_DO_SET_SAFETY_SWITCH_STATE command. Any physical switch is ignored.
-      type: enum
-      values:
-        0: Always off
-        1: Safety switch (physical or virtual via MAVLink)
-        2: Physical safety switch only
-        3: MAVLink only
-      default: 0
-      reboot_required: true
     COM_FORCE_SAFETY:
       description:
-        short: Re-enable safety when the vehicle disarms
+        short: Enable force safety
+        long: Force safety when the vehicle disarms
       type: boolean
       default: 0
     COM_CPU_MAX:
@@ -644,20 +579,19 @@ parameters:
         4: Land
         5: Terminate
       default: 0
-    COM_TRAFF_AVOID:
+    COM_ARM_TRAFF:
       description:
-        short: Traffic avoidance system requirement and failsafe
+        short: Enable Traffic Avoidance system detection check
         long: |-
-          Warn about, and optionally require, a traffic avoidance system (ADS-B/FLARM
-          transponder, detected via MAVLink heartbeats with a 3 second timeout), and
-          trigger a failsafe action when it is missing or lost in flight.
+          This check detects if a traffic avoidance system (ADSB/FLARM transponder)
+          is missing. Depending on the value of the parameter, the check can be
+          disabled, warn only, or deny arming.
       type: enum
       values:
         0: Disabled
-        1: Warning
-        2: Error
-        3: Return
-        4: Land
+        1: Warning only
+        2: Enforce for all modes
+        3: Enforce for mission modes only
       default: 0
     COM_SPOOLUP_TIME:
       description:
@@ -709,13 +643,13 @@ parameters:
       description:
         short: Maximum allowed flight time
         long: |-
-          The vehicle aborts the current operation and switches to Return mode when
+          The vehicle aborts the current operation and returns to launch when
           the time since takeoff is above this value. It is not possible to resume the
-          mission or switch to any auto mode other than Return or Land. Taking over in any manual
+          mission or switch to any auto mode other than RTL or Land. Taking over in any manual
           mode is still possible.
 
           Starting from 90% of the maximum flight time, a warning message will be sent
-          every 1 minute with the remaining time until automatic Return.
+          every 1 minute with the remaining time until automatic RTL.
 
           Set to -1 to disable.
       type: int32
@@ -741,7 +675,7 @@ parameters:
           Action the system takes when a wind speed above the specified threshold is detected.
           See COM_WIND_MAX to set the failsafe threshold.
           If enabled, it is not possible to resume the mission or switch to any auto mode other than
-          Return or Land if this threshold is exceeded. Taking over in any manual
+          RTL or Land if this threshold is exceeded. Taking over in any manual
           mode is still possible.
       type: enum
       values:

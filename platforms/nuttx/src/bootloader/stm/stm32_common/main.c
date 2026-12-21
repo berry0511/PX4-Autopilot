@@ -42,8 +42,7 @@ typedef enum mcu_rev_e {
 	MCU_REV_Z = 0x1001,
 	MCU_REV_Y = 0x1003,
 	MCU_REV_X = 0x2001,
-	MCU_REV_V = 0x2003,
-	MCU_REV_6 = 0x2007  /* Also marked T, 4 or 5 (ES0392 Rev 16 Table 2) */
+	MCU_REV_V = 0x2003
 } mcu_rev_e;
 
 typedef struct mcu_des_t {
@@ -74,7 +73,6 @@ const mcu_rev_t silicon_revs[] = {
 	{MCU_REV_X, 'X'}, /* Revision X */
 	{MCU_REV_V, 'V'}, /* Revision V */
 	{MCU_REV_Z, 'Z'}, /* Revision Z */
-	{MCU_REV_6, '6'}, /* Revision 6, T, 4 or 5 */
 };
 
 /*
@@ -638,28 +636,17 @@ arch_do_jump(const uint32_t *app_base)
 	uint32_t stacktop = app_base[0];
 	uint32_t entrypoint = app_base[1];
 
-	uint32_t scratch;
-
-	/* NuttX 12.12 runs thread mode on the PSP (arm_initialize_stack(), enabled
-	 * whenever CONFIG_ARCH_INTERRUPTSTACK > 7). The application expects to start
-	 * on the MSP, so select it again before handing over -- otherwise the app
-	 * keeps running on the bootloader's stack and faults once it is clobbered.
-	 */
 	asm volatile(
-		"mrs %0, control  \n"
-		"bic %0, %0, #2   \n"
-		"msr control, %0  \n"
-		"isb sy           \n"
-		"msr msp, %1      \n"
-		"bx %2  \n"
-		: "=&r"(scratch) : "r"(stacktop), "r"(entrypoint) :);
+		"msr msp, %0  \n"
+		"bx %1  \n"
+		: : "r"(stacktop), "r"(entrypoint) :);
 
 	// just to keep noreturn happy
 	for (;;) ;
 }
 
 int
-bootloader_main(int argc, char *argv[])
+bootloader_main(void)
 {
 	bool try_boot = true;			/* try booting before we drop to the bootloader */
 	unsigned timeout = BOOTLOADER_DELAY;	/* if nonzero, drop out of the bootloader after this time */

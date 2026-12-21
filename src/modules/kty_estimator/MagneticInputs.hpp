@@ -1,0 +1,138 @@
+#pragma once
+
+#include "TrackingDifferentiator.hpp"
+#include <uORB/topics/vehicle_magnetometer.h>
+
+namespace kty
+{
+// Native PX4 publications contain calibrated FRD fields, not MAX role IDs.
+struct MagneticInputs {
+	struct Slot {
+		vehicle_magnetometer_s sample{};
+		TrackingDifferentiator tracker{};
+		double last_angle{}, last_strength{.6}, score{-1000.};
+		double low{-10.}, high{10.};
+		bool initialized{};
+
+		void updateScore(double angle, double strength, double dt)
+		{
+			const double diff = angle - last_angle;
+			const double delta = diff > M_PI || diff < -M_PI ? matrix::wrap_pi(diff) : diff;
+			const double frequency = 1. / dt;
+			const double rate = delta * frequency;
+			const double alpha = .8 * dt;
+			low = rate < low ? rate : low + alpha * (rate - low);
+			high = rate > high ? rate : high + alpha * (rate - high);
+			const double spread = (high - low) * (180. / M_PI) * 5.;
+			const double change = (strength - last_strength) * frequency * 20.;
+			const double penalty = strength < .2 || strength > 1.2 ? 1. : 0.;
+			score = 1. - (penalty + spread * spread + change * change);
+			last_angle = angle;
+			last_strength = strength;
+		}
+
+		void update(const vehicle_magnetometer_s *next, const matrix::Quatd &relative, double dt, double gain)
+		{
+			if (!next || !matrix::Vector3f{next->magnetometer_ga}.isAllFinite()) {
+				if (sample.timestamp_sample) {
+					*this = {};
+				}
+
+				return;
+			}
+
+			const auto &m = next->magnetometer_ga;
+			const auto field = relative.rotateVector(matrix::Vector3d{m[0], m[1], m[2]});
+
+			if (sample.device_id != next->device_id || sample.calibration_count != next->calibration_count) {
+				*this = {};
+				tracker.value = field;
+			}
+
+			sample = *next;
+
+			if (!tracker.update(field, dt, gain)) {
+				*this = {};
+			}
+		}
+	};
+
+	int32_t ids[3]{};
+	Slot slots[3]{};
+	vehicle_magnetometer_s reports[4]{};
+
+	bool configured() const { return ids[0] || ids[1] || ids[2]; }
+
+	bool valid(bool primary_only) const
+	{
+		int count = 0;
+
+		for (int i = 0; i < 3; ++i) {
+			if (ids[i] < 0) {
+				return false;
+			}
+
+			if (ids[i]) {
+				++count;
+
+				for (int j = 0; j < i; ++j) {
+					if (ids[i] == ids[j]) {
+						return false;
+					}
+				}
+			}
+		}
+
+		return primary_only ? count <= 1 : count > 0;
+	}
+
+	void reset()
+	{
+		for (auto &slot : slots) {
+			slot = {};
+		}
+
+		for (auto &report : reports) {
+			report = {};
+		}
+	}
+
+	void update(const matrix::Quatd &relative, uint64_t now, double dt, double gain)
+	{
+		for (auto &r : reports) {
+			if (!r.timestamp_sample || r.timestamp_sample > now || now - r.timestamp_sample > 2000000ULL) {
+				r = {};
+			}
+		}
+
+		for (int i = 0; i < 3; ++i) {
+			vehicle_magnetometer_s *match = nullptr;
+
+			if (ids[i]) {
+				for (auto &r : reports) {
+					if (r.device_id == static_cast<uint32_t>(ids[i])) {
+						if (match) {
+							match = nullptr; // Ambiguous ownership during instance changes.
+							break;
+						}
+
+						match = &r;
+					}
+				}
+
+			} else if (i == 0 && !configured() && reports[0].device_id) {
+				match = &reports[0];
+			}
+
+			const auto &old = slots[i].sample;
+
+			if (match && match->device_id == old.device_id && match->timestamp_sample < old.timestamp_sample) {
+				*match = {}; // Do not re-seed from a rejected cached report on the next tick.
+				match = nullptr;
+			}
+
+			slots[i].update(match, relative, dt, gain);
+		}
+	}
+};
+}

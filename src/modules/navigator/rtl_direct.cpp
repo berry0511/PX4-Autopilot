@@ -33,7 +33,7 @@
 /**
  * @file rtl_direct.cpp
  *
- * Helper class to access Return
+ * Helper class to access RTL
  *
  * @author Julian Oes <julian@oes.ch>
  * @author Anton Babushkin <anton.babushkin@me.com>
@@ -45,9 +45,6 @@
 #include "rtl_direct.h"
 #include "mission_item_utils.h"
 #include "navigator.h"
-#if CONFIG_NAVIGATOR_GEOFENCE_AVOIDANCE
-#include "rtl_geofence_avoidance_helper.h"
-#endif // CONFIG_NAVIGATOR_GEOFENCE_AVOIDANCE
 #include <px4_platform_common/events.h>
 
 #include <lib/geo/geo.h>
@@ -79,39 +76,19 @@ void RtlDirect::on_activation()
 
 	parameters_update();
 
-	_rtl_state = getActivationState(_rtl_alt);
+	_rtl_state = getActivationState();
 
-	// save the setpoint the previous mode left before resetting the triplet, so the climb can
-	// continue an already-established loiter (used in set_rtl_item(), CLIMBING state)
-	_setpoint_on_activation = _navigator->get_position_setpoint_triplet()->current;
-	_navigator->reset_triplets();
-
-	// reset cruising speed and throttle to default for Return
+	// reset cruising speed and throttle to default for RTL
 	_navigator->reset_cruising_speed();
 	_navigator->set_cruising_throttle();
 
 	set_rtl_item();
 
-	// Relative altitude first, so it is what ground stations read out first
-	mavlink_log_info(_navigator->get_mavlink_log_pub(), "Return: start return at %d m above destination (%d m AMSL)\t",
-			 (int)ceilf(_rtl_alt - _destination.alt), (int)ceilf(_rtl_alt));
-	events::send<int32_t, int32_t>(events::ID("rtl_return_at_above_dest"), events::Log::Info,
-				       "Return: start return at {1m_v} above destination ({2m_v} AMSL)",
-				       (int32_t)ceilf(_rtl_alt - _destination.alt), (int32_t)ceilf(_rtl_alt));
-
-#if CONFIG_NAVIGATOR_GEOFENCE_AVOIDANCE
-
-	if (geofenceAvoidanceActive()) {
-		mavlink_log_info(_navigator->get_mavlink_log_pub(), "Return: avoiding geofence\t");
-		events::send(events::ID("rtl_avoiding_geofence"), events::Log::Info, "Return: avoiding geofence");
-
-	} else if (_navigator->get_geofence_avoidance_planner().needsStraightLineFallback()) {
-		mavlink_log_critical(_navigator->get_mavlink_log_pub(), "Return: no geofence avoidance path; flying directly\t");
-		events::send(events::ID("rtl_avoidance_runtime_fallback"), {events::Log::Critical, events::LogInternal::Error},
-			     "Return: no geofence avoidance path; flying directly");
-	}
-
-#endif // CONFIG_NAVIGATOR_GEOFENCE_AVOIDANCE
+	mavlink_log_info(_navigator->get_mavlink_log_pub(), "RTL: start return at %d m (%d m above destination)\t",
+			 (int)ceilf(_rtl_alt), (int)ceilf(_rtl_alt - _destination.alt));
+	events::send<int32_t, int32_t>(events::ID("vrtl_return_at"), events::Log::Info,
+				       "RTL: start return at {1m_v} ({2m_v} above destination)",
+				       (int32_t)ceilf(_rtl_alt), (int32_t)ceilf(_rtl_alt - _destination.alt));
 }
 
 void RtlDirect::on_active()
@@ -128,7 +105,7 @@ void RtlDirect::on_active()
 
 	if (_rtl_state != RTLState::IDLE && _rtl_state != RTLState::LAND) {
 		//check for terrain collision and update altitude if needed
-		// note: it may trigger multiple times during a Return, as every time the altitude set is reset
+		// note: it may trigger multiple times during a RTL, as every time the altitude set is reset
 		updateAltToAvoidTerrainCollisionAndRepublishTriplet(_mission_item);
 	}
 
@@ -151,18 +128,16 @@ void RtlDirect::on_inactive()
 	_vehicle_status_sub.update();
 }
 
-void RtlDirect::setRtlPosition(const PositionYawSetpoint &rtl_position, const loiter_point_s &loiter_pos,
-			       bool destination_is_current_position)
+void RtlDirect::setRtlPosition(const PositionYawSetpoint &rtl_position, const loiter_point_s &loiter_pos)
 {
 	parameters_update();
 
 	// Only allow to set a new approach if the mode is not activated yet.
 	if (!isActive()) {
 		_destination = rtl_position;
-		_destination_is_current_position = destination_is_current_position;
 		_force_heading = false;
 
-		_land_approach = sanitizeLandApproach(loiter_pos, _destination);
+		_land_approach = sanitizeLandApproach(loiter_pos);
 
 		const float dist_to_destination{get_distance_to_next_waypoint(_land_approach.lat, _land_approach.lon, _destination.lat, _destination.lon)};
 
@@ -172,27 +147,17 @@ void RtlDirect::setRtlPosition(const PositionYawSetpoint &rtl_position, const lo
 	}
 }
 
-bool RtlDirect::geofenceAvoidanceActive() const
-{
-#if CONFIG_NAVIGATOR_GEOFENCE_AVOIDANCE
-	return _navigator->get_geofence_avoidance_planner().hasMore();
-#else
-	return false;
-#endif // CONFIG_NAVIGATOR_GEOFENCE_AVOIDANCE
-}
-
 void RtlDirect::_updateRtlState()
 {
 	// RTL_LAND_DELAY > 0 -> wait seconds, < 0 wait indefinitely
-	const bool wait_at_rtl_descend_alt = fabsf(landDelay(_destination_is_current_position)) > FLT_EPSILON;
+	const bool wait_at_rtl_descend_alt = fabsf(_param_rtl_land_delay.get()) > FLT_EPSILON;
 	const bool is_multicopter = (_vehicle_status_sub.get().vehicle_type == vehicle_status_s::VEHICLE_TYPE_ROTARY_WING);
 
 	RTLState new_state{RTLState::IDLE};
 
 	switch (_rtl_state) {
 	case RTLState::CLIMBING:
-	case RTLState::AVOID_GEOFENCE:
-		new_state = geofenceAvoidanceActive() ? RTLState::AVOID_GEOFENCE : RTLState::MOVE_TO_LOITER;
+		new_state = RTLState::MOVE_TO_LOITER;
 		break;
 
 	case RTLState::MOVE_TO_LOITER:
@@ -245,6 +210,7 @@ void RtlDirect::_updateRtlState()
 	_rtl_state = new_state;
 }
 
+
 void RtlDirect::set_rtl_item()
 {
 	position_setpoint_triplet_s *pos_sp_triplet = _navigator->get_position_setpoint_triplet();
@@ -255,109 +221,22 @@ void RtlDirect::set_rtl_item()
 
 	const bool is_close_to_destination = destination_dist < _param_rtl_min_dist.get();
 
-	// On the land approach loiter force_heading is the fixed-wing exit course, a multicopter would wait for the heading
-	const bool force_exit_course = _force_heading
-				       && _vehicle_status_sub.get().vehicle_type != vehicle_status_s::VEHICLE_TYPE_ROTARY_WING;
-
-	// The item is reused for every state and the setters keep force_heading
-	_mission_item.force_heading = false;
-
 	float altitude_acceptance_radius = static_cast<float>(NAN);
 
 	switch (_rtl_state) {
 	case RTLState::CLIMBING: {
-			// By default climb on a loiter centered at the current position.
-			double loiter_center_lat = _global_pos_sub.get().lat;
-			double loiter_center_lon = _global_pos_sub.get().lon;
-			float loiter_radius = _navigator->get_default_loiter_rad();
-
-			// If the vehicle was already established on a loiter when Return was engaged (e.g. from Hold),
-			// keep that loiter's center and radius while climbing instead of re-centering the circle on
-			// the current position.
-			if (_navigator->is_established_on_loiter(_setpoint_on_activation)) {
-				loiter_center_lat = _setpoint_on_activation.lat;
-				loiter_center_lon = _setpoint_on_activation.lon;
-				// loiter_radius sign encodes direction (negative == counter-clockwise).
-				loiter_radius = _setpoint_on_activation.loiter_direction_counter_clockwise ?
-						-_setpoint_on_activation.loiter_radius : _setpoint_on_activation.loiter_radius;
-			}
-
 			PositionYawSetpoint pos_yaw_sp {
-				.lat = loiter_center_lat,
-				.lon = loiter_center_lon,
+				.lat = _global_pos_sub.get().lat,
+				.lon = _global_pos_sub.get().lon,
 				.alt = _rtl_alt,
 				.yaw = _param_wv_en.get() ? NAN : _navigator->get_local_position()->heading,
 			};
-			setLoiterToAltMissionItem(_mission_item, pos_yaw_sp, loiter_radius);
+			setLoiterToAltMissionItem(_mission_item, pos_yaw_sp, _navigator->get_default_loiter_rad());
 
 			break;
 		}
-
-#if CONFIG_NAVIGATOR_GEOFENCE_AVOIDANCE
-
-	case RTLState::AVOID_GEOFENCE: {
-
-			GeofenceAvoidancePlanner &planner = _navigator->get_geofence_avoidance_planner();
-			matrix::Vector2d point = planner.getCurrentWaypoint();
-			const matrix::Vector2d next_point = planner.getNextWaypoint();
-			const bool is_first_waypoint = 0 == planner.getPathCursor();
-			planner.advanceWaypoint();
-
-			if (!point.isAllFinite()) {
-				// Should never happen -- AVOID_GEOFENCE is only entered while hasMore() is true.
-				// Fall back to RTLing in a straight line
-				point(0) = _land_approach.lat;
-				point(1) = _land_approach.lon;
-			}
-
-			float yaw = NAN;
-
-			if (!_param_wv_en.get() && point.isAllFinite()) {
-				yaw = get_bearing_to_next_waypoint(_global_pos_sub.get().lat, _global_pos_sub.get().lon,
-								   point(0), point(1));
-			}
-
-			PositionYawSetpoint pos_yaw_sp {
-				.lat = point(0),
-				.lon = point(1),
-				.alt = _rtl_alt,
-				.yaw = yaw,
-			};
-
-			setMoveToPositionMissionItem(_mission_item, pos_yaw_sp);
-
-			// Line following only between points on the path, not when flying to the first point
-			if (is_first_waypoint) {
-				_navigator->reset_position_setpoint(pos_sp_triplet->previous);
-
-			} else {
-				pos_sp_triplet->previous = pos_sp_triplet->current;
-			}
-
-			pos_sp_triplet->next.valid = true;
-			pos_sp_triplet->next.alt = _rtl_alt;
-			pos_sp_triplet->next.type = position_setpoint_s::SETPOINT_TYPE_POSITION;
-
-			if (next_point.isAllFinite()) {
-				pos_sp_triplet->next.lat = next_point(0);
-				pos_sp_triplet->next.lon = next_point(1);
-
-			} else {
-				// Last avoidance waypoint -- land approach is next.
-				pos_sp_triplet->next.lat = _land_approach.lat;
-				pos_sp_triplet->next.lon = _land_approach.lon;
-			}
-
-			break;
-		}
-
-#endif // CONFIG_NAVIGATOR_GEOFENCE_AVOIDANCE
 
 	case RTLState::MOVE_TO_LOITER: {
-
-			// Shift waypoint to enable line following with respect to last waypoint
-			pos_sp_triplet->previous = pos_sp_triplet->current;
-
 			PositionYawSetpoint pos_yaw_sp {
 				.lat = _land_approach.lat,
 				.lon = _land_approach.lon,
@@ -394,7 +273,7 @@ void RtlDirect::set_rtl_item()
 			pos_sp_triplet->next.lon = _destination.lon;
 			pos_sp_triplet->next.type = position_setpoint_s::SETPOINT_TYPE_LAND;
 
-			if (force_exit_course) {
+			if (_force_heading) {
 				_mission_item.force_heading = true;
 			}
 
@@ -412,18 +291,17 @@ void RtlDirect::set_rtl_item()
 				.yaw = !_param_wv_en.get() ? _destination.yaw : NAN, // set final yaw if weather vane is disabled
 			};
 
-			setLoiterHoldMissionItem(_mission_item, pos_yaw_sp, landDelay(_destination_is_current_position),
-						 _land_approach.loiter_radius_m);
+			setLoiterHoldMissionItem(_mission_item, pos_yaw_sp, _param_rtl_land_delay.get(), _land_approach.loiter_radius_m);
 
-			if (landDelay(_destination_is_current_position) < -FLT_EPSILON) {
-				mavlink_log_info(_navigator->get_mavlink_log_pub(), "Return: completed, loitering\t");
-				events::send(events::ID("rtl_completed_loiter"), events::Log::Info, "Return: completed, loitering");
+			if (_param_rtl_land_delay.get() < -FLT_EPSILON) {
+				mavlink_log_info(_navigator->get_mavlink_log_pub(), "RTL: completed, loitering\t");
+				events::send(events::ID("rtl_completed_loiter"), events::Log::Info, "RTL: completed, loitering");
 
 			} else {
 				/* Set the altitude tracking to best effort but not strictly enforce it */
 				altitude_acceptance_radius = FLT_MAX;
 
-				if (force_exit_course) {
+				if (_force_heading) {
 					_mission_item.force_heading = true;
 				}
 			}
@@ -441,6 +319,7 @@ void RtlDirect::set_rtl_item()
 
 			// Prepare for transition
 			_mission_item.vtol_back_transition = true;
+			_mission_item.force_heading = false;
 
 			// set previous item location to loiter location such that vehicle tracks line between loiter
 			// location and land location after exiting the loiter circle
@@ -481,8 +360,8 @@ void RtlDirect::set_rtl_item()
 				startPrecLand(_mission_item.land_precision);
 			}
 
-			mavlink_log_info(_navigator->get_mavlink_log_pub(), "Return: land at destination\t");
-			events::send(events::ID("rtl_land_at_destination"), events::Log::Info, "Return: land at destination");
+			mavlink_log_info(_navigator->get_mavlink_log_pub(), "RTL: land at destination\t");
+			events::send(events::ID("rtl_land_at_destination"), events::Log::Info, "RTL: land at destination");
 			break;
 		}
 
@@ -512,7 +391,7 @@ void RtlDirect::set_rtl_item()
 	publish_rtl_direct_navigator_mission_item(); // for logging
 }
 
-RtlDirect::RTLState RtlDirect::getActivationState(const float return_alt)
+RtlDirect::RTLState RtlDirect::getActivationState()
 {
 	_land_detected_sub.update();
 
@@ -523,14 +402,11 @@ RtlDirect::RTLState RtlDirect::getActivationState(const float return_alt)
 		activation_state = RTLState::LAND;
 
 	} else if (_land_detected_sub.get().landed) {
-		// For safety reasons don't go into Return if landed.
+		// For safety reasons don't go into RTL if landed.
 		activation_state = RTLState::IDLE;
 
-	} else if (_global_pos_sub.get().alt < return_alt) {
+	} else if ((_global_pos_sub.get().alt < _rtl_alt) || _enforce_rtl_alt) {
 		activation_state = RTLState::CLIMBING;
-
-	} else if (geofenceAvoidanceActive()) {
-		activation_state = RTLState::AVOID_GEOFENCE;
 
 	} else {
 		activation_state = RTLState::MOVE_TO_LOITER;
@@ -542,66 +418,42 @@ RtlDirect::RTLState RtlDirect::getActivationState(const float return_alt)
 rtl_time_estimate_s RtlDirect::calc_rtl_time_estimate()
 {
 	_global_pos_sub.update();
-	const Target configured{_destination, _land_approach, _rtl_alt, _destination_is_current_position};
-	return estimateReturnFromState(configured, isActive() ? _rtl_state : getActivationState(_rtl_alt));
-}
-
-rtl_time_estimate_s RtlDirect::estimateReturnTo(const Target &target)
-{
-	parameters_update();
-	_global_pos_sub.update();
-	return estimateReturnFromState(target, getActivationState(target.return_alt));
-}
-
-rtl_time_estimate_s RtlDirect::estimateReturnFromState(const Target &target, const RTLState start_state_for_estimate)
-{
 	_rtl_time_estimator.update();
 	_rtl_time_estimator.setVehicleType(_vehicle_status_sub.get().vehicle_type);
 	_rtl_time_estimator.reset();
 
-	const PositionYawSetpoint &destination = target.destination;
+	RTLState start_state_for_estimate;
 
-	// Calculate return time estimate only when there is a valid destination
+	if (isActive()) {
+		start_state_for_estimate = _rtl_state;
+
+	} else {
+		start_state_for_estimate = getActivationState();
+	}
+
+	// Calculate RTL time estimate only when there is a valid destination
 	// TODO: Also check if vehicle position is valid
-	if (PX4_ISFINITE(destination.lat) && PX4_ISFINITE(destination.lon) && PX4_ISFINITE(destination.alt)) {
+	if (PX4_ISFINITE(_destination.lat) && PX4_ISFINITE(_destination.lon) && PX4_ISFINITE(_destination.alt)) {
 
-		loiter_point_s land_approach = sanitizeLandApproach(target.approach, destination);
+		loiter_point_s land_approach = sanitizeLandApproach(_land_approach);
 
-		const float loiter_altitude = min(land_approach.height_m, target.return_alt);
-
-		// If geofence avoidance, this is set to the last waypoint.
-		// Otherwise, we move directly from vehicle position to loiter.
-		matrix::Vector2d pos_before_loiter{_global_pos_sub.get().lat, _global_pos_sub.get().lon};
+		const float loiter_altitude = min(land_approach.height_m, _rtl_alt);
 
 		// Sum up time estimate for various segments of the landing procedure
 		switch (start_state_for_estimate) {
 		case RTLState::CLIMBING: {
 				// Climb segment is only relevant if the drone is below return altitude
-				if (_global_pos_sub.get().alt < target.return_alt) {
-					_rtl_time_estimator.addVertDistance(target.return_alt - _global_pos_sub.get().alt);
+				if ((_global_pos_sub.get().alt < _rtl_alt) || _enforce_rtl_alt) {
+					_rtl_time_estimator.addVertDistance(_rtl_alt - _global_pos_sub.get().alt);
 				}
-			}
-
-
-		// FALLTHROUGH
-		case RTLState::AVOID_GEOFENCE: {
-#if CONFIG_NAVIGATOR_GEOFENCE_AVOIDANCE
-
-				if (target.follow_avoidance_path) {
-					pos_before_loiter = add_geofence_avoidance_path_distance(_rtl_time_estimator,
-							    _navigator->get_geofence_avoidance_planner(), pos_before_loiter);
-				}
-
-#endif // CONFIG_NAVIGATOR_GEOFENCE_AVOIDANCE
 			}
 
 		// FALLTHROUGH
 		case RTLState::MOVE_TO_LOITER: {
 				matrix::Vector2f direction{};
-				get_vector_to_next_waypoint(pos_before_loiter(0), pos_before_loiter(1),
-							    land_approach.lat, land_approach.lon, &direction(0), &direction(1));
-
-				float move_to_land_dist{get_distance_to_next_waypoint(pos_before_loiter(0), pos_before_loiter(1), land_approach.lat, land_approach.lon)};
+				get_vector_to_next_waypoint(_global_pos_sub.get().lat, _global_pos_sub.get().lon, land_approach.lat,
+							    land_approach.lon, &direction(0), &direction(1));
+				float move_to_land_dist{get_distance_to_next_waypoint(_global_pos_sub.get().lat, _global_pos_sub.get().lon, land_approach.lat, land_approach.lon)};
 
 				if (_vehicle_status_sub.get().vehicle_type == vehicle_status_s::VEHICLE_TYPE_FIXED_WING) {
 					move_to_land_dist = max(0.f, move_to_land_dist - land_approach.loiter_radius_m);
@@ -621,7 +473,7 @@ rtl_time_estimate_s RtlDirect::estimateReturnFromState(const Target &target, con
 
 				} else {
 					// Take the return altitude as the starting point for the calculation
-					initial_altitude = target.return_alt; // CLIMB and RETURN
+					initial_altitude = _rtl_alt; // CLIMB and RETURN
 				}
 
 				_rtl_time_estimator.addVertDistance(loiter_altitude - initial_altitude);
@@ -630,9 +482,9 @@ rtl_time_estimate_s RtlDirect::estimateReturnFromState(const Target &target, con
 		// FALLTHROUGH
 		case RTLState::LOITER_HOLD:
 			// Add land delay (the short pause for deploying landing gear)
-			_rtl_time_estimator.addWait(landDelay(target.destination_is_current_position));
+			_rtl_time_estimator.addWait(_param_rtl_land_delay.get());
 
-			if (landDelay(target.destination_is_current_position) < -FLT_EPSILON) { // Set to loiter infinitely and not land. Stop calculation here
+			if (_param_rtl_land_delay.get() < -FLT_EPSILON) { // Set to loiter infinitely and not land. Stop calculation here
 				break;
 			}
 
@@ -647,14 +499,14 @@ rtl_time_estimate_s RtlDirect::estimateReturnFromState(const Target &target, con
 
 				if (start_state_for_estimate >= RTLState::MOVE_TO_LAND) {
 					move_to_land_dist = get_distance_to_next_waypoint(
-								    _global_pos_sub.get().lat, _global_pos_sub.get().lon, destination.lat, destination.lon);
-					get_vector_to_next_waypoint(_global_pos_sub.get().lat, _global_pos_sub.get().lon, destination.lat, destination.lon,
+								    _global_pos_sub.get().lat, _global_pos_sub.get().lon, _destination.lat, _destination.lon);
+					get_vector_to_next_waypoint(_global_pos_sub.get().lat, _global_pos_sub.get().lon, _destination.lat, _destination.lon,
 								    &direction(0), &direction(1));
 
 				} else {
 					move_to_land_dist = get_distance_to_next_waypoint(
-								    land_approach.lat, land_approach.lon, destination.lat, destination.lon);
-					get_vector_to_next_waypoint(land_approach.lat, land_approach.lon, destination.lat, destination.lon, &direction(0),
+								    land_approach.lat, land_approach.lon, _destination.lat, _destination.lon);
+					get_vector_to_next_waypoint(land_approach.lat, land_approach.lon, _destination.lat, _destination.lon, &direction(0),
 								    &direction(1));
 				}
 
@@ -663,16 +515,6 @@ rtl_time_estimate_s RtlDirect::estimateReturnFromState(const Target &target, con
 
 		// FALLTHROUGH
 		case RTLState::LAND: {
-				// Rovers start Return in this state and drive all the way to the destination
-				if (start_state_for_estimate == RTLState::LAND
-				    && _vehicle_status_sub.get().vehicle_type == vehicle_status_s::VEHICLE_TYPE_ROVER) {
-					matrix::Vector2f direction{};
-					get_vector_to_next_waypoint(_global_pos_sub.get().lat, _global_pos_sub.get().lon, destination.lat,
-								    destination.lon, &direction(0), &direction(1));
-					_rtl_time_estimator.addDistance(get_distance_to_next_waypoint(_global_pos_sub.get().lat,
-									_global_pos_sub.get().lon, destination.lat, destination.lon), direction, 0.f);
-				}
-
 				float initial_altitude;
 
 				// Add land segment (second landing phase) which comes after LOITER
@@ -692,7 +534,7 @@ rtl_time_estimate_s RtlDirect::estimateReturnFromState(const Target &target, con
 					_rtl_time_estimator.setVehicleType(vehicle_status_s::VEHICLE_TYPE_ROTARY_WING);
 				}
 
-				_rtl_time_estimator.addVertDistance(destination.alt - initial_altitude);
+				_rtl_time_estimator.addVertDistance(_destination.alt - initial_altitude);
 			}
 
 			break;
@@ -718,29 +560,17 @@ void RtlDirect::parameters_update()
 	}
 }
 
-float RtlDirect::landDelay(const bool destination_is_current_position) const
-{
-	// Without a destination there is no approved spot to land at: hold, and leave the landing to the
-	// operator or the battery failsafe
-	if (destination_is_current_position) {
-		return -1.f;
-	}
-
-	return _param_rtl_land_delay.get();
-}
-
-loiter_point_s RtlDirect::sanitizeLandApproach(const loiter_point_s &land_approach,
-		const PositionYawSetpoint &destination) const
+loiter_point_s RtlDirect::sanitizeLandApproach(const loiter_point_s &land_approach) const
 {
 	loiter_point_s sanitized_land_approach{land_approach};
 
 	if (!PX4_ISFINITE(land_approach.lat) || !PX4_ISFINITE(land_approach.lon)) {
-		sanitized_land_approach.lat = destination.lat;
-		sanitized_land_approach.lon = destination.lon;
+		sanitized_land_approach.lat = _destination.lat;
+		sanitized_land_approach.lon = _destination.lon;
 	}
 
 	if (!PX4_ISFINITE(land_approach.height_m)) {
-		sanitized_land_approach.height_m = destination.alt + _param_rtl_descend_alt.get();
+		sanitized_land_approach.height_m = _destination.alt + _param_rtl_descend_alt.get();
 	}
 
 	if (!PX4_ISFINITE(land_approach.loiter_radius_m) || fabsf(land_approach.loiter_radius_m) <= FLT_EPSILON) {
@@ -770,6 +600,7 @@ void RtlDirect::publish_rtl_direct_navigator_mission_item()
 
 	navigator_mission_item.loiter_exit_xtrack = _mission_item.loiter_exit_xtrack;
 	navigator_mission_item.force_heading = _mission_item.force_heading;
+	navigator_mission_item.altitude_is_relative = _mission_item.altitude_is_relative;
 	navigator_mission_item.autocontinue = _mission_item.autocontinue;
 	navigator_mission_item.vtol_back_transition = _mission_item.vtol_back_transition;
 

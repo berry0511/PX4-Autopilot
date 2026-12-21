@@ -74,7 +74,6 @@ public:
     using BaseType::init;
 
     using BaseType::allowAnonymousTransfers;
-    using BaseType::allowCanFd;
     using BaseType::getTransferSender;
     using BaseType::getMinTxTimeout;
     using BaseType::getMaxTxTimeout;

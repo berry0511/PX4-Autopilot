@@ -152,7 +152,7 @@ void OutputMavlinkV2::update(const ControlData &control_data, bool new_setpoints
 
 	_check_for_gimbal_device_information();
 
-	if (!_gimbal_device_found && (now > _last_gimbal_device_checked + 1000000)) {
+	if (!_gimbal_device_found && now - _last_gimbal_device_checked > 1000000) {
 		_request_gimbal_device_information();
 		_last_gimbal_device_checked = now;
 
@@ -160,10 +160,10 @@ void OutputMavlinkV2::update(const ControlData &control_data, bool new_setpoints
 		if (new_setpoints) {
 			//got new command
 			_set_angle_setpoints(control_data);
+
+			_handle_position_update(control_data);
 			_last_update = now;
 		}
-
-		_handle_position_update(control_data);
 
 		gimbal_device_id = _gimbal_device_found ? _gimbal_device_id : 0;
 

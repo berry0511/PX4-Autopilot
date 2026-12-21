@@ -7,11 +7,9 @@ parameters:
         short: Enable online mag bias calibration
         long: |-
           This enables continuous calibration of the magnetometers
-          before takeoff using gyro data. Rotate the vehicle by hand while
-          disarmed, away from metal objects, vehicles and electronics that
-          disturb the magnetic field.
+          before takeoff using gyro data.
       type: boolean
-      default: 0
+      default: 1
       reboot_required: true
     MBE_LEARN_GAIN:
       description:

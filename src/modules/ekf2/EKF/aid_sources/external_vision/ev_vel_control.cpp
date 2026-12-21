@@ -183,8 +183,6 @@ void Ekf::fuseBodyFrameVelocity(estimator_aid_source3d_s &aid_src, const uint64_
 			      innovation_gate);				// innovation gate
 
 	if (!aid_src.innovation_rejected) {
-		VectorState state_correction;
-
 		for (uint8_t index = 0; index <= 2; index++) {
 			if (index == 1) {
 				sym::ComputeBodyVelYInnovVar(state_vector, P, measurement_var(index), &aid_src.innovation_variance[index]);
@@ -193,12 +191,11 @@ void Ekf::fuseBodyFrameVelocity(estimator_aid_source3d_s &aid_src, const uint64_
 				sym::ComputeBodyVelZInnovVar(state_vector, P, measurement_var(index), &aid_src.innovation_variance[index]);
 			}
 
-			VectorState Kfusion = computeKalmanGain(H[index], aid_src.innovation_variance[index]);
-			accumulateMeasurementUpdate(Kfusion, H[index], aid_src.observation_variance[index], aid_src.innovation[index],
-						    state_correction);
-		}
+			aid_src.innovation[index] = Vector3f(_R_to_earth.transpose().row(index)) * _state.vel - measurement(index);
 
-		applyStateCorrection(state_correction);
+			VectorState Kfusion = P * H[index] / aid_src.innovation_variance[index];
+			measurementUpdate(Kfusion, H[index], aid_src.observation_variance[index], aid_src.innovation[index]);
+		}
 
 		aid_src.fused = true;
 		aid_src.time_last_fuse = _time_delayed_us;

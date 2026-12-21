@@ -40,7 +40,6 @@
  */
 
 #include "ControlAllocator.hpp"
-#include "VehicleActuatorEffectiveness/ActuatorEffectivenessMultirotor.hpp"
 
 #include <drivers/drv_hrt.h>
 #include <circuit_breaker/circuit_breaker.h>
@@ -456,8 +455,6 @@ ControlAllocator::Run()
 			}
 
 			_control_allocation[i]->clipActuatorSetpoint();
-
-			check_allocation_health(i);
 		}
 	}
 
@@ -466,7 +463,7 @@ ControlAllocator::Run()
 
 	// Publish status at limited rate, as it's somewhat expensive and we use it for slower dynamics
 	// (i.e. anti-integrator windup)
-	if (now >= _last_status_pub + 5_ms) {
+	if (now - _last_status_pub >= 5_ms) {
 		publish_control_allocator_status(0);
 
 		if (_num_control_allocation > 1) {
@@ -524,12 +521,7 @@ ControlAllocator::update_effectiveness_matrix_if_needed(EffectivenessUpdateReaso
 						break;
 					}
 
-					if (_runtime_reversible_bitmask & (1u << actuator_type_idx)) {
-						// Failure recovery: a forward propeller driven in reverse makes only a fraction of its forward thrust
-						minimum[selected_matrix](actuator_idx_matrix[selected_matrix]) = -_param_ca_rev_thr_frac.get();
-
-					} else if (_param_ca_r_rev.get() & (1u << actuator_type_idx)) {
-						// Statically reversible thruster (symmetric): full reverse authority
+					if (_param_r_rev.get() & (1u << actuator_type_idx)) {
 						minimum[selected_matrix](actuator_idx_matrix[selected_matrix]) = -1.f;
 
 					} else {
@@ -560,13 +552,8 @@ ControlAllocator::update_effectiveness_matrix_if_needed(EffectivenessUpdateReaso
 			}
 		}
 
-		// Recompute the opposite-motor lookup on any effectiveness update except motor-activation changes
-		if (reason != EffectivenessUpdateReason::MOTOR_ACTIVATION_UPDATE) {
-			computeOppositeMotors();
-		}
-
 		// Handle failed actuators
-		if (_handled_motor_failure_bitmask != 0) {
+		if (_handled_motor_failure_bitmask) {
 			actuator_idx = 0;
 			memset(&actuator_idx_matrix, 0, sizeof(actuator_idx_matrix));
 
@@ -574,7 +561,11 @@ ControlAllocator::update_effectiveness_matrix_if_needed(EffectivenessUpdateReaso
 				int selected_matrix = _control_allocation_selection_indexes[actuator_idx];
 
 				if (_handled_motor_failure_bitmask & (1 << motors_idx)) {
-					config.effectiveness_matrices[selected_matrix].setCol(actuator_idx_matrix[selected_matrix], 0.f);
+					ActuatorEffectiveness::EffectivenessMatrix &matrix = config.effectiveness_matrices[selected_matrix];
+
+					for (int i = 0; i < NUM_AXES; i++) {
+						matrix(i, actuator_idx_matrix[selected_matrix]) = 0.0f;
+					}
 				}
 
 				++actuator_idx_matrix[selected_matrix];
@@ -646,23 +637,6 @@ ControlAllocator::handle_stopped_motors(const hrt_abstime now)
 }
 
 void
-ControlAllocator::check_allocation_health(int matrix_index)
-{
-	const uint8_t dropped_axes = _control_allocation[matrix_index]->getDroppedAxes();
-
-	if (dropped_axes != _dropped_axes_reported[matrix_index]) {
-		_dropped_axes_reported[matrix_index] = dropped_axes;
-
-		if (dropped_axes != 0) {
-			PX4_WARN("Control allocation %i: dropped dependent control axes 0x%x", matrix_index, dropped_axes);
-
-		} else {
-			PX4_INFO("Control allocation %i: all control axes restored", matrix_index);
-		}
-	}
-}
-
-void
 ControlAllocator::publish_control_allocator_status(int matrix_index)
 {
 	control_allocator_status_s control_allocator_status{};
@@ -719,7 +693,7 @@ ControlAllocator::publish_control_allocator_status(int matrix_index)
 float
 ControlAllocator::get_ice_shedding_output(hrt_abstime now)
 {
-	const float period_sec = _param_ca_ice_period.get();
+	const float period_sec = _param_ice_shedding_period.get();
 
 	const bool feature_disabled_by_param = period_sec <= FLT_EPSILON;
 	const bool in_forward_flight = _actuator_effectiveness->getFlightPhase() == ActuatorEffectiveness::FlightPhase::FORWARD_FLIGHT;
@@ -734,7 +708,7 @@ ControlAllocator::get_ice_shedding_output(hrt_abstime now)
 
 	} else {
 		// Square wave output
-		const float elapsed_in_period = fmodf(static_cast<float>(now) * 1e-6f, period_sec);
+		const float elapsed_in_period = fmodf(static_cast<float>(now) / 1_s, period_sec);
 		const float ice_shedding_output = elapsed_in_period < ICE_SHEDDING_ON_SEC ? ICE_SHEDDING_OUTPUT : 0.0f;
 
 		return ice_shedding_output;
@@ -756,7 +730,7 @@ ControlAllocator::publish_actuator_controls()
 	actuator_servos.timestamp = actuator_motors.timestamp;
 	actuator_servos.timestamp_sample = _timestamp_sample;
 
-	actuator_motors.reversible_flags = _param_ca_r_rev.get() | _runtime_reversible_bitmask;
+	actuator_motors.reversible_flags = _param_r_rev.get();
 
 	int actuator_idx = 0;
 	int actuator_idx_matrix[ActuatorEffectiveness::MAX_NUM_MATRICES] {};
@@ -767,12 +741,6 @@ ControlAllocator::publish_actuator_controls()
 	for (motors_idx = 0; motors_idx < _num_actuators[0] && motors_idx < actuator_motors_s::NUM_CONTROLS; motors_idx++) {
 		int selected_matrix = _control_allocation_selection_indexes[actuator_idx];
 		float actuator_sp = _control_allocation[selected_matrix]->getActuatorSetpoint()(actuator_idx_matrix[selected_matrix]);
-
-		// Recovery motor was solved with min = -CA_REV_THR_FRAC; re-expand to [-1, 0] (static CA_R_REV uses -1, no rescale).
-		if ((_runtime_reversible_bitmask & (1u << motors_idx)) && PX4_ISFINITE(actuator_sp) && actuator_sp < 0.f) {
-			actuator_sp /= _param_ca_rev_thr_frac.get();
-		}
-
 		actuator_motors.control[motors_idx] = PX4_ISFINITE(actuator_sp) ? actuator_sp : NAN;
 		++actuator_idx_matrix[selected_matrix];
 		++actuator_idx;
@@ -805,42 +773,11 @@ ControlAllocator::publish_actuator_controls()
 }
 
 void
-ControlAllocator::computeOppositeMotors()
-{
-	memset(_opposite_motor, -1, sizeof(_opposite_motor));
-
-	// Only supported for hexarotor multirotors
-	if ((_effectiveness_source_id != EffectivenessSource::MULTIROTOR) ||
-	    _num_actuators[(int)ActuatorType::MOTORS] != 6) {
-		return;
-	}
-
-	// NOLINTNEXTLINE(cppcoreguidelines-pro-type-static-cast-downcast)
-	const auto &geo = static_cast<ActuatorEffectivenessMultirotor *>(_actuator_effectiveness)->geometry();
-
-	for (int i = 0; i < geo.num_rotors; i++) {
-		float min_dist_sq = FLT_MAX;
-
-		for (int8_t j = 0; j < geo.num_rotors; j++) {
-			if (geo.rotors[i].moment_ratio * geo.rotors[j].moment_ratio >= 0.f) { continue; }
-
-			const float dist_sq = (Vector2f(geo.rotors[i].position) + Vector2f(geo.rotors[j].position)).norm_squared();
-
-			if (dist_sq < min_dist_sq) {
-				min_dist_sq = dist_sq;
-				_opposite_motor[i] = j;
-			}
-		}
-	}
-}
-
-void
 ControlAllocator::check_for_motor_failures()
 {
 	failure_detector_status_s failure_detector_status;
-	const FailureMode failure_mode = static_cast<FailureMode>(_param_ca_failure_mode.get());
 
-	if ((failure_mode == FailureMode::REMOVE_AND_STOP_OPPOSITE || failure_mode == FailureMode::REMOVE_AND_REVERSE_OPPOSITE)
+	if ((FailureMode)_param_ca_failure_mode.get() > FailureMode::IGNORE
 	    && _failure_detector_status_sub.update(&failure_detector_status)) {
 
 		if (_motor_stop_mask != failure_detector_status.motor_stop_mask) {
@@ -849,43 +786,37 @@ ControlAllocator::check_for_motor_failures()
 		}
 
 		if (failure_detector_status.fd_motor) {
-			const int num_motors_failed = math::countSetBits(failure_detector_status.motor_failure_mask);
+			if (_handled_motor_failure_bitmask != failure_detector_status.motor_failure_mask) {
+				// motor failure bitmask changed
+				switch ((FailureMode)_param_ca_failure_mode.get()) {
+				case FailureMode::REMOVE_FIRST_FAILING_MOTOR: {
+						// Count number of failed motors
+						const int num_motors_failed = math::countSetBits(failure_detector_status.motor_failure_mask);
 
-			if (_handled_motor_failure_bitmask == 0 && num_motors_failed == 1) {
-				_handled_motor_failure_bitmask = failure_detector_status.motor_failure_mask;
+						// Only handle if it is the first failure
+						if (_handled_motor_failure_bitmask == 0 && num_motors_failed == 1) {
+							_handled_motor_failure_bitmask = failure_detector_status.motor_failure_mask;
+							PX4_WARN("Removing motor from allocation (0x%x)", _handled_motor_failure_bitmask);
 
-				const int failed = math::countTrailingZeros(_handled_motor_failure_bitmask);
-				const int opposite = _opposite_motor[failed];
-				const uint16_t opposite_mask = (opposite >= 0) ? (1u << opposite) : 0u;
+							for (int i = 0; i < _num_control_allocation; ++i) {
+								_control_allocation[i]->setHadActuatorFailure(true);
+							}
 
-				// Non-hex frames have no opposite (mask 0), so both modes reduce to dropping the failed motor.
-				switch (failure_mode) {
-				case FailureMode::REMOVE_AND_STOP_OPPOSITE:
-					_handled_motor_failure_bitmask |= opposite_mask;
-					break;
-
-				case FailureMode::REMOVE_AND_REVERSE_OPPOSITE:
-					_runtime_reversible_bitmask = opposite_mask;
+							update_effectiveness_matrix_if_needed(EffectivenessUpdateReason::MOTOR_ACTIVATION_UPDATE);
+						}
+					}
 					break;
 
 				default:
 					break;
 				}
 
-				PX4_WARN("Handling motor %d failure (mode %d, mask 0x%x)", failed,
-					 (int)failure_mode, _handled_motor_failure_bitmask);
-
-				for (int i = 0; i < _num_control_allocation; ++i) {
-					_control_allocation[i]->setHadActuatorFailure(true);
-				}
-
-				update_effectiveness_matrix_if_needed(EffectivenessUpdateReason::MOTOR_ACTIVATION_UPDATE);
 			}
 
 		} else if (_handled_motor_failure_bitmask != 0) {
+			// Clear bitmask completely
 			PX4_INFO("Restoring all motors");
 			_handled_motor_failure_bitmask = 0;
-			_runtime_reversible_bitmask = 0;
 
 			for (int i = 0; i < _num_control_allocation; ++i) {
 				_control_allocation[i]->setHadActuatorFailure(false);
@@ -1059,10 +990,6 @@ int ControlAllocator::print_status()
 
 		printf("\n");
 		PX4_INFO("  Configured actuators: %i", num_configured);
-
-		if (_control_allocation[i]->getDroppedAxes() != 0) {
-			PX4_INFO("  Dropped control axes: 0x%x", _control_allocation[i]->getDroppedAxes());
-		}
 	}
 
 	if (_handled_motor_failure_bitmask) {

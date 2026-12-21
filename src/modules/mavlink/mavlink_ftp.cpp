@@ -34,11 +34,7 @@
 /// @file mavlink_ftp.cpp
 ///	@author px4dev, Don Gagne <don@thegagnes.com>
 
-#if defined(__PX4_NUTTX)
-#include <nuttx/crc32.h>
-#else
 #include <crc32.h>
-#endif
 #include <unistd.h>
 #include <stdio.h>
 #include <fcntl.h>
@@ -46,7 +42,6 @@
 #include <errno.h>
 #include <cstring>
 
-#include "mavlink_dirent.h"
 #include "mavlink_ftp.h"
 #include "mavlink_main.h"
 
@@ -65,127 +60,8 @@ MavlinkFTP::MavlinkFTP(Mavlink &mavlink) :
 
 MavlinkFTP::~MavlinkFTP()
 {
-	_close_session();
-}
-
-bool
-MavlinkFTP::_session_open() const
-{
-	return (_session_info.fd >= 0) || _session_info.param.is_open();
-}
-
-void
-MavlinkFTP::_close_session()
-{
-	if (_session_info.fd >= 0) {
-		::close(_session_info.fd);
-	}
-
-	_session_info.fd = -1;
-	_session_info.param.close();
-	_session_info.stream_download = false;
-	_session_info.file_size = 0;
-	_last_reply_valid = false;
-}
-
-int
-MavlinkFTP::_read_session(uint32_t offset, uint8_t *buf, uint16_t count)
-{
-	if (_session_info.param.is_open()) {
-		const int bytes_read = _session_info.param.read(offset, buf, count);
-
-		if (bytes_read < 0) {
-			_our_errno = EIO;
-		}
-
-		return bytes_read;
-	}
-
-	// lseek allows seeking past EOF, so test it ourselves
-	if (offset >= _session_info.file_size) {
-		return 0;
-	}
-
-	if (lseek(_session_info.fd, offset, SEEK_SET) < 0) {
-		_our_errno = errno;
-		return -1;
-	}
-
-	const int bytes_read = ::read(_session_info.fd, buf, count);
-
-	if (bytes_read < 0) {
-		_our_errno = errno;
-	}
-
-	return bytes_read;
-}
-
-unsigned
-MavlinkFTP::packet_overhead() const
-{
-	// PayloadHeader, the three target fields and the v2 framing, plus the
-	// signature block when signing is active - without accounting for that the
-	// packet silently grows past what the radio carries in one piece again.
-	unsigned overhead = sizeof(PayloadHeader) + 3 + MAVLINK_NUM_NON_PAYLOAD_BYTES;
-
-	const mavlink_status_t *status = mavlink_get_channel_status(_mavlink.get_channel());
-
-	if ((status != nullptr) && (status->signing != nullptr)) {
-		overhead += MAVLINK_SIGNATURE_BLOCK_LEN;
-	}
-
-	return overhead;
-}
-
-unsigned
-MavlinkFTP::radio_clamped_length(unsigned requested) const
-{
-	// Only shrink behind a radio; a direct link has no such constraint.
-	if (!_mavlink.radio_status_available()) {
-		return requested;
-	}
-
-	// Only MAVLink 2 drops the trailing zeros of a payload, so on a MAVLink 1
-	// link a shorter reply still goes out as a full 251 byte payload. Shrinking
-	// it there would cost the client bytes without making the packet smaller.
-	if (_mavlink.getProtocolVersion() == 1) {
-		return requested;
-	}
-
-	const unsigned overhead = packet_overhead();
-
-	if (kRadioMaxPacketLength <= overhead) {
-		return requested;
-	}
-
-	return math::min(requested, kRadioMaxPacketLength - overhead);
-}
-
-unsigned
-MavlinkFTP::burst_data_length() const
-{
-	// What the client asked for. Zero means as much as fits, which is what
-	// ArduPilot does and what the spec describes.
-	const unsigned requested = (_session_info.stream_size == 0) ?
-				   (unsigned)kMaxDataLength :
-				   math::min((unsigned)_session_info.stream_size, (unsigned)kMaxDataLength);
-
-	// The clamp comes after the request, never instead of it: every ground
-	// station out there asks for a full payload, so honouring the request on
-	// its own would hand a radio packets it has to split.
-	return radio_clamped_length(requested);
-}
-
-unsigned
-MavlinkFTP::burst_wire_size() const
-{
-	// A MAVLink 1 packet carries the whole payload whatever we put in it, so
-	// that is what it costs the link, and pacing has to budget for it.
-	if (_mavlink.getProtocolVersion() == 1) {
-		return kMaxDataLength + packet_overhead();
-	}
-
-	return burst_data_length() + packet_overhead();
+	delete[] _work_buffer1;
+	delete[] _work_buffer2;
 }
 
 unsigned
@@ -199,7 +75,7 @@ MavlinkFTP::get_size()
 	}
 }
 
-uint32_t
+uint8_t
 MavlinkFTP::_getServerSystemId()
 {
 	return _mavlink.get_system_id();
@@ -226,12 +102,10 @@ MavlinkFTP::handle_message(const mavlink_message_t *msg)
 		mavlink_file_transfer_protocol_t ftp_request;
 		mavlink_msg_file_transfer_protocol_decode(msg, &ftp_request);
 
-		const uint32_t target_system = mavlink_target_system(msg, ftp_request.target_system);
+		PX4_DEBUG("FTP: received ftp protocol message target_system: %d target_component: %d, seq: %d",
+			  ftp_request.target_system, ftp_request.target_component, msg->seq);
 
-		PX4_DEBUG("FTP: received ftp protocol message target_system: %" PRIu32 " target_component: %d, seq: %d",
-			  target_system, ftp_request.target_component, msg->seq);
-
-		if ((target_system == _getServerSystemId() || target_system == 0) &&
+		if ((ftp_request.target_system == _getServerSystemId() || ftp_request.target_system == 0) &&
 		    (ftp_request.target_component == _getServerComponentId() || ftp_request.target_component == 0)) {
 			_process_request(&ftp_request, msg->sysid, msg->compid);
 		}
@@ -242,7 +116,7 @@ MavlinkFTP::handle_message(const mavlink_message_t *msg)
 void
 MavlinkFTP::_process_request(
 	mavlink_file_transfer_protocol_t *ftp_req,
-	uint32_t target_system_id,
+	uint8_t target_system_id,
 	uint8_t target_comp_id)
 {
 	bool stream_send = false;
@@ -250,7 +124,12 @@ MavlinkFTP::_process_request(
 
 	ErrorCode errorCode = kErrNone;
 
-	_ensure_buffers_exist();
+	if (!_ensure_buffers_exist()) {
+		PX4_ERR("Failed to allocate buffers");
+		errorCode = kErrFailErrno;
+		_our_errno = ENOMEM;
+		goto out;
+	}
 
 	// basic sanity checks; must validate length before use
 	if (payload->size > kMaxDataLength) {
@@ -266,7 +145,7 @@ MavlinkFTP::_process_request(
 		const PayloadHeader *last_payload = reinterpret_cast<const PayloadHeader *>(&last_reply->payload[0]);
 
 		if (payload->seq_number + 1 == last_payload->seq_number
-		    && _last_reply_target_system == target_system_id
+		    && last_reply->target_system == target_system_id
 		    && last_reply->target_component == target_comp_id) {
 			// this is the same request as the one we replied to last. It means the (n)ack got lost, and the GCS
 			// resent the request. The request buffer is no longer needed, so expand the compact cache into it;
@@ -274,7 +153,7 @@ MavlinkFTP::_process_request(
 			memset(ftp_req, 0, sizeof(*ftp_req));
 			memcpy(ftp_req, _last_reply, sizeof(_last_reply));
 			_mavlink.lock_send();
-			mavlink_msg_send_struct_target(_mavlink.get_channel(), FILE_TRANSFER_PROTOCOL, ftp_req, target_system_id);
+			mavlink_msg_file_transfer_protocol_send_struct(_mavlink.get_channel(), ftp_req);
 			_mavlink.unlock_send();
 			return;
 		}
@@ -358,12 +237,6 @@ MavlinkFTP::_process_request(
 		break;
 	}
 
-	if (errorCode == kErrFailErrno && (payload->opcode == kCmdOpenFileRO
-					   || payload->opcode == kCmdCreateFile || payload->opcode == kCmdOpenFileWO)) {
-		PX4_ERR("FTP: open '%s' for %s failed: %s", _data_as_cstring(payload),
-			payload->opcode == kCmdOpenFileRO ? "read" : "write", strerror(_our_errno));
-	}
-
 out:
 	payload->seq_number++;
 
@@ -398,20 +271,31 @@ out:
 	// Stream download replies are sent through mavlink stream mechanism. Unless we need to Nack.
 	if (!stream_send || errorCode != kErrNone) {
 		// respond to the request
+		ftp_req->target_system = target_system_id;
 		ftp_req->target_network = 0;
 		ftp_req->target_component = target_comp_id;
-		_reply(ftp_req, target_system_id);
+		_reply(ftp_req);
 	}
 }
 
-void MavlinkFTP::_ensure_buffers_exist()
+bool MavlinkFTP::_ensure_buffers_exist()
 {
 	_last_work_buffer_access = hrt_absolute_time();
+
+	if (!_work_buffer1) {
+		_work_buffer1 = new char[_work_buffer1_len];
+	}
+
+	if (!_work_buffer2) {
+		_work_buffer2 = new char[_work_buffer2_len];
+	}
+
+	return _work_buffer1 && _work_buffer2;
 }
 
 /// @brief Sends the specified FTP response message out through mavlink
 void
-MavlinkFTP::_reply(mavlink_file_transfer_protocol_t *ftp_req, uint32_t target_system_id)
+MavlinkFTP::_reply(mavlink_file_transfer_protocol_t *ftp_req)
 {
 	PayloadHeader *payload = reinterpret_cast<PayloadHeader *>(&ftp_req->payload[0]);
 
@@ -433,7 +317,6 @@ MavlinkFTP::_reply(mavlink_file_transfer_protocol_t *ftp_req, uint32_t target_sy
 	    && !(payload->opcode == kRspNak && payload->data[0] == kErrNoSessionsAvailable)) {
 		_last_reply_valid = true;
 		memcpy(_last_reply, ftp_req, sizeof(_last_reply));
-		_last_reply_target_system = target_system_id;
 	}
 
 	PX4_DEBUG("FTP: %s seq_number: %" PRIu16, payload->opcode == kRspAck ? "Ack" : "Nak", payload->seq_number);
@@ -441,7 +324,7 @@ MavlinkFTP::_reply(mavlink_file_transfer_protocol_t *ftp_req, uint32_t target_sy
 	// Called from the receiver thread; the per-channel mavlink_status global is
 	// also written by the sending task_main thread, so serialize via lock_send().
 	_mavlink.lock_send();
-	mavlink_msg_send_struct_target(_mavlink.get_channel(), FILE_TRANSFER_PROTOCOL, ftp_req, target_system_id);
+	mavlink_msg_file_transfer_protocol_send_struct(_mavlink.get_channel(), ftp_req);
 	_mavlink.unlock_send();
 }
 void MavlinkFTP::_constructPath(char *dst, int dst_len, const char *path) const
@@ -463,9 +346,8 @@ void MavlinkFTP::_constructPath(char *dst, int dst_len, const char *path) const
 	strncpy(dst, _root_dir, dst_len);
 	int root_dir_len = _root_dir_len;
 
-	// If neither the root ends nor the given path starts with a '/', add a separating '/' in between,
-	// which also makes the path absolute with an empty root, for file systems without a current directory
-	if ((dst[0] == '\0' || dst[strlen(dst) - 1] != '/') && path[0] != '/') {
+	// If neither the root ends nor the given path starts with a '/', add a separating '/' in between
+	if (dst[0] != '\0' && dst[strlen(dst) - 1] != '/' && path[0] != '/') {
 		strncat(dst, "/", dst_len);
 		++root_dir_len;
 	}
@@ -479,10 +361,7 @@ void MavlinkFTP::_constructPath(char *dst, int dst_len, const char *path) const
 void
 MavlinkFTP::_statDirent(const char *name, uint32_t &size, uint32_t &mtime)
 {
-	// No double slash in the root directory, which not all file systems resolve
-	const size_t dir_len = strlen(_work_buffer1);
-	const char *separator = (dir_len > 0 && _work_buffer1[dir_len - 1] == '/') ? "" : "/";
-	int ret = snprintf(_work_buffer2, _work_buffer2_len, "%s%s%s", _work_buffer1, separator, name);
+	int ret = snprintf(_work_buffer2, _work_buffer2_len, "%s/%s", _work_buffer1, name);
 
 	if ((ret > 0) && (ret < _work_buffer2_len)) {
 		struct stat st;
@@ -563,7 +442,7 @@ MavlinkFTP::_workList(PayloadHeader *payload, bool include_time)
 		char direntType;
 
 		// Determine the directory entry type
-		switch (mavlink_dirent_type(_work_buffer1, result)) {
+		switch (result->d_type) {
 #ifdef __PX4_NUTTX
 
 		case DTYPE_FILE: {
@@ -655,75 +534,63 @@ MavlinkFTP::_workList(PayloadHeader *payload, bool include_time)
 MavlinkFTP::ErrorCode
 MavlinkFTP::_workOpen(PayloadHeader *payload, int oflag)
 {
-	if (_session_open()) {
-		// One session. A lost Terminate on a slow link otherwise NAKs every retry
-		// until the 30 s idle close.
-		_close_session();
+	if (_session_info.fd >= 0) {
+		PX4_ERR("FTP: Open failed - out of sessions");
+		return kErrNoSessionsAvailable;
 	}
 
-	const char *path = _data_as_cstring(payload);
-	const bool for_write = (oflag & O_ACCMODE) != O_RDONLY;
-	uint32_t file_size = 0;
+	_constructPath(_work_buffer1, _work_buffer1_len, _data_as_cstring(payload));
 
-	if (ParamPckFile::is_param_path(path)) {
-		if (for_write) {
-			if (!_session_info.param.open_write()) {
-				_our_errno = EINVAL;
-				return kErrFailErrno;
-			}
+	if (!_validatePath(_work_buffer1)) {
+		return kErrFailFileProtected;
+	}
 
-		} else if (!_session_info.param.open(path, kMaxDataLength)) {
-			_our_errno = EINVAL;
+	// CreateFile and OpenFileWO create or truncate the file as part of the open, so the
+	// effect lands before any write arrives and has to be authorized here. Test the
+	// access mode rather than the individual flags: on NuttX O_RDONLY is a bit and
+	// O_RDWR is O_RDONLY | O_WRONLY, so a read-only open would match O_RDWR.
+	if ((oflag & O_ACCMODE) != O_RDONLY && !_validatePathIsWritable(_work_buffer1)) {
+		return kErrFailFileProtected;
+	}
+
+	PX4_DEBUG("FTP: open '%s'", _work_buffer1);
+
+	uint32_t fileSize = 0;
+	struct stat st;
+
+	PX4_DEBUG("stat: %s", _work_buffer1);
+
+	if (stat(_work_buffer1, &st) != 0) {
+		// fail only if requested open for read
+		if (oflag & O_RDONLY) {
+			_our_errno = errno;
+			PX4_ERR("stat failed read: %s", strerror(_our_errno));
 			return kErrFailErrno;
 
 		} else {
-			file_size = _session_info.param.size();
+			st.st_size = 0;
 		}
-
-	} else {
-		_constructPath(_work_buffer1, _work_buffer1_len, path);
-
-		if (!_validatePath(_work_buffer1)) {
-			return kErrFailFileProtected;
-		}
-
-		// CreateFile and OpenFileWO create or truncate the file as part of the open, so the
-		// effect lands before any write arrives and has to be authorized here. Test the
-		// access mode rather than the individual flags: on NuttX O_RDONLY is a bit and
-		// O_RDWR is O_RDONLY | O_WRONLY, so a read-only open would match O_RDWR.
-		if (for_write && !_validatePathIsWritable(_work_buffer1)) {
-			return kErrFailFileProtected;
-		}
-
-		PX4_DEBUG("FTP: open '%s'", _work_buffer1);
-
-		struct stat st;
-
-		if (stat(_work_buffer1, &st) == 0) {
-			file_size = st.st_size;
-
-		} else if (!for_write) {
-			_our_errno = errno;
-			return kErrFailErrno;
-		}
-
-		// Set mode to 666 incase oflag has O_CREAT
-		int fd = ::open(_work_buffer1, oflag, PX4_O_MODE_666);
-
-		if (fd < 0) {
-			_our_errno = errno;
-			return kErrFailErrno;
-		}
-
-		_session_info.fd = fd;
 	}
 
-	_session_info.file_size = file_size;
+	fileSize = st.st_size;
+
+	PX4_DEBUG("open: %s", _work_buffer1);
+	// Set mode to 666 incase oflag has O_CREAT
+	int fd = ::open(_work_buffer1, oflag, PX4_O_MODE_666);
+
+	if (fd < 0) {
+		_our_errno = errno;
+		PX4_ERR("open failed: %s", strerror(_our_errno));
+		return kErrFailErrno;
+	}
+
+	_session_info.fd = fd;
+	_session_info.file_size = fileSize;
 	_session_info.stream_download = false;
 
 	payload->session = 0;
 	payload->size = sizeof(uint32_t);
-	std::memcpy(payload->data, &file_size, payload->size);
+	std::memcpy(payload->data, &fileSize, payload->size);
 
 	return kErrNone;
 }
@@ -732,26 +599,33 @@ MavlinkFTP::_workOpen(PayloadHeader *payload, int oflag)
 MavlinkFTP::ErrorCode
 MavlinkFTP::_workRead(PayloadHeader *payload)
 {
-	if ((payload->session != 0) || !_session_open()) {
+	if (payload->session != 0 || _session_info.fd < 0) {
 		return kErrInvalidSession;
 	}
 
-	PX4_DEBUG("FTP: read offset:%" PRIu32, payload->offset);
+	PX4_DEBUG("FTP: read offset:%ld" PRIu32, payload->offset);
 
-	// Same clamp as a burst: a recovery read that fragments defeats the point
-	// of keeping the burst inside one radio packet. Only behind a radio, and
-	// the size field says what was actually read.
-	const int bytes_read = _read_session(payload->offset, payload->data,
-					     radio_clamped_length(payload->size));
+	// We have to test seek past EOF ourselves, lseek will allow seek past EOF
+	if (payload->offset >= _session_info.file_size) {
+		PX4_WARN("request past EOF");
+		return kErrEOF;
+	}
 
-	if (bytes_read < 0) {
-		PX4_ERR("read fail: %s", strerror(_our_errno));
+	PX4_DEBUG("lseek with offset: %ld", payload->offset);
+
+	if (lseek(_session_info.fd, payload->offset, SEEK_SET) < 0) {
+		_our_errno = errno;
+		PX4_ERR("seek fail: %s", strerror(_our_errno));
 		return kErrFailErrno;
 	}
 
-	if (bytes_read == 0) {
-		PX4_WARN("request past EOF");
-		return kErrEOF;
+	int bytes_read = ::read(_session_info.fd, &payload->data[0], payload->size);
+
+	if (bytes_read < 0) {
+		// Negative return indicates error other than eof
+		_our_errno = errno;
+		PX4_ERR("read fail %d, %s", bytes_read, strerror(_our_errno));
+		return kErrFailErrno;
 	}
 
 	payload->size = bytes_read;
@@ -761,20 +635,18 @@ MavlinkFTP::_workRead(PayloadHeader *payload)
 
 /// @brief Responds to a Stream command
 MavlinkFTP::ErrorCode
-MavlinkFTP::_workBurst(PayloadHeader *payload, uint32_t target_system_id, uint8_t target_component_id)
+MavlinkFTP::_workBurst(PayloadHeader *payload, uint8_t target_system_id, uint8_t target_component_id)
 {
-	if ((payload->session != 0) || !_session_open()) {
+	if (payload->session != 0 || _session_info.fd < 0) {
 		PX4_DEBUG("_workBurst: no session or no fd");
 		return kErrInvalidSession;
 	}
 
 	PX4_DEBUG("FTP: burst offset:%" PRIu32, payload->offset);
 	// Setup for streaming sends
-	_last_burst_send = 0;
 	_session_info.stream_download = true;
 	_session_info.stream_offset = payload->offset;
 	_session_info.stream_chunk_transmitted = 0;
-	_session_info.stream_size = payload->size;
 	_session_info.stream_seq_number = payload->seq_number + 1;
 	_session_info.stream_target_system_id = target_system_id;
 	_session_info.stream_target_component_id = target_component_id;
@@ -786,26 +658,9 @@ MavlinkFTP::_workBurst(PayloadHeader *payload, uint32_t target_system_id, uint8_
 MavlinkFTP::ErrorCode
 MavlinkFTP::_workWrite(PayloadHeader *payload)
 {
-	if ((payload->session != 0) || !_session_open()) {
+	if (payload->session != 0 || _session_info.fd < 0) {
 		PX4_DEBUG("_workWrite: no session or no fd");
 		return kErrInvalidSession;
-	}
-
-	if (_session_info.param.is_open()) {
-		if (!_session_info.param.is_writing()) {
-			return kErrFailFileProtected;
-		}
-
-		const int bytes_written = _session_info.param.write(payload->offset, payload->data, payload->size);
-
-		if (bytes_written < 0) {
-			_our_errno = EINVAL;
-			return kErrFailErrno;
-		}
-
-		payload->size = sizeof(uint32_t);
-		std::memcpy(payload->data, &bytes_written, payload->size);
-		return kErrNone;
 	}
 
 	// The path is authorized in _workOpen(), which is where the descriptor this writes to
@@ -813,8 +668,8 @@ MavlinkFTP::_workWrite(PayloadHeader *payload)
 	// intervening request overwrites, rather than the path behind _session_info.fd.
 
 	if (lseek(_session_info.fd, payload->offset, SEEK_SET) < 0) {
-		_our_errno = errno;
-		PX4_ERR("seek fail: %s", strerror(_our_errno));
+		// Unable to see to the specified location
+		PX4_ERR("seek fail");
 		return kErrFailErrno;
 	}
 
@@ -978,19 +833,14 @@ MavlinkFTP::_workTruncateFile(PayloadHeader *payload)
 MavlinkFTP::ErrorCode
 MavlinkFTP::_workTerminate(PayloadHeader *payload)
 {
-	if ((payload->session != 0) || !_session_open()) {
+	if (payload->session != 0 || _session_info.fd < 0) {
 		return kErrInvalidSession;
 	}
 
 	PX4_DEBUG("work terminate: close");
-
-	const bool write_ok = !_session_info.param.is_writing() || _session_info.param.finish_write();
-	_close_session();
-
-	if (!write_ok) {
-		_our_errno = EINVAL;
-		return kErrFailErrno;
-	}
+	::close(_session_info.fd);
+	_session_info.fd = -1;
+	_session_info.stream_download = false;
 
 	payload->size = 0;
 
@@ -1002,7 +852,12 @@ MavlinkFTP::ErrorCode
 MavlinkFTP::_workReset(PayloadHeader *payload)
 {
 	PX4_DEBUG("work reset: close");
-	_close_session();
+
+	if (_session_info.fd != -1) {
+		::close(_session_info.fd);
+		_session_info.fd = -1;
+		_session_info.stream_download = false;
+	}
 
 	payload->size = 0;
 
@@ -1204,9 +1059,30 @@ MavlinkFTP::_copy_file(const char *src_path, const char *dst_path, size_t length
 
 void MavlinkFTP::send()
 {
-	if (_session_open() && (hrt_elapsed_time(&_last_work_buffer_access) > 30_s)) {
-		_close_session();
-		PX4_WARN("Session was closed without activity");
+
+	if (_work_buffer1 || _work_buffer2) {
+		// free the work buffers if they are not used for a while
+		if (hrt_elapsed_time(&_last_work_buffer_access) > 2_s) {
+			if (_work_buffer1) {
+				delete[] _work_buffer1;
+				_work_buffer1 = nullptr;
+			}
+
+			if (_work_buffer2) {
+				delete[] _work_buffer2;
+				_work_buffer2 = nullptr;
+			}
+		}
+
+	} else if (_session_info.fd != -1) {
+		// close session without activity
+		if (hrt_elapsed_time(&_last_work_buffer_access) > 10_s) {
+			::close(_session_info.fd);
+			_session_info.fd = -1;
+			_session_info.stream_download = false;
+			_last_reply_valid = false;
+			PX4_WARN("Session was closed without activity");
+		}
 	}
 
 	// Anything to stream?
@@ -1220,42 +1096,6 @@ void MavlinkFTP::send()
 
 	if (max_bytes_to_send < get_size()) {
 		return;
-	}
-
-	// Pace the burst against the link budget. Otherwise the only bound is the
-	// local UART buffer, which knows nothing about what the radio behind it can
-	// carry, and we hand it several times its capacity.
-	const int datarate = _mavlink.radio_status_available() ? _mavlink.get_data_rate() : 0;
-
-	if (datarate > 0) {
-		const hrt_abstime now = hrt_absolute_time();
-
-		// The first packet of a burst goes out immediately, after that wait
-		// until the link has earned one.
-		if (_last_burst_send != 0) {
-			// Scaled by the radio's own txbuf feedback, so the burst finds
-			// whatever the link can actually carry: that differs by more than
-			// two to one depending on whether the radio has error correction
-			// enabled, which we have no way of knowing here.
-			//
-			// Deliberately not get_rate_mult(), which also folds in the budget
-			// split this share has already been subtracted from - applying that
-			// would count the reduction twice and starve the burst into the
-			// client's inter-packet timeout.
-			const float rate = (float)datarate * _mavlink.bulk_bandwidth_share() * _mavlink.radio_status_mult();
-			const float credit = (float)(now - _last_burst_send) * rate / 1e6f;
-
-			if (credit < (float)burst_wire_size()) {
-				return;
-			}
-		}
-
-		// Exactly one packet per call, never a batch. Otherwise the loop below
-		// fills the whole UART buffer, a dozen packets back to back. A SiK
-		// radio only fits about three per transmit window and drops the rest.
-		// Credit is not banked either, so a pause cannot be spent at once.
-		_last_burst_send = now;
-		max_bytes_to_send = burst_wire_size();
 	}
 
 	// Send stream packets until buffer is full
@@ -1275,33 +1115,40 @@ void MavlinkFTP::send()
 		payload->opcode = kRspAck;
 		payload->req_opcode = kCmdBurstReadFile;
 		payload->offset = _session_info.stream_offset;
-		payload->burst_complete = false;
 		_session_info.stream_seq_number++;
 
 		PX4_DEBUG("stream send: offset %" PRIu32, _session_info.stream_offset);
 
-		const int bytes_read = _read_session(payload->offset, &payload->data[0], burst_data_length());
-
-		if (bytes_read < 0) {
-			error_code = kErrFailErrno;
-			PX4_WARN("stream download: read fail: %s", strerror(_our_errno));
-
-		} else if (bytes_read == 0) {
+		// We have to test seek past EOF ourselves, lseek will allow seek past EOF
+		if (_session_info.stream_offset >= _session_info.file_size) {
 			error_code = kErrEOF;
 			PX4_DEBUG("stream download: sending Nak EOF");
+		}
 
-		} else {
-			payload->size = bytes_read;
-			_session_info.stream_offset += bytes_read;
-			_session_info.stream_chunk_transmitted += bytes_read;
+		if (error_code == kErrNone) {
+			if (lseek(_session_info.fd, payload->offset, SEEK_SET) < 0) {
+				error_code = kErrFailErrno;
+				PX4_WARN("stream download: seek fail");
+			}
+		}
+
+		if (error_code == kErrNone) {
+			int bytes_read = ::read(_session_info.fd, &payload->data[0], kMaxDataLength);
+
+			if (bytes_read < 0) {
+				// Negative return indicates error other than eof
+				error_code = kErrFailErrno;
+				PX4_WARN("stream download: read fail");
+
+			} else {
+				payload->size = bytes_read;
+				_session_info.stream_offset += bytes_read;
+				_session_info.stream_chunk_transmitted += bytes_read;
+			}
 		}
 
 		if (error_code != kErrNone) {
 			payload->opcode = kRspNak;
-			// The burst ends here, whether the file did or something went wrong.
-			// ArduPilot marks this packet the same way, and a client that waits
-			// for the end of the burst would otherwise keep waiting.
-			payload->burst_complete = true;
 			payload->size = 1;
 			uint8_t *pData = &payload->data[0];
 			*pData = error_code; // Straight reference to data[0] is causing bogus gcc array subscript error
@@ -1326,18 +1173,15 @@ void MavlinkFTP::send()
 
 			} else {
 				more_data = true;
+				payload->burst_complete = false;
 				max_bytes_to_send -= get_size();
 			}
 		}
 
+		ftp_msg.target_system = _session_info.stream_target_system_id;
 		ftp_msg.target_network = 0;
 		ftp_msg.target_component = _session_info.stream_target_component_id;
-		_reply(&ftp_msg, _session_info.stream_target_system_id);
-
-		// Streaming a burst is activity: without this the session is torn down
-		// from under a burst that runs longer than the inactivity timeout, which
-		// on a slow link a single chunk easily does.
-		_last_work_buffer_access = hrt_absolute_time();
+		_reply(&ftp_msg);
 	} while (more_data);
 }
 
@@ -1373,17 +1217,18 @@ bool MavlinkFTP::_validatePath(const char *path)
 
 bool MavlinkFTP::_validatePathIsWritable(const char *path)
 {
-	// The root can expose read-only data next to the storage directory, so confine writes
-	// to storage. On NuttX that keeps them off the in-RAM system paths; on POSIX it keeps
-	// them out of the ROMFS.
+#ifdef __PX4_NUTTX
+
+	// Don't allow writes to system paths as they are in RAM
 	// Ideally we'd canonicalize the path (with 'realpath'), but it might not exist, so realpath() would fail.
 	// The next simpler thing is to check there's no reference to a parent dir.
-	static constexpr const char storage_prefix[] = PX4_STORAGEDIR "/";
+	static constexpr const char storage_prefix[] = CONFIG_BOARD_ROOT_PATH "/";
 
 	if (strncmp(path, storage_prefix, sizeof(storage_prefix) - 1) != 0 || strstr(path, "/../") != nullptr) {
 		PX4_ERR("Disallowing write to %s", path);
 		return false;
 	}
 
+#endif
 	return true;
 }

@@ -1,6 +1,6 @@
 # 无人车
 
-[<Badge type="warning" text="Experimental"/>](../airframes/index.md#experimental-vehicles)
+<LinkedBadge type="warning" text="Experimental" url="../airframes/#experimental-vehicles"/>
 
 :::warning
 Support for rover is [experimental](../airframes/index.md#experimental-vehicles).

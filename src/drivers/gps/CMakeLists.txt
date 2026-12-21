@@ -33,43 +33,22 @@
 
 px4_add_git_submodule(TARGET git_gps_devices PATH "devices")
 
-set(SRCS
-	gps.cpp
-	devices/src/gps_helper.cpp
-)
-
-if(CONFIG_GPS_UBX)
-	list(APPEND SRCS devices/src/ubx.cpp)
-endif()
-
-if(CONFIG_GPS_MTK)
-	list(APPEND SRCS devices/src/mtk.cpp)
-endif()
-
-if(CONFIG_GPS_ASHTECH)
-	list(APPEND SRCS devices/src/ashtech.cpp)
-endif()
-
-if(CONFIG_GPS_EMLIDREACH)
-	list(APPEND SRCS devices/src/emlid_reach.cpp)
-endif()
-
-if(CONFIG_GPS_FEMTOMES)
-	list(APPEND SRCS devices/src/femtomes.cpp)
-endif()
-
-if(CONFIG_GPS_NMEA)
-	list(APPEND SRCS devices/src/nmea.cpp devices/src/unicore.cpp)
-endif()
-
-# RTCM parsing (RTK base station corrections) shared by these receivers
-if(CONFIG_GPS_UBX OR CONFIG_GPS_ASHTECH OR CONFIG_GPS_FEMTOMES OR CONFIG_GPS_NMEA)
-	list(APPEND SRCS devices/src/rtcm.cpp)
-endif()
-
-# CRC helpers shared by Femtomes and Unicore (NMEA)
-if(CONFIG_GPS_FEMTOMES OR CONFIG_GPS_NMEA)
-	list(APPEND SRCS devices/src/crc.cpp)
+set(gps_ubx_source devices/src/ubx.cpp)
+if(CONFIG_MODULES_KTY_ESTIMATOR)
+	# Keep GPSDrivers pristine. Compile a single parser with two post-checksum
+	# observation hooks. Fail closed if the dependency changes under the patch.
+	set(original "${CMAKE_CURRENT_SOURCE_DIR}/devices/src/ubx.cpp")
+	set_property(DIRECTORY APPEND PROPERTY CMAKE_CONFIGURE_DEPENDS "${original}")
+	file(SHA256 "${original}" ubx_hash)
+	if(NOT ubx_hash STREQUAL "bf3baa9effee67d2f56b7e97bbfc9a05b58ce1764d6898ab99f1bb17071f75a9")
+		message(FATAL_ERROR "KTY: revalidate UBX observation hooks against GPSDrivers")
+	endif()
+	find_program(KTY_PATCH patch REQUIRED)
+	set(gps_ubx_source "${CMAKE_CURRENT_BINARY_DIR}/kty_ubx.cpp")
+	add_custom_command(OUTPUT "${gps_ubx_source}"
+		COMMAND ${KTY_PATCH} -f -F 0 -o "${gps_ubx_source}" "${original}" "${CMAKE_CURRENT_SOURCE_DIR}/kty-ubx.patch"
+		DEPENDS "${original}" kty-ubx.patch git_gps_devices
+		VERBATIM)
 endif()
 
 px4_add_module(
@@ -78,12 +57,27 @@ px4_add_module(
 	COMPILE_FLAGS
 		-Wno-stringop-overflow # due to https://gcc.gnu.org/bugzilla/show_bug.cgi?id=91707
 	SRCS
-		${SRCS}
+		gps.cpp
+		devices/src/crc.cpp
+		devices/src/gps_helper.cpp
+		devices/src/mtk.cpp
+		devices/src/ashtech.cpp
+		${gps_ubx_source}
+		devices/src/rtcm.cpp
+		devices/src/emlid_reach.cpp
+		devices/src/femtomes.cpp
+		devices/src/nmea.cpp
+		devices/src/unicore.cpp
+		devices/src/crc.cpp
 	MODULE_CONFIG
 		module.yaml
 		params.yaml
 	DEPENDS
 		git_gps_devices
 		gnss
-		failure_injection
 	)
+
+if(CONFIG_MODULES_KTY_ESTIMATOR)
+	target_include_directories(drivers__gps PRIVATE ${CMAKE_CURRENT_SOURCE_DIR} ${CMAKE_CURRENT_SOURCE_DIR}/devices/src)
+	target_compile_definitions(drivers__gps PRIVATE KTY_UBX_BASELINE)
+endif()

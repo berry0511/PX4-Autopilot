@@ -13,7 +13,4 @@ bmi088 -s -b 4 -A -R 2 start
 bmi088 -s -b 4 -G -R 2 start
 
 # internal baro
-if ! spl06 -I -b 1 -a 0x77 -q start
-then
-	spl06 -I -b 4 -a 0x77 start
-fi
+spl06 -X -a 0x77 start

@@ -35,4 +35,3 @@ add_library(FieldSensorBiasEstimator INTERFACE)
 target_include_directories(FieldSensorBiasEstimator INTERFACE ${CMAKE_CURRENT_SOURCE_DIR})
 
 px4_add_unit_gtest(SRC FieldSensorBiasEstimatorTest.cpp LINKLIBS FieldSensorBiasEstimator)
-px4_add_unit_gtest(SRC FieldSensorBiasConvergenceTest.cpp LINKLIBS FieldSensorBiasEstimator)

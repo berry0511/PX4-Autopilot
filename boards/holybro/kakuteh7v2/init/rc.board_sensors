@@ -9,7 +9,7 @@ then
 	icm42688p -R 0 -s start
 fi
 
-if ! bmp280 -I -b 1 start
+if ! bmp280 -X start
 then
-	spa06 -I -b 1 start
+	spa06 -X start
 fi

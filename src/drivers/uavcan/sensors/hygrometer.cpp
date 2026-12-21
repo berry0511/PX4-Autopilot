@@ -34,6 +34,7 @@
 #include "hygrometer.hpp"
 
 #include <uORB/topics/sensor_hygrometer.h>
+#include <lib/atmosphere/atmosphere.h>
 
 const char *const UavcanHygrometerBridge::NAME = "hygrometer_sensor";
 
@@ -65,7 +66,7 @@ void UavcanHygrometerBridge::hygro_sub_cb(const uavcan::ReceivedDataStructure<dr
 	sensor_hygrometer_s report{};
 	report.timestamp_sample = timestamp_sample;
 	report.device_id = make_uavcan_device_id(msg);
-	report.temperature = msg.temperature;
+	report.temperature = msg.temperature + atmosphere::kAbsoluteNullCelsius;
 	report.humidity = msg.humidity;
 	report.timestamp = hrt_absolute_time();
 
@@ -74,6 +75,6 @@ void UavcanHygrometerBridge::hygro_sub_cb(const uavcan::ReceivedDataStructure<dr
 	// Register device capability if not already done
 	if (_node_info_publisher != nullptr) {
 		_node_info_publisher->registerDeviceCapability(msg.getSrcNodeID().get(),
-				report.device_id, device_information_s::DEVICE_TYPE_HYGROMETER);
+				report.device_id, NodeInfoPublisher::DeviceCapability::HYGROMETER);
 	}
 }
