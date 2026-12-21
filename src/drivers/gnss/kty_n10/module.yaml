@@ -1,7 +1,7 @@
-module_name: N10_KTY
+module_name: kty_n10
 serial_config:
     - command: kty_n10 start -d ${SERIAL_DEV} -b p:${BAUD_PARAM}
       port_config_param:
         name: KTY_N10_CFG
         group: GPS
-      label: N10_KTY (passive, 460800)
+      label: kty_n10

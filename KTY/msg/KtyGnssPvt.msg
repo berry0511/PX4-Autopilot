@@ -1,4 +1,4 @@
-# N10_KTY single-antenna PVT. Rejected fixes carry zero fix_type and flags.
+# kty_n10 single-antenna PVT. Rejected fixes carry zero fix_type and flags.
 uint64 timestamp           # [us] local receipt or session end
 uint64 receiver_epoch      # [us] driver session start, match together with device_id
 uint32 device_id

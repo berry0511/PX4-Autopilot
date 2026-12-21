@@ -24,7 +24,7 @@ public:
 	{
 		PRINT_MODULE_USAGE_NAME("kty_n10", "driver");
 		PRINT_MODULE_USAGE_COMMAND("start");
-		PRINT_MODULE_USAGE_PARAM_STRING('d', nullptr, nullptr, "N10_KTY serial port", false);
+		PRINT_MODULE_USAGE_PARAM_STRING('d', nullptr, nullptr, "kty_n10 serial port", false);
 		PRINT_MODULE_USAGE_PARAM_INT('b', 460800, 460800, 460800, "Baud rate", true);
 		PRINT_MODULE_USAGE_DEFAULT_COMMANDS();
 		return PX4_ERROR;
@@ -52,7 +52,7 @@ public:
 		}
 
 		if (!port || !device::Serial::validatePort(port) || baud != 460800) {
-			PX4_ERR("N10_KTY requires a serial port at 460800");
+			PX4_ERR("kty_n10 requires a serial port at 460800");
 			return nullptr;
 		}
 
@@ -81,7 +81,7 @@ public:
 
 	int print_status() override
 	{
-		PX4_INFO("N10_KTY passive 460800, device %u", (unsigned)_id.devid);
+		PX4_INFO("kty_n10 passive 460800, device %u", (unsigned)_id.devid);
 		return PX4_OK;
 	}
 

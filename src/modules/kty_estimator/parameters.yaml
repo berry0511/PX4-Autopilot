@@ -86,7 +86,7 @@ parameters:
       reboot_required: true
     KTY_PVT_STD_ID:
       description:
-        short: N10_KTY device ID
+        short: kty_n10 device ID
         long: Bind the N10 serial device ID. Zero disables hardware PVT input.
       type: int32
       default: 0
