@@ -1,6 +1,8 @@
 #include <lib/kty/Timing.hpp>
 #include "QuadRateLoop.hpp"
 #include "NativeAllocation.hpp"
+#include "DirectLand.hpp"
+#include <uORB/topics/trajectory_setpoint.h>
 #include <cstring>
 #include <cstdlib>
 #include <lib/parameters/param.h>
@@ -81,7 +83,7 @@ public:
 
 	int print_status() override
 	{
-		PX4_INFO("X500 takeoff/hold, PX4 control allocation");
+		PX4_INFO("X500 takeoff/hold/land, PX4 control allocation");
 		perf_print_counter(_mapped);
 		perf_print_counter(_historical);
 		perf_print_counter(_missed);
@@ -124,7 +126,7 @@ private:
 		}
 	}
 
-	bool permitted(const vehicle_local_position_s &l)
+	bool permitted(const vehicle_local_position_s &l, bool &land)
 	{
 		vehicle_status_s v{};
 		actuator_armed_s a{};
@@ -142,6 +144,7 @@ private:
 
 		const bool takeoff = v.nav_state == vehicle_status_s::NAVIGATION_STATE_AUTO_TAKEOFF;
 		const bool hold = v.nav_state == vehicle_status_s::NAVIGATION_STATE_AUTO_LOITER;
+		land = v.nav_state == vehicle_status_s::NAVIGATION_STATE_AUTO_LAND;
 
 		if (!_launched && v.arming_state == vehicle_status_s::ARMING_STATE_ARMED && !takeoff) {
 			_disarmed_seen = false;
@@ -149,9 +152,25 @@ private:
 
 		return _disarmed_seen && !_blocked && a.armed && !a.kill && !a.lockdown && !a.termination
 		       && !a.in_esc_calibration_mode && v.arming_state == vehicle_status_s::ARMING_STATE_ARMED
-		       && !v.failsafe && (takeoff || (_launched && hold))
+		       && !v.failsafe && (takeoff || (_launched && (hold || land)))
 		       && l.heading_good_for_control && l.ref_timestamp && !_trace.flight.crash
 		       && PX4_ISFINITE(l.eph) && PX4_ISFINITE(l.evh) && l.eph > 0.f && l.evh > 0.f;
+	}
+
+	// The native land detector consumes the commanded down speed in NED m/s.
+	// All other trajectory components are unspecified, not zero targets.
+	bool publishDescent(float down)
+	{
+		trajectory_setpoint_s sp{};
+
+		for (int i = 0; i < 3; ++i) {
+			sp.position[i] = sp.velocity[i] = sp.acceleration[i] = sp.jerk[i] = NAN;
+		}
+
+		sp.yaw = sp.yawspeed = NAN;
+		sp.velocity[2] = down;
+		sp.timestamp = hrt_absolute_time();
+		return _trajectory.publish(sp);
 	}
 
 	void revoke()
@@ -160,6 +179,12 @@ private:
 			_blocked = true;
 			_launched = false;
 			_native.clear(hrt_absolute_time());
+
+			if (_landing) {
+				publishDescent(NAN);
+				_landing = false;
+			}
+
 			PX4_WARN("x500 output revoked");
 		}
 	}
@@ -319,9 +344,11 @@ private:
 				continue;
 			}
 
+			bool land{};
+
 			if (h.imu.timestamp_sample >= a.timestamp_sample || h.timestamp != h.attitude.timestamp
 			    || h.timestamp > a.timestamp || !valid(h.attitude, h.local, h.imu)
-			    || !continuous(h.attitude, h.local, h.imu) || (_launched && !permitted(h.local))) {
+			    || !continuous(h.attitude, h.local, h.imu) || (_launched && !permitted(h.local, land))) {
 				return false;
 			}
 
@@ -383,7 +410,8 @@ private:
 			xy.command = kty::HorizontalControl::Command::Continue;
 		}
 
-		const bool authorized = !history && permitted(l);
+		bool land{};
+		const bool authorized = !history && permitted(l, land);
 		_native.feedback(s);
 
 		if (_launched && !history && !authorized) {
@@ -394,6 +422,39 @@ private:
 		if (authorized && !_launched) {
 			z.command = kty::HeightControl::Command::Takeoff;
 			z.goal = _height_cm;
+
+		} else if (authorized && land) {
+			if (!_landing && !_land.enter(_trace.flight.airborne, true, 0.)) {
+				interrupt();
+				return;
+			}
+
+			_landing = true;
+			kty::DirectLand::Input input{};
+			input.enabled = true;
+			input.automatic = true;
+			input.xy_hold = _trace.horizontal.mode == kty::HorizontalControl::Command::Position;
+			input.z_hold = _trace.height.mode == kty::HeightControl::Command::Position;
+			input.xy = xy.position;
+			input.z = z.position;
+			input.home = z.home;
+
+			if (!_land.guide(input).apply(xy, z, t)) {
+				interrupt();
+				return;
+			}
+
+		} else if (authorized && _landing) {
+			// Never carry the previous descent velocity into a hold.
+			xy.command = kty::HorizontalControl::Command::Lock;
+			z.command = kty::HeightControl::Command::Lock;
+
+			if (!publishDescent(NAN)) {
+				interrupt();
+				return;
+			}
+
+			_landing = false;
 		}
 
 		if ((!_last.timestamp_sample && !_loop.reset(true, true, true, true))
@@ -441,7 +502,10 @@ private:
 			if (authorized) {
 				_launched = true;
 
-				if (now - gps_time > 250000 || _trace.flight.crash || !_native.publish(_trace, now)) {
+				const float down = z.command == kty::HeightControl::Command::Velocity ? static_cast<float>(-z.goal * .01) : NAN;
+
+				if (now - gps_time > 250000 || _trace.flight.crash || (_landing && !publishDescent(down))
+				    || !_native.publish(_trace, now)) {
 					interrupt();
 					return;
 				}
@@ -483,6 +547,9 @@ private:
 	uORB::Subscription _status{ORB_ID(vehicle_status)};
 	uORB::Subscription _armed{ORB_ID(actuator_armed)};
 	kty::NativeAllocation _native;
+	kty::DirectLand _land{};
+	bool _landing{};
+	uORB::Publication<trajectory_setpoint_s> _trajectory{ORB_ID(trajectory_setpoint)};
 	bool _history_ready{};
 
 

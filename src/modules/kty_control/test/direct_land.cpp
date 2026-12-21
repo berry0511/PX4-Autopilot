@@ -12,6 +12,16 @@ int main()
 	Land::Z::Input z{};
 	kty::QuadRateLoop::AngleTarget t{};
 
+	// Live SITL guidance does not turn the MAX ground flag into a disarm command.
+	assert(mode.enter(true, true, 0.));
+	assert(mode.guide(s).result == R::Brake);
+	s.airborne = false;
+	assert(mode.guide(s).result == R::Descend);
+	s.airborne = true;
+	assert(mode.guide(s).result == R::Descend);
+	assert(mode.enter(true, true, 0.));
+	assert(mode.guide(s).result == R::Brake);
+
 	assert(!mode.enter(false, true));
 	assert(!mode.enter(true, false));
 	assert(!mode.enter(true, true, DBL_MAX));

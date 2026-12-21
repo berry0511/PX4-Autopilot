@@ -4,7 +4,7 @@
 
 namespace kty
 {
-// Offline MAX ordinary function 1 only. No arming, publication or mode ownership.
+// MAX ordinary function 1. Guidance only in SITL; Commander owns disarming.
 class DirectLand
 {
 public:
@@ -53,10 +53,10 @@ public:
 		if (!std::isfinite(h) || !(down > 0 && down <= 400 && land > 0 && land <= 400)) {
 			return NAN;
 		}
-		const float cap = down < 100.f ? 100.f : down;
+		const double cap = down < 100.f ? 100.f : down;
 		const double slow = land;
 
-		if (h > 1000.f + 2.f * cap) {
+		if (h > 1000. + 2. * cap) {
 			return -cap;
 		}
 
@@ -76,7 +76,23 @@ public:
 		return _active;
 	}
 
+	// Reference replay retains the original internal disarm request.
 	Decision step(const Input &in)
+	{
+		auto d = guide(in);
+
+		if (d.result == Result::Descend && !in.airborne) {
+			d.result = Result::RequestDisarm;
+			_active = false;
+			_descending = false;
+		}
+
+		return d;
+	}
+
+	// Keep the descent demand through contact and possible bounce. PX4
+	// decides landed/disarmed; the height loop handles its own ground idle.
+	Decision guide(const Input &in)
 	{
 		Decision d{};
 		if (!_active) {
@@ -115,8 +131,7 @@ public:
 		d.speed = velocity(fmin(in.range, height));
 		d.target = _target;
 		d.yaw = in.automatic ? Yaw::Continue : Yaw::Lock;
-		d.result = in.airborne ? Result::Descend : Result::RequestDisarm;
-		_active = in.airborne;
+		d.result = Result::Descend;
 		return d;
 	}
 
