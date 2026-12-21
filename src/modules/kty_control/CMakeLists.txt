@@ -21,6 +21,7 @@ set_property(GLOBAL APPEND PROPERTY PX4_MODULE_CONFIG_FILES
 	${PX4_SOURCE_DIR}/src/modules/control_allocator/module.yaml
 	${PX4_SOURCE_DIR}/src/modules/mc_pos_control/multicopter_altitude_mode_params.yaml
 	${PX4_SOURCE_DIR}/src/modules/mc_pos_control/multicopter_autonomous_params.yaml
+	${PX4_SOURCE_DIR}/src/modules/mc_pos_control/multicopter_nudging_params.yaml
 	${PX4_SOURCE_DIR}/src/modules/mc_pos_control/multicopter_position_control_gain_params.yaml
 	${PX4_SOURCE_DIR}/src/modules/mc_pos_control/multicopter_position_control_limits_params.yaml
 	${PX4_SOURCE_DIR}/src/modules/mc_pos_control/multicopter_position_control_params.yaml
