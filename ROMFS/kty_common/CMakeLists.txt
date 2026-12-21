@@ -24,7 +24,9 @@ kty_romfs(${native}/init.d/rc.logging init.d/rc.logging)
 if(PX4_BOARD STREQUAL "px4_sitl")
 	# PX4 creates command links on link, but does not retire links from a
 	# previous board configuration. Remove only the old PX4-owned aliases.
-	foreach(command ekf2 attitude_estimator_q local_position_estimator)
+	foreach(command ekf2 attitude_estimator_q local_position_estimator
+		control_allocator mc_att_control mc_pos_control mc_rate_control mc_autotune_attitude_control
+		mc_hover_thrust_estimator flight_mode_manager rover_ackermann rover_differential rover_mecanum replay)
 		set(link "${PX4_BINARY_DIR}/bin/${PX4_SHELL_COMMAND_PREFIX}${command}")
 		if(IS_SYMLINK "${link}" AND NOT IS_SYMLINK "${PX4_BINARY_DIR}/bin")
 			file(READ_SYMLINK "${link}" target)

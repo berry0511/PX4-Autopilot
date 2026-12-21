@@ -1,4 +1,4 @@
-# Native x500 SITL STOP diagnostic only. New inputs, not necessarily accepted fixes.
+# Optional native x500 SITL diagnostic. New inputs, not necessarily accepted fixes.
 uint64 timestamp # [us] processing time after input reads
 uint64 timestamp_sample # [us] consuming IMU sample
 uint64 epoch # [us] IMU restart sample

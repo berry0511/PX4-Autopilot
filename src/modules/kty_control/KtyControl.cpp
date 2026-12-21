@@ -9,7 +9,9 @@
 #include <uORB/Publication.hpp>
 #include <uORB/topics/kty_control_history.h>
 #include <uORB/topics/sensor_gps.h>
+#if defined(KTY_SITL_RECEIPTS)
 #include <uORB/topics/kty_control_receipt.h>
+#endif
 #include <uORB/topics/kty_flight_state.h>
 #include <uORB/topics/vehicle_local_position.h>
 #include <drivers/drv_hrt.h>
@@ -85,7 +87,9 @@ public:
 			p->_detect = detect;
 
 			if (buffered) {
+#if defined(KTY_SITL_RECEIPTS)
 				p->_receipts.advertise();
+#endif
 				p->_flight_state.advertise();
 			}
 
@@ -142,7 +146,7 @@ public:
 		PRINT_MODULE_USAGE_PARAM_FLAG('n', "Synchronous navigation hold replay, no outputs", true);
 		PRINT_MODULE_USAGE_PARAM_FLAG('s', "Navigation shadow with MAX flight-state detection", true);
 		PRINT_MODULE_USAGE_PARAM_FLAG('x', "x500 state shadow with private motor frames, no outputs", true);
-		PRINT_MODULE_USAGE_PARAM_FLAG('o', "Publish only disarm frames on KTY motor alias", true);
+		PRINT_MODULE_USAGE_PARAM_FLAG('o', "Publish only disarm frames on actuator_motors", true);
 		PRINT_MODULE_USAGE_PARAM_FLAG('f', "Native x500 flight SITL only", true);
 		PRINT_MODULE_USAGE_DEFAULT_COMMANDS();
 		return 0;
@@ -165,7 +169,7 @@ private:
 			value = NAN;
 		}
 
-		if (!_motors.publish(stop)) {
+		if (!_drive.publish(stop)) {
 			return false;
 		}
 
@@ -224,8 +228,7 @@ private:
 		thrust.timestamp_sample = frame.timestamp_sample;
 		thrust.timestamp = frame.timestamp;
 		thrust.xyz[2] = -static_cast<float>(_trace.allocation.collective * .01);
-		// Independent, expiring KTY allocation marker for the Gazebo ESC gate.
-		return _motors.publish(frame) && _thrust.publish(thrust) && _drive.publish(frame);
+		return _thrust.publish(thrust) && _drive.publish(frame);
 	}
 
 	void revoke()
@@ -240,7 +243,6 @@ private:
 				value = NAN;
 			}
 
-			_motors.publish(off);
 			_drive.publish(off);
 			vehicle_thrust_setpoint_s thrust{};
 			thrust.timestamp = off.timestamp;
@@ -254,7 +256,7 @@ private:
 		revoke();
 
 		if (_last.timestamp_sample) {
-			if (_buffered && !publishStop(0)) {
+			if (_buffered && !_flight && !publishStop(0)) {
 				perf_count(_rejects);
 			}
 
@@ -348,15 +350,6 @@ private:
 		}
 
 		compute(a, l, imu, false);
-	}
-
-	// sensor_gps is single-slot, so copy returns the latest report and generation together.
-	void snapshotGps(kty_control_receipt_s &receipt, unsigned index)
-	{
-		if (_gps_probe.copy(&_gps_report)) {
-			receipt.gps_timestamp[index] = _gps_report.timestamp;
-			receipt.gps_generation[index] = _gps_probe.get_last_generation();
-		}
 	}
 
 	bool valid(const vehicle_attitude_s &a, const vehicle_local_position_s &l, const vehicle_imu_s &imu)
@@ -538,12 +531,16 @@ private:
 
 				if (_buffered) {
 					uint64_t marker_time{};
+					// The transport veto is mandatory even without diagnostic receipts.
+					const auto gps_time = _gps_probe.copy(&_gps_report) ? _gps_report.timestamp : 0;
+#if defined(KTY_SITL_RECEIPTS)
 					kty_control_receipt_s receipt{};
-					snapshotGps(receipt, 0);
+					receipt.gps_timestamp[0] = gps_time;
+					receipt.gps_generation[0] = _gps_probe.get_last_generation();
+#endif
 
 					// Transport veto: navigation may still reflect the preceding GPS generation.
 					// A good report cannot establish validity. Never issue a live marker without a fix.
-					const auto gps_time = receipt.gps_timestamp[0];
 					const auto now = hrt_absolute_time();
 
 					if (!gps_time || gps_time > now || now - gps_time > 2000000ULL
@@ -564,15 +561,29 @@ private:
 
 						marker_time = frame.timestamp;
 
+					} else if (_flight) {
+						// No motor traffic before authorization. Only the numerical state is live.
+						publishFlight(stamp);
+						perf_count(_mapped);
+						perf_count(_allocations);
+						perf_count(_trace.flight.airborne ? _air : _ground);
+						return;
+
 					} else if (!publishStop(frame.timestamp_sample, &marker_time)) {
 						interrupt();
 						perf_count(_rejects);
 						return;
 					}
 
-					// Capture the actual validated inputs, never a later topic read.
-					snapshotGps(receipt, 1);
 					publishFlight(stamp);
+#if defined(KTY_SITL_RECEIPTS)
+					sensor_gps_s after{};
+
+					if (_gps_probe.copy(&after)) {
+						receipt.gps_timestamp[1] = after.timestamp;
+						receipt.gps_generation[1] = _gps_probe.get_last_generation();
+					}
+
 					receipt.timestamp = hrt_absolute_time();
 					receipt.marker_timestamp = marker_time;
 					receipt.sequence = ++_receipt_sequence;
@@ -583,6 +594,7 @@ private:
 					if (!_receipts.publish(receipt)) {
 						perf_count(_receipt_errors);
 					}
+#endif
 				}
 
 				perf_count(_mapped);
@@ -613,12 +625,15 @@ private:
 	uORB::Publication<vehicle_thrust_setpoint_s> _thrust{ORB_ID(vehicle_thrust_setpoint)};
 	bool _history_ready{};
 	bool _nav{}, _detect{}, _x500{}, _buffered{};
-	uORB::Publication<actuator_motors_s> _motors{ORB_ID(kty_actuator_motors)};
+#if defined(KTY_SITL_RECEIPTS)
 	uORB::Publication<kty_control_receipt_s> _receipts{ORB_ID(kty_control_receipt)};
+#endif
 	uORB::Publication<kty_flight_state_s> _flight_state{ORB_ID(kty_flight_state)};
 	uORB::Subscription _gps_probe{ORB_ID(sensor_gps)};
 	sensor_gps_s _gps_report{};
+#if defined(KTY_SITL_RECEIPTS)
 	uint32_t _receipt_sequence{};
+#endif
 	perf_counter_t _receipt_errors{perf_alloc(PC_COUNT, "shadow receipt errors")};
 	uORB::Subscription _history{ORB_ID(kty_control_history)};
 	perf_counter_t _split{perf_alloc(PC_COUNT, "shadow split reads")};

@@ -50,11 +50,9 @@ public:
 	static_assert(actuator_motors_s::ACTUATOR_FUNCTION_MOTOR1 == (int)OutputFunction::Motor1, "Unexpected motor idx");
 
 	FunctionMotors(const Context &context) :
-#if defined(CONFIG_ARCH_BOARD_PX4_SITL) && defined(CONFIG_MODULES_KTY_CONTROL)
-		_topic(&context.work_item, context.kty_stop ? ORB_ID(kty_actuator_motors) : ORB_ID(actuator_motors)),
-		_stop_only(context.kty_stop),
-#else
 		_topic(&context.work_item, ORB_ID(actuator_motors)),
+#if defined(CONFIG_ARCH_BOARD_PX4_SITL) && defined(CONFIG_MODULES_KTY_CONTROL)
+		_stop_only(context.kty_stop),
 #endif
 		_thrust_factor(context.thrust_factor)
 	{
@@ -68,20 +66,48 @@ public:
 	void update() override
 	{
 		if (_topic.update(&_data)) {
+#if defined(CONFIG_MODULES_KTY_CONTROL)
+			// Validate the actual Quad X input before thrust conversion. Invalidate
+			// the entire frame (including its sample stamp) on stop or bad data.
+			if (!validQuadFrame(_data, hrt_absolute_time())) {
+				_data.timestamp_sample = 0;
+				for (float &c : _data.control) { c = NAN; }
+
+				return;
+			}
+
+#endif
 			updateValues(_data.reversible_flags, _thrust_factor, _data.control, actuator_motors_s::NUM_CONTROLS);
 		}
 
-#if defined(CONFIG_ARCH_BOARD_MICOAIR_H743_V2) && defined(CONFIG_MODULES_KTY_CONTROL)
-		// The callback can stop while the output driver keeps scheduling.
-		// Invalidate the entire held frame before reading individual channels.
-		if (!_data.timestamp_sample || _data.timestamp_sample > _data.timestamp
-		    || _data.timestamp - _data.timestamp_sample > 2500
-		    || hrt_absolute_time() - _data.timestamp_sample > 10000) {
+#if defined(CONFIG_MODULES_KTY_CONTROL)
+		// The output driver can keep scheduling after the publisher stops.
+		if (!_data.timestamp_sample || hrt_absolute_time() - _data.timestamp_sample > 10000) {
+			_data.timestamp_sample = 0;
 			for (float &c : _data.control) { c = NAN; }
 		}
 
 #endif
 	}
+
+#if defined(CONFIG_MODULES_KTY_CONTROL)
+	static bool validQuadFrame(const actuator_motors_s &frame, hrt_abstime now)
+	{
+		if (!frame.timestamp_sample || frame.timestamp_sample > frame.timestamp || frame.timestamp > now
+		    || frame.timestamp - frame.timestamp_sample > 2500 || now - frame.timestamp_sample > 10000
+		    || frame.reversible_flags) {
+			return false;
+		}
+
+		for (unsigned i = 0; i < 4; ++i) {
+			if (!(frame.control[i] >= 0.f && frame.control[i] <= 1.f)) {
+				return false;
+			}
+		}
+
+		return true;
+	}
+#endif
 
 	float value(OutputFunction func) override
 	{

@@ -43,6 +43,8 @@ import em
 import yaml
 
 parser = argparse.ArgumentParser()
+parser.add_argument("--exclude-input", action="append", default=[],
+                    help="Omit an inbound uORB topic from all DDS readers")
 parser.add_argument("-y", "--dds-topics-file", dest='yaml_file', type=str,
                     help="Setup topics file path, by default using 'dds_topics.yaml'")
 
@@ -78,6 +80,11 @@ if not os.path.exists(folder_name):
 # open yaml file to load dictionary of publications and subscriptions
 with open(args.yaml_file, 'r') as file:
     msg_map = yaml.safe_load(file)
+
+for key in ('subscriptions', 'subscriptions_multi'):
+    if args.exclude_input:
+        msg_map[key] = [entry for entry in msg_map.get(key) or []
+                        if entry['topic'].rsplit('/', 1)[-1] not in args.exclude_input]
 
 # Get DDS namespace from environment, default to empty string
 namespace = os.getenv('PX4_UXRCE_DDS_NS', '')

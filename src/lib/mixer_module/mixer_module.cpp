@@ -137,7 +137,7 @@ void MixingOutput::printStatus() const
 	PX4_INFO("Param prefix: %s", _param_prefix);
 #if defined(CONFIG_ARCH_BOARD_PX4_SITL) && defined(CONFIG_MODULES_KTY_CONTROL)
 	if (_kty_stop) {
-		PX4_INFO("Motor source: kty_actuator_motors (stop only)");
+		PX4_INFO("Motor source: actuator_motors (normal outputs inhibited)");
 	}
 
 #endif

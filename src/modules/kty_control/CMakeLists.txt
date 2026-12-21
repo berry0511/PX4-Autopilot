@@ -8,6 +8,16 @@ else()
 	message(FATAL_ERROR "Unsupported KTY control target")
 endif()
 
+# Retain native 4001 geometry parameters (also checked by KtyBench),
+# not the stock allocator or any alternative motor publisher.
+if(CONFIG_MODULES_CONTROL_ALLOCATOR OR CONFIG_MODULES_MC_NN_CONTROL OR CONFIG_MODULES_MC_RAPTOR
+	OR CONFIG_MODULES_ROVER_ACKERMANN OR CONFIG_MODULES_ROVER_DIFFERENTIAL OR CONFIG_MODULES_ROVER_MECANUM
+	OR CONFIG_MODULES_SPACECRAFT OR CONFIG_DRIVERS_UAVCANNODE OR CONFIG_MODULES_REPLAY OR CONFIG_MODULES_ZENOH)
+	message(FATAL_ERROR "KTY requires exclusive actuator_motors ownership")
+endif()
+set_property(GLOBAL APPEND PROPERTY PX4_MODULE_CONFIG_FILES
+	${PX4_SOURCE_DIR}/src/modules/control_allocator/module.yaml)
+
 px4_add_module(
 	MODULE modules__kty_control
 	MAIN kty_control

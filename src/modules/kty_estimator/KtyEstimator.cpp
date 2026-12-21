@@ -14,7 +14,9 @@
 #endif
 #include <uORB/topics/kty_imu.h>
 #if defined(CONFIG_ARCH_BOARD_PX4_SITL)
+#if defined(KTY_SITL_RECEIPTS)
 #include <uORB/topics/kty_estimator_receipt.h>
+#endif
 #include <uORB/topics/kty_flight_state.h>
 #include <cstdlib>
 #include <lib/drivers/device/Device.hpp>
@@ -163,9 +165,11 @@ public:
 					instance->_positions[0].device = id.devid;
 					instance->_gazebo = true;
 
+#if defined(KTY_SITL_RECEIPTS)
 					if (vehicle) {
 						instance->_input_receipts.advertise();
 					}
+#endif
 				}
 
 #endif
@@ -493,6 +497,7 @@ private:
 
 #if defined(CONFIG_ARCH_BOARD_PX4_SITL)
 	bool _gazebo{}, _flight_profile{};
+#if defined(KTY_SITL_RECEIPTS)
 	uORB::Publication<kty_estimator_receipt_s> _input_receipts{ORB_ID(kty_estimator_receipt)};
 	kty_estimator_receipt_s _receipt{};
 	uint32_t _receipt_sequence{};
@@ -511,6 +516,7 @@ private:
 		_input_receipts.publish(_receipt);
 		_receipt = {};
 	}
+#endif
 
 	uORB::Subscription _flight_state{ORB_ID(kty_flight_state)};
 	px4::atomic<unsigned> _flight_reports{0}, _air_reports{0};
@@ -530,10 +536,12 @@ private:
 				_output->gps = nullptr;
 			}
 
+#if defined(KTY_SITL_RECEIPTS)
 			if (buffered()) {
 				_receipt.gps_timestamp = g.timestamp;
 				_receipt.gps_read = now;
 			}
+#endif
 
 			if (g.device_id != static_cast<uint32_t>(slot.device) || g.timestamp_sample != g.timestamp ||
 			    g.timestamp < _epoch || g.timestamp > now || now - g.timestamp > 2000000ULL ||
@@ -959,7 +967,7 @@ private:
 			}
 		}
 
-#if defined(CONFIG_ARCH_BOARD_PX4_SITL)
+#if defined(KTY_SITL_RECEIPTS)
 		if (buffered() && !_restart) {
 			recordInputs(imu.timestamp_sample);
 		}
@@ -1014,7 +1022,7 @@ private:
 				continue;
 			}
 
-#if defined(CONFIG_ARCH_BOARD_PX4_SITL)
+#if defined(KTY_SITL_RECEIPTS)
 			if (buffered() && i == 0) {
 				const auto &mag = _fields.reports[i];
 				_receipt.mag_timestamp = mag.timestamp;

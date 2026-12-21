@@ -53,9 +53,11 @@ bool GZMixingInterfaceESC::init(const std::string &model_name)
 		_revoked = _bench || model_name.rfind("x500_", 0) != 0;
 		_bench = false;
 
-	} else if (_bench) {
-		// No normal motor setpoints: only the platform's disarmed actuator test.
+	} else {
+		// BENCH permits only bounded, disarmed tests. SHADOW or missing
+		// profiles must never drive the simulated motors.
 		_mixing_output.bindKtyStop();
+		_stop_only = !_bench;
 	}
 
 #endif
@@ -90,7 +92,7 @@ bool GZMixingInterfaceESC::flightAllowed(const float *outputs, unsigned count)
 {
 	const auto now = hrt_absolute_time();
 	const auto &armed = _mixing_output.armed();
-	actuator_motors_s frame{};
+	hrt_abstime sample{};
 	vehicle_local_position_s nav{};
 	vehicle_status_s status{};
 
@@ -101,12 +103,12 @@ bool GZMixingInterfaceESC::flightAllowed(const float *outputs, unsigned count)
 		  && (status.nav_state == vehicle_status_s::NAVIGATION_STATE_AUTO_TAKEOFF
 		      || (_driving && status.nav_state == vehicle_status_s::NAVIGATION_STATE_AUTO_LOITER))
 		  && _local.copy(&nav) && now - nav.timestamp_sample <= 10000 && nav.xy_valid && nav.z_valid
-		  && nav.v_xy_valid && nav.v_z_valid && nav.heading_good_for_control && _motors.copy(&frame) && frame.timestamp_sample
-		  && now - frame.timestamp_sample <= 10000 && frame.timestamp_sample <= frame.timestamp && frame.timestamp <= now;
+		  && nav.v_xy_valid && nav.v_z_valid && nav.heading_good_for_control && _mixing_output.ktyMotorSample(sample)
+		  && sample <= now && now - sample <= 10000;
 
 	for (unsigned i = 0; ok && i < 4; ++i) {
 		ok = static_cast<int>(_mixing_output.outputFunction(i)) == static_cast<int>(OutputFunction::Motor1) + int(i)
-		     && frame.control[i] >= 0.f && frame.control[i] <= 1.f && outputs[i] >= 0.f && outputs[i] <= 1000.f;
+		     && outputs[i] >= 0.f && outputs[i] <= 1000.f;
 	}
 
 	if (_driving && !ok && !_revoked) {

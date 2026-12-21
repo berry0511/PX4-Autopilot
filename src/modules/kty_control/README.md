@@ -331,16 +331,11 @@ validation before any output. Zero normalized control is NOT disarm.
 ## Native ESC stop-only integration (SITL)
 
 PX4_KTY_X500_STOP=1 on gz_x500 selects -o instead of -x. The controller
-publishes only all-NaN stop frames on the actuator_motors schema alias
-kty_actuator_motors. Normal frames carry the matched IMU sample; input
-loss/stop invalidates that timestamp. The native GZ ESC mixer subscribes
-to the alias instead of actuator_motors and cannot return finite motor
-values in this profile. The final ESC boundary also forces zero velocity,
-including actuator-test and failsafe overrides. This is a stop-only
-transport test, not a positive thrust path. No platform arming changes.
-The shared uORB advertised bit cannot exclude another publisher; the
-separate topic excludes ordinary allocator traffic, not arbitrary writers
-to that alias or direct external Gazebo commands. No flight authorization.
+publishes only all-NaN actuator_motors frames. Normal STOP samples carry
+the matched IMU timestamp; invalidation uses zero. The mixer masks normal
+motor outputs and the Gazebo ESC boundary forces zero velocity, even with
+test or failsafe overrides. SHADOW also inhibits outputs. This is not
+authorization to arm. Direct external Gazebo commands are outside uORB.
 
 ## Disarmed Gazebo rotor response test
 
@@ -372,7 +367,9 @@ cannot publish a timestamped motor frame or count as live service. The
 stored feedback is the numerical plant's allocation, NOT applied thrust.
 This is not an actuator hold or a recovery policy for enabled outputs.
 
-## Live shadow receipt (-o, SITL only)
+## Live shadow receipt (-o, SITL diagnostic build only)
+
+Both receipt topics require -DKTY_SITL_RECEIPTS=ON in a separate build directory.
 
 kty_control_receipt records the exact IMU, attitude and local position
 passed to a live allocation, only after publishing its all-NaN marker.
@@ -1079,7 +1076,8 @@ armed AUTO_TAKEOFF the first live allocation accepts relative Z once;
 Continue retains the Z profile, ground XY lock and yaw lock through
 AUTO_LOITER. KTY publishes allocated thrust for the native land detector
 and actuator_motors for the native mixer; no stock controller/allocator.
-The matching kty_actuator_motors message is a separate freshness gate.
+The mixer validates the raw frame and the ESC checks the same cached
+sample stamp, not a second subscription. No pre-arm FLIGHT publication.
 ESC polling independently vetoes stale (>10 ms) KTY input, lost navigation,
 mode/arming loss and test overrides. Revocation after launch latches off.
 This is a single-run simulator interlock, not an airborne recovery policy:
