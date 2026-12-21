@@ -384,3 +384,11 @@ KTY SITL startup selects -v with the native gz_x500 model. The estimator
 uses primary kty_imu history, the simulation sensor data and heading checks;
 the legacy STOP/FLIGHT switches are not read. Historical replay samples
 are not live vehicle publications. See the KTY startup README.
+
+Public velocity validity is given by v_xy_valid and v_z_valid. Unavailable
+or nonrepresentable components have finite zero placeholders on the public
+copy only, not in filter state, reset history or controller input. Withhold
+new vehicle_global_position publications when velocity or heading is unusable.
+A previously queued global report can still be paired with a newer local
+report by PX4. The native MAVLink position messages cannot transmit these
+individual validity flags; zero on the wire is not proof of zero motion.

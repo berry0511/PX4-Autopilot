@@ -88,6 +88,40 @@ struct NavigationOutput {
 		l.eph = g.eph = static_cast<float>(double(gps_eph) + fabs(dt) * double(gps_speed_accuracy) + hypot(dn, de));
 	}
 
+	// PX4 can pair a pending global report with a newer local report.
+	// GLOBAL_POSITION_INT converts velocity to signed cm/s without checking
+	// validity. Keep the invalid flags and provide finite placeholders only
+	// on the public copy. Never substitute them in state, history or deltas.
+	static bool prepareVehiclePosition(vehicle_local_position_s &current, const vehicle_global_position_s &global_pos)
+	{
+		const auto representable = [](float speed) {
+			const float cms = speed * 100.f;
+			return cms >= -32768.f && cms <= 32767.f;
+		};
+
+		if (!current.xy_valid) { current.x = current.y = NAN; }
+		if (!current.z_valid) { current.z = NAN; }
+
+		if (!current.v_xy_valid || !representable(current.vx) || !representable(current.vy)) {
+			current.v_xy_valid = false;
+			current.vx = current.vy = 0.f;
+		}
+
+		if (!current.v_z_valid || !representable(current.vz)) {
+			current.v_z_valid = false;
+			current.vz = 0.f;
+		}
+
+		if (!std::isfinite(current.heading)) {
+			current.heading = 0.f;
+			current.heading_good_for_control = false;
+			return false;
+		}
+
+		return global_pos.lat_lon_valid && global_pos.alt_valid && current.v_xy_valid && current.v_z_valid
+		       && std::isfinite(global_pos.lat) && std::isfinite(global_pos.lon) && std::isfinite(global_pos.alt);
+	}
+
 	void update(uint64_t now, uint64_t sample, uint64_t session, const matrix::Quatd &q,
 		    const InertialPrediction &state, const NavigationErrors &nav, bool heading,
 		    const vehicle_imu_s *paired = nullptr, bool historical = false, uint64_t accel_end = 0)
@@ -299,18 +333,10 @@ struct NavigationOutput {
 		// Commander still evaluates the actual navigation report.
 		if (vehicle_enabled) {
 			vehicle_attitude.publish(a);
-			// Keep reset history private. MAVLink LOCAL_POSITION_NED has no validity bits.
 			auto current = l;
-			if (!l.xy_valid) { current.x = current.y = NAN; }
-			if (!l.z_valid) { current.z = NAN; }
-			if (!l.v_xy_valid) { current.vx = current.vy = NAN; }
-			if (!l.v_z_valid) { current.vz = NAN; }
-			vehicle_local.publish(current);
+			const bool publish_global = prepareVehiclePosition(current, g);
 
-			// GLOBAL_POSITION_INT cannot encode invalid coordinates/velocities.
-			if (g.lat_lon_valid && g.alt_valid && l.v_xy_valid && l.v_z_valid
-			    && std::isfinite(g.lat) && std::isfinite(g.lon) && std::isfinite(g.alt)
-			    && std::isfinite(l.vx) && std::isfinite(l.vy) && std::isfinite(l.vz) && std::isfinite(l.heading)) {
+			if (vehicle_local.publish(current) && publish_global) {
 				vehicle_global.publish(g);
 			}
 

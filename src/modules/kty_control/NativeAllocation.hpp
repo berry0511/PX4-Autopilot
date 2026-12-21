@@ -1,6 +1,7 @@
 #pragma once
 
 #include "QuadRateLoop.hpp"
+#include <lib/ringbuffer/TimestampedRingBuffer.hpp>
 #include <ControlAllocationPseudoInverse.hpp>
 #include <ActuatorEffectivenessRotors.hpp>
 #include <uORB/Publication.hpp>
@@ -17,6 +18,38 @@ namespace kty
 class NativeAllocation : private ControlAllocationPseudoInverse, private ModuleParams
 {
 public:
+	// The allocator may finish after a newer demand was sent. Match the
+	// exact sample, not the nearest older entry (a skipped tick was not sent).
+	struct FeedbackWindow {
+		struct Stamp { uint64_t time_us{}; };
+		TimestampedRingBuffer<Stamp, 4> sent;
+		uint64_t received{};
+
+		void reset()
+		{
+			sent.reset();
+			received = 0;
+		}
+
+		bool accept(uint64_t stamp, uint64_t observer_time)
+		{
+			if (stamp <= received || stamp >= observer_time) { return false; }
+
+			uint8_t idx = sent.get_newest_index();
+
+			for (int i = 0; i < sent.entries(); ++i) {
+				if (sent[idx].time_us == stamp) {
+					received = stamp;
+					return true;
+				}
+
+				idx = sent.prev(idx);
+			}
+
+			return false;
+		}
+	};
+
 	NativeAllocation() : ModuleParams(nullptr), _rotors(this) {}
 
 	bool configure()
@@ -50,7 +83,7 @@ public:
 		return true;
 	}
 
-	bool publish(const QuadRateLoop::Trace &trace, uint64_t now)
+	bool publish(const QuadRateLoop::Command &trace, uint64_t now)
 	{
 		vehicle_torque_setpoint_s torque{};
 		vehicle_thrust_setpoint_s thrust{};
@@ -66,13 +99,13 @@ public:
 		// The torque publication schedules the allocator.
 		if (!_thrust.publish(thrust) || !_torque.publish(torque)) { return false; }
 
-		_sent = trace.allocation_time;
+		_window.sent.push({trace.allocation_time});
 		return true;
 	}
 
 	void clear(uint64_t now)
 	{
-		if (_sent) {
+		if (!_window.sent.empty()) {
 			vehicle_thrust_setpoint_s thrust{};
 			vehicle_torque_setpoint_s torque{};
 			thrust.timestamp = torque.timestamp = now;
@@ -80,7 +113,7 @@ public:
 			_torque.publish(torque);
 		}
 
-		_sent = _received = 0;
+		_window.reset();
 		_applied = {};
 	}
 
@@ -88,8 +121,8 @@ public:
 	{
 		actuator_motors_s motors{};
 
-		if (_sent && _received != _sent && _motors.copy(&motors) && motors.timestamp_sample == _sent
-		    && _sent < sample.time_us) {
+		if (!_window.sent.empty() && _motors.copy(&motors)
+		    && _window.accept(motors.timestamp_sample, sample.time_us)) {
 			ActuatorVector values{};
 
 			for (int i = 0; i < 4; ++i) {
@@ -100,7 +133,6 @@ public:
 			const auto applied = getAllocatedControl();
 			_applied.realized = matrix::Vector3d{double(applied(ROLL)) / rp, -double(applied(PITCH)) / rp, -double(applied(YAW)) / yaw};
 			_applied.collective = fmax(0., -100. * double(applied(THRUST_Z)));
-			_received = _sent;
 		}
 
 		sample.applied = _applied;
@@ -112,7 +144,7 @@ private:
 	ActuatorEffectivenessRotors _rotors;
 	ActuatorEffectiveness::EffectivenessMatrix _matrix{};
 	QuadRateLoop::Applied _applied{};
-	uint64_t _sent{}, _received{};
+	FeedbackWindow _window{};
 	uORB::Publication<vehicle_torque_setpoint_s> _torque{ORB_ID(vehicle_torque_setpoint)};
 	uORB::Publication<vehicle_thrust_setpoint_s> _thrust{ORB_ID(vehicle_thrust_setpoint)};
 	uORB::Subscription _motors{ORB_ID(actuator_motors)};

@@ -24,3 +24,12 @@ Inputs without a new completed sample retain the last applied estimate.
 The old QuadAllocation solve and shadow mapping are host reference tests only,
 not proof of PX4 control authority or flight performance. See HISTORICAL.md
 for pre-migration research, not operating instructions.
+
+A controller tick stores one command (sample ID, three torques, collective).
+An observer-only tick never replaces a pending command. Stop and reset discard it.
+For delayed allocation, retain the four most recently published sample IDs
+in a fixed PX4 timestamp buffer. Accept exact, strictly advancing replies
+older than the observer tick, once per session. This is not an output watchdog.
+The projection still reflects the latest received motor sample, not a
+guarantee that every publication was delivered. See test/native_allocation.cpp
+for host-side batch, delay and geometry checks.

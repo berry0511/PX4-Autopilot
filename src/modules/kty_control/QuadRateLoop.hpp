@@ -45,7 +45,14 @@ public:
 		bool pre_rp{}, pre_yaw{};
 	};
 
-	struct Trace {
+	// One demand, even when an 800 Hz observer tick ends the batch.
+	struct Command {
+		matrix::Vector3d request{};
+		double throttle{};
+		uint64_t allocation_time{};
+	};
+
+	struct Trace : Command {
 		FlightState::Flags flight{};
 		HorizontalControl::Output horizontal{};
 		HeightControl::Output height{};
@@ -53,14 +60,12 @@ public:
 		RateObserver::Estimate axes[3]{};
 		double notch_hz[3][2]{}; // tracked centers; high bands may be bypassed
 		VerticalObserver::Estimate vertical{};
-		matrix::Vector3d request{}, filtered_acceleration{};
-		double throttle{};
+		matrix::Vector3d filtered_acceleration{};
 #ifdef KTY_PX4_ALLOCATION
 		Applied allocation{};
 #else
 		QuadAllocation allocation{};
 #endif
-		uint64_t allocation_time{};
 	};
 
 	bool reset(bool angle_mode = false, bool height_mode = false, bool horizontal_mode = false, bool detect = false,
@@ -85,8 +90,8 @@ public:
 		_previous.zero();
 		_delay.zero();
 		_filtered.zero();
-		_request.zero();
-		_last = _stamp = 0;
+		_command = {};
+		_last = 0;
 		_scale = 1.;
 		_hover = 0.;
 		_due = false;
@@ -124,7 +129,7 @@ public:
 		return advance(s, target, nullptr, out);
 	}
 
-	double yawTrackError() const { return _ready && _angle_mode && _stamp ? _tracker.yawTrackError() : static_cast<double>(NAN); }
+	double yawTrackError() const { return _ready && _angle_mode && _command.allocation_time ? _tracker.yawTrackError() : static_cast<double>(NAN); }
 
 	bool stepAngles(const Sample &s, const AngleTarget &angles, Trace &out, const HeightControl::Input *height = nullptr,
 			 const HorizontalControl::Input *horizontal = nullptr)
@@ -171,7 +176,7 @@ private:
 
 		if (s.stopped) {
 			_held = {};
-			_stamp = 0;
+			_command = {};
 		}
 
 		const bool airborne = _detect ? _flight.flags().airborne : s.airborne;
@@ -243,18 +248,21 @@ private:
 				_previous = target.acceleration;
 			}
 
-			_request = demand(target, frame.axes, _filtered, _scale);
+			if (!s.observer_only && !s.stopped) {
+				auto request = demand(target, frame.axes, _filtered, _scale);
 
 #ifdef KTY_PX4_ALLOCATION
-			frame.throttle = s.stopped || ground_idle ? 0. : fmin(100., target.throttle);
-			if (s.stopped || ground_idle) { _request.zero(); }
-			if (!_request.isAllFinite()) { return invalidate(); }
+				if (ground_idle) { request.zero(); }
+				if (!request.isAllFinite() || !std::isfinite(target.throttle)) { return invalidate(); }
 #else
-			if (!s.observer_only && !QuadAllocation::solve(target.throttle, _hover, _request, _held, _spin)) {
-				return invalidate();
-			}
+				if (!QuadAllocation::solve(target.throttle, _hover, request, _held, _spin)) {
+					return invalidate();
+				}
 
 #endif
+				_command = {request, ground_idle ? 0. : fmin(100., target.throttle), s.time_us};
+			}
+
 			if (s.stopped || (ground_idle && !s.observer_only)) {
 				_held = {};
 
@@ -274,7 +282,6 @@ private:
 			}
 
 			_scale = target.gain_scale;
-			if (!s.observer_only) { _stamp = s.time_us; }
 			_hover = frame.vertical.hover;
 		}
 
@@ -293,8 +300,7 @@ private:
 		frame.height = _height_output;
 		frame.tracking = _tracking;
 		frame.allocation = _held;
-		frame.allocation_time = _stamp;
-		frame.request = _request;
+		static_cast<Command &>(frame) = _command;
 		frame.filtered_acceleration = _filtered;
 		out = frame;
 		_due = !_due;
@@ -350,8 +356,9 @@ private:
 #else
 	QuadAllocation _held{};
 #endif
-	matrix::Vector3d _previous{}, _delay{}, _filtered{}, _request{};
-	uint64_t _last{}, _stamp{};
+	matrix::Vector3d _previous{}, _delay{}, _filtered{};
+	Command _command{};
+	uint64_t _last{};
 	double _scale{1.}, _hover{};
 	bool _ready{}, _due{};
 };
