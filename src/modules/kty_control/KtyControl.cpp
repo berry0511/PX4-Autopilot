@@ -146,13 +146,13 @@ private:
 		const bool hold = v.nav_state == vehicle_status_s::NAVIGATION_STATE_AUTO_LOITER;
 		land = v.nav_state == vehicle_status_s::NAVIGATION_STATE_AUTO_LAND;
 
-		if (!_launched && v.arming_state == vehicle_status_s::ARMING_STATE_ARMED && !takeoff) {
+		if (!_output_started && v.arming_state == vehicle_status_s::ARMING_STATE_ARMED && !takeoff) {
 			_disarmed_seen = false;
 		}
 
 		return _disarmed_seen && !_blocked && a.armed && !a.kill && !a.lockdown && !a.termination
 		       && !a.in_esc_calibration_mode && v.arming_state == vehicle_status_s::ARMING_STATE_ARMED
-		       && !v.failsafe && (takeoff || (_launched && (hold || land)))
+		       && !v.failsafe && (takeoff || (_output_started && (hold || land)))
 		       && l.heading_good_for_control && l.ref_timestamp && !_trace.flight.crash
 		       && PX4_ISFINITE(l.eph) && PX4_ISFINITE(l.evh) && l.eph > 0.f && l.evh > 0.f;
 	}
@@ -175,13 +175,17 @@ private:
 
 	void revoke()
 	{
-		if (_launched) {
+		if (_output_started) {
 			_blocked = true;
-			_launched = false;
+			_output_started = false;
 			_native.clear(hrt_absolute_time());
 
-			if (_landing) {
-				publishDescent(NAN);
+			if (_landing || _cancelling) {
+				if (!publishDescent(NAN)) {
+					PX4_WARN("failed to clear descent target");
+				}
+
+				_cancelling = false;
 				_landing = false;
 			}
 
@@ -265,7 +269,7 @@ private:
 
 		if (_last.timestamp_sample && !continuous(a, l, imu)) {
 			if (!recover(a, l, imu)) {
-				if (_launched) {
+				if (_output_started) {
 					PX4_WARN("x500 continuity lost: last %llu current %llu",
 						 (unsigned long long)_last.timestamp_sample, (unsigned long long)a.timestamp_sample);
 				}
@@ -348,7 +352,7 @@ private:
 
 			if (h.imu.timestamp_sample >= a.timestamp_sample || h.timestamp != h.attitude.timestamp
 			    || h.timestamp > a.timestamp || !valid(h.attitude, h.local, h.imu)
-			    || !continuous(h.attitude, h.local, h.imu) || (_launched && !permitted(h.local, land))) {
+			    || !continuous(h.attitude, h.local, h.imu) || (_output_started && !permitted(h.local, land))) {
 				return false;
 			}
 
@@ -414,16 +418,26 @@ private:
 		const bool authorized = !history && permitted(l, land);
 		_native.feedback(s);
 
-		if (_launched && !history && !authorized) {
+		if (_output_started && !history && !authorized) {
 			interrupt();
 			return;
 		}
 
-		if (authorized && !_launched) {
+		if (authorized && !_output_started) {
 			z.command = kty::HeightControl::Command::Takeoff;
 			z.goal = _height_cm;
 
+		} else if (authorized && land && !_landing && !_trace.flight.airborne) {
+			// Abort the ground ramp. This is a real down command (idle on the
+			// ground), not a disarm request or a latched output interruption.
+			_cancelling = true;
+			xy.command = kty::HorizontalControl::Command::Lock;
+			z.command = kty::HeightControl::Command::Velocity;
+			z.goal = kty::DirectLand::velocity(z.position - z.home);
+
 		} else if (authorized && land) {
+			_cancelling = false;
+
 			if (!_landing && !_land.enter(_trace.flight.airborne, true, 0.)) {
 				interrupt();
 				return;
@@ -444,7 +458,7 @@ private:
 				return;
 			}
 
-		} else if (authorized && _landing) {
+		} else if (authorized && (_landing || _cancelling)) {
 			// Never carry the previous descent velocity into a hold.
 			xy.command = kty::HorizontalControl::Command::Lock;
 			z.command = kty::HeightControl::Command::Lock;
@@ -455,6 +469,7 @@ private:
 			}
 
 			_landing = false;
+			_cancelling = false;
 		}
 
 		if ((!_last.timestamp_sample && !_loop.reset(true, true, true, true))
@@ -500,11 +515,11 @@ private:
 			}
 
 			if (authorized) {
-				_launched = true;
+				_output_started = true;
 
 				const float down = z.command == kty::HeightControl::Command::Velocity ? static_cast<float>(-z.goal * .01) : NAN;
 
-				if (now - gps_time > 250000 || _trace.flight.crash || (_landing && !publishDescent(down))
+				if (now - gps_time > 250000 || _trace.flight.crash || ((_landing || _cancelling) && !publishDescent(down))
 				    || !_native.publish(_trace, now)) {
 					interrupt();
 					return;
@@ -542,13 +557,13 @@ private:
 	uORB::SubscriptionCallbackWorkItem _local{this, ORB_ID(estimator_local_position)};
 	vehicle_local_position_s _anchor{};
 	double _yaw_goal{};
-	bool _launched{}, _blocked{}, _disarmed_seen{};
+	bool _output_started{}, _blocked{}, _disarmed_seen{};
 	double _height_cm{};
 	uORB::Subscription _status{ORB_ID(vehicle_status)};
 	uORB::Subscription _armed{ORB_ID(actuator_armed)};
 	kty::NativeAllocation _native;
 	kty::DirectLand _land{};
-	bool _landing{};
+	bool _landing{}, _cancelling{};
 	uORB::Publication<trajectory_setpoint_s> _trajectory{ORB_ID(trajectory_setpoint)};
 	bool _history_ready{};
 

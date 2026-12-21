@@ -9,7 +9,13 @@ H743-v2 uses the receiver and Commander (Stabilized, Altitude, Position).
 The original 4001 board wiring requirement remains: DShot, nonreversible,
 CH1..4 functions 103,102,104,101. The radio must be SBUS or CRSF.
 Manual input follows COM_RC_LOSS_T, separate from live receiver health.
-SITL supports native Gazebo X500 auto takeoff and hold only.
+SITL supports native Gazebo X500 auto takeoff, hold and normal AUTO_LAND.
+For KTY SITL the Commander takeoff event/time follows the first valid MAX
+airborne observation after arming (sample age at most 50 ms). Loss of contact
+in PX4 is not a physical lift timestamp. PX4 still owns the land detector,
+home position capture, auto-disarm interlock and disarming. Before MAX lift,
+LAND cancels the ramp; in flight DirectLand brakes and commands descent.
+Failsafe modes and repeated takeoffs in one process are not qualified.
 
 Timing.hpp derives numerical steps, filters and control spacing from each build.
 Native X500: 250 Hz IMU and control (4 ms). H743: 800 Hz observer grid

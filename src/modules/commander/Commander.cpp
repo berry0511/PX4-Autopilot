@@ -2315,11 +2315,11 @@ void Commander::landDetectorUpdate()
 				events::send(events::ID("commander_landing_detected"), events::Log::Info, "Landing detected");
 
 			} else if (was_landed && !_vehicle_land_detected.landed) {
-				mavlink_log_info(&_mavlink_log_pub, "Takeoff detected\t");
-				events::send(events::ID("commander_takeoff_detected"), events::Log::Info, "Takeoff detected");
-				_vehicle_status.takeoff_time = hrt_absolute_time();
+				// Preserve PX4's auto-disarm interlock even without a control-state report.
 				_have_taken_off_since_arming = true;
-				_home_position.setTakeoffTime(_vehicle_status.takeoff_time);
+#if !defined(CONFIG_ARCH_BOARD_PX4_SITL) || !defined(CONFIG_MODULES_KTY_CONTROL)
+				reportTakeoff(hrt_absolute_time());
+#endif
 			}
 
 			// automatically set or update home position
@@ -2336,6 +2336,32 @@ void Commander::landDetectorUpdate()
 			}
 		}
 	}
+
+#if defined(CONFIG_ARCH_BOARD_PX4_SITL) && defined(CONFIG_MODULES_KTY_CONTROL)
+	// A throttle ramp can clear landed before lift. Consume the MAX observation
+	// independently of the slower land detector; never use it to grant disarm.
+	if (isArmed() && !_vehicle_status.takeoff_time && !_vehicle_land_detected.landed) {
+		kty_flight_state_s state{};
+
+		if (_kty_flight_state_sub.update(&state) && state.airborne) {
+			const hrt_abstime now = hrt_absolute_time();
+
+			if (state.timestamp_sample > _vehicle_status.armed_time && state.timestamp_sample <= state.timestamp
+			    && state.timestamp <= now && now - state.timestamp_sample <= 50_ms) {
+				reportTakeoff(state.timestamp_sample);
+				_status_changed = true;
+			}
+		}
+	}
+#endif
+}
+
+void Commander::reportTakeoff(hrt_abstime sample)
+{
+	mavlink_log_info(&_mavlink_log_pub, "Takeoff detected\t");
+	events::send(events::ID("commander_takeoff_detected"), events::Log::Info, "Takeoff detected");
+	_vehicle_status.takeoff_time = sample;
+	_home_position.setTakeoffTime(sample);
 }
 
 void Commander::safetyButtonUpdate()
