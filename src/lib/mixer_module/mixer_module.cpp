@@ -135,12 +135,6 @@ void MixingOutput::initParamHandles(const uint8_t instance_start)
 void MixingOutput::printStatus() const
 {
 	PX4_INFO("Param prefix: %s", _param_prefix);
-#if defined(CONFIG_ARCH_BOARD_PX4_SITL) && defined(CONFIG_MODULES_KTY_CONTROL)
-	if (_kty_stop) {
-		PX4_INFO("Motor source: actuator_motors (normal outputs inhibited)");
-	}
-
-#endif
 	perf_print_counter(_control_latency_perf);
 
 	if (_wq_switched) {
@@ -273,10 +267,7 @@ bool MixingOutput::updateSubscriptions(bool allow_wq_switch)
 
 	cleanupFunctions();
 
-	FunctionProviderBase::Context context{_interface, _param_thr_mdl_fac.reference()};
-#if defined(CONFIG_ARCH_BOARD_PX4_SITL) && defined(CONFIG_MODULES_KTY_CONTROL)
-	context.kty_stop = _kty_stop;
-#endif
+	const FunctionProviderBase::Context context{_interface, _param_thr_mdl_fac.reference()};
 	int provider_indexes[MAX_ACTUATORS] {};
 	int next_provider = 0;
 	int subscription_callback_provider_index = INT_MAX;
@@ -451,12 +442,7 @@ bool MixingOutput::update()
 	}
 
 	if (_has_backup_schedule) {
-#if defined(CONFIG_ARCH_BOARD_MICOAIR_H743_V2) && defined(CONFIG_MODULES_KTY_CONTROL)
-		// Service the motor command expiry even if the KTY publisher dies.
-		_interface.ScheduleDelayed(5_ms);
-#else
 		_interface.ScheduleDelayed(50_ms);
-#endif
 	}
 
 	// check for actuator test
@@ -554,12 +540,6 @@ float MixingOutput::output_limit_calc_single(int i, float value) const
 	}
 
 	if (_reverse_output_mask & (1 << i)) {
-#if defined(CONFIG_ARCH_BOARD_MICOAIR_H743_V2) && defined(CONFIG_MODULES_KTY_CONTROL)
-		if (_function_assignment[i] >= OutputFunction::Motor1 && _function_assignment[i] <= OutputFunction::MotorMax) {
-			return _disarmed_value[i];
-		}
-
-#endif
 		value = -1.f * value;
 	}
 

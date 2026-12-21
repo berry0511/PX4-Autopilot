@@ -36,7 +36,6 @@
 #include "FunctionProviderBase.hpp"
 
 #include <uORB/topics/actuator_motors.h>
-#include <drivers/drv_hrt.h>
 
 /**
  * Functions: Motor1 ... MotorMax
@@ -51,9 +50,6 @@ public:
 
 	FunctionMotors(const Context &context) :
 		_topic(&context.work_item, ORB_ID(actuator_motors)),
-#if defined(CONFIG_ARCH_BOARD_PX4_SITL) && defined(CONFIG_MODULES_KTY_CONTROL)
-		_stop_only(context.kty_stop),
-#endif
 		_thrust_factor(context.thrust_factor)
 	{
 		for (int i = 0; i < actuator_motors_s::NUM_CONTROLS; ++i) {
@@ -66,59 +62,11 @@ public:
 	void update() override
 	{
 		if (_topic.update(&_data)) {
-#if defined(CONFIG_MODULES_KTY_CONTROL)
-			// Validate the actual Quad X input before thrust conversion. Invalidate
-			// the entire frame (including its sample stamp) on stop or bad data.
-			if (!validQuadFrame(_data, hrt_absolute_time())) {
-				_data.timestamp_sample = 0;
-				for (float &c : _data.control) { c = NAN; }
-
-				return;
-			}
-
-#endif
 			updateValues(_data.reversible_flags, _thrust_factor, _data.control, actuator_motors_s::NUM_CONTROLS);
 		}
-
-#if defined(CONFIG_MODULES_KTY_CONTROL)
-		// The output driver can keep scheduling after the publisher stops.
-		if (!_data.timestamp_sample || hrt_absolute_time() - _data.timestamp_sample > 10000) {
-			_data.timestamp_sample = 0;
-			for (float &c : _data.control) { c = NAN; }
-		}
-
-#endif
 	}
 
-#if defined(CONFIG_MODULES_KTY_CONTROL)
-	static bool validQuadFrame(const actuator_motors_s &frame, hrt_abstime now)
-	{
-		if (!frame.timestamp_sample || frame.timestamp_sample > frame.timestamp || frame.timestamp > now
-		    || frame.timestamp - frame.timestamp_sample > 2500 || now - frame.timestamp_sample > 10000
-		    || frame.reversible_flags) {
-			return false;
-		}
-
-		for (unsigned i = 0; i < 4; ++i) {
-			if (!(frame.control[i] >= 0.f && frame.control[i] <= 1.f)) {
-				return false;
-			}
-		}
-
-		return true;
-	}
-#endif
-
-	float value(OutputFunction func) override
-	{
-#if defined(CONFIG_ARCH_BOARD_PX4_SITL) && defined(CONFIG_MODULES_KTY_CONTROL)
-		if (_stop_only) {
-			return NAN;
-		}
-
-#endif
-		return _data.control[(int)func - (int)OutputFunction::Motor1];
-	}
+	float value(OutputFunction func) override { return _data.control[(int)func - (int)OutputFunction::Motor1]; }
 
 #if defined(CONFIG_DRIVERS_UAVCANNODE)
 	bool allowPrearmControl() const override { return true; }
@@ -175,9 +123,6 @@ public:
 
 private:
 	uORB::SubscriptionCallbackWorkItem _topic;
-#if defined(CONFIG_ARCH_BOARD_PX4_SITL) && defined(CONFIG_MODULES_KTY_CONTROL)
-	const bool _stop_only;
-#endif
 	actuator_motors_s _data{};
 	const float &_thrust_factor;
 };

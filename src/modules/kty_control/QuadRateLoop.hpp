@@ -10,11 +10,17 @@
 
 namespace kty
 {
-// Synchronous numerical replay only. Inputs are in the MAX reference domain.
+// Shared observer and control loop. Inputs are in the MAX reference domain.
 class QuadRateLoop
 {
 public:
+	struct Applied {
+		matrix::Vector3d realized{};
+		double collective{};
+	};
+
 	struct Sample {
+		Applied applied{};
 		uint64_t time_us{};
 		matrix::Vector3d gyro{};
 		matrix::Quatd tilt{}; // yaw removed, forward rotation for acceleration filtering
@@ -48,7 +54,12 @@ public:
 		double notch_hz[3][2]{}; // tracked centers; high bands may be bypassed
 		VerticalObserver::Estimate vertical{};
 		matrix::Vector3d request{}, filtered_acceleration{};
+		double throttle{};
+#ifdef KTY_PX4_ALLOCATION
+		Applied allocation{};
+#else
 		QuadAllocation allocation{};
+#endif
 		uint64_t allocation_time{};
 	};
 
@@ -149,6 +160,9 @@ private:
 			return invalidate();
 		}
 
+#ifdef KTY_PX4_ALLOCATION
+		_held = s.applied;
+#endif
 		const bool ground_idle = s.idle && !_flight.flags().airborne;
 
 		if (s.stopped || ground_idle) {
@@ -231,17 +245,25 @@ private:
 
 			_request = demand(target, frame.axes, _filtered, _scale);
 
+#ifdef KTY_PX4_ALLOCATION
+			frame.throttle = s.stopped || ground_idle ? 0. : fmin(100., target.throttle);
+			if (s.stopped || ground_idle) { _request.zero(); }
+			if (!_request.isAllFinite()) { return invalidate(); }
+#else
 			if (!s.observer_only && !QuadAllocation::solve(target.throttle, _hover, _request, _held, _spin)) {
 				return invalidate();
 			}
 
+#endif
 			if (s.stopped || (ground_idle && !s.observer_only)) {
 				_held = {};
 
+#ifndef KTY_PX4_ALLOCATION
 				if (ground_idle && !s.stopped) {
 					for (double &r : _held.rotor) { r = 10.; }
 				}
 
+#endif
 			} else if (_detect && !s.observer_only) {
 				const matrix::Vector3d rates{frame.axes[0].rate, frame.axes[1].rate, frame.axes[2].rate};
 
@@ -323,7 +345,11 @@ private:
 	RateSpectrum _spectra[3]{};
 	RateObserver _axes[3]{};
 	VerticalObserver _vertical{};
+#ifdef KTY_PX4_ALLOCATION
+	Applied _held{};
+#else
 	QuadAllocation _held{};
+#endif
 	matrix::Vector3d _previous{}, _delay{}, _filtered{}, _request{};
 	uint64_t _last{}, _stamp{};
 	double _scale{1.}, _hover{};

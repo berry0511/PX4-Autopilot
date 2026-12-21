@@ -1,7 +1,3 @@
-# The daemon and its startup shell must inherit the same profile. Never
-# overwrite an explicit diagnostic selection or turn an opt-out into FLIGHT.
-set(kty_x500_launch /bin/sh -c [=[[ -n "${PX4_KTY_X500_FLIGHT+x}${PX4_KTY_X500_STOP+x}${PX4_KTY_X500_SHADOW+x}${PX4_KTY_X500_BENCH+x}" ] || export PX4_KTY_X500_FLIGHT=1 && exec "$0"]=])
-
 # Keep the native model, bridge and world. Only adapt the two source rates
 # and physics step to the existing KTY 800 Hz test contract in the build tree.
 set(gz_source ${PX4_SOURCE_DIR}/Tools/simulation/gz)

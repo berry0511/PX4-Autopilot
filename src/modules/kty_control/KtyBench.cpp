@@ -1,6 +1,6 @@
 #include "BenchGrid.hpp"
 #include "MotorSession.hpp"
-#include "X500Shadow.hpp"
+#include "NativeAllocation.hpp"
 #include <uORB/topics/vehicle_thrust_setpoint.h>
 #include <uORB/topics/trajectory_setpoint.h>
 #include <uORB/topics/input_rc.h>
@@ -16,7 +16,7 @@
 #include <uORB/topics/vehicle_status.h>
 #include <uORB/topics/debug_array.h>
 
-// H743 Quad X. Commander owns arming. One RC session, rate loop and motor publisher across pilot modes.
+// H743 Quad X. Commander owns arming. One RC session, rate loop and setpoint publisher across pilot modes.
 class KtyBench final : public ModuleBase, public px4::ScheduledWorkItem
 {
 public:
@@ -60,7 +60,7 @@ public:
 		PX4_INFO("H743 Quad X; RC attitude/height/position output. ESO samples %u, status %u", unsigned(_count.load()), unsigned(_status.load()));
 		PX4_INFO("rejected tuples %u, timing %u", _rejected.load(), _timing.load());
 		PX4_INFO("vertical intent publish failures %u", _intent_errors.load());
-		PX4_INFO("motor frames %u, revocations %u", _frames.load(), _revoked.load());
+		PX4_INFO("setpoint pairs %u, revocations %u", _frames.load(), _revoked.load());
 		return PX4_OK;
 	}
 
@@ -132,14 +132,7 @@ private:
 
 		_driving = false;
 		_sent = 0;
-		actuator_motors_s off{};
-		off.timestamp = now;
-		for (float &c : off.control) { c = NAN; }
-
-		_motors.publish(off);
-		vehicle_thrust_setpoint_s zero{};
-		zero.timestamp = now;
-		_thrust.publish(zero);
+		_native.clear(now);
 		publishVerticalIntent(now, NAN);
 	}
 
@@ -165,14 +158,7 @@ private:
 			return;
 		}
 
-		actuator_motors_s frame{};
-		vehicle_thrust_setpoint_s thrust{};
-		thrust.timestamp = now;
-		thrust.timestamp_sample = sample;
-		thrust.xyz[2] = -static_cast<float>(_trace.allocation.collective * .01);
-
-		if (!kty::x500Shadow(_trace.allocation, sample, now, frame)
-		    || !_thrust.publish(thrust) || !_motors.publish(frame)) {
+		if (!_native.publish(_trace, now)) {
 			_session.revoke();
 			stop(now);
 			return;
@@ -240,7 +226,7 @@ private:
 
 		if (_params.update(&update) || !_checked) {
 			float timeout{};
-			_configured = quadConfigured() && param_get(param_find("COM_RC_LOSS_T"), &timeout) == PX4_OK
+			_configured = quadConfigured() && _native.configure() && param_get(param_find("COM_RC_LOSS_T"), &timeout) == PX4_OK
 				      && timeout > 0.f && timeout <= 1000.f;
 			_session.manual_timeout_us = _configured ? static_cast<uint64_t>(timeout * 1.e6f) : 0;
 			_checked = true;
@@ -478,6 +464,7 @@ private:
 		s.gyro = matrix::Vector3d{bin.angle(0), -bin.angle(1), -bin.angle(2)} * 800.;
 		const auto &dv = bin.velocity;
 		s.up_acceleration = (-800. * q.rotateVector(dv)(2) - 9.80665) * 100.;
+		_native.feedback(s);
 		if (!_modes.step(_mode, pilot, bin.pose.nav, s, yaw, _trace, true, _position_entry)) { return false; }
 
 		_count.fetch_add(1);
@@ -492,12 +479,11 @@ private:
 	bool _configured{}, _checked{};
 	uint8_t _source{};
 	uORB::Subscription _armed{ORB_ID(actuator_armed)};
-	uORB::Publication<actuator_motors_s> _motors{ORB_ID(actuator_motors)};
+	kty::NativeAllocation _native;
 	uORB::Publication<trajectory_setpoint_s> _trajectory{ORB_ID(trajectory_setpoint)};
 	px4::atomic<unsigned> _intent_errors{0};
 	uint64_t _intent_stamp{};
 	float _intent_down{};
-	uORB::Publication<vehicle_thrust_setpoint_s> _thrust{ORB_ID(vehicle_thrust_setpoint)};
 	px4::atomic<unsigned> _frames{0}, _revoked{0};
 	uint64_t _sent{}, _first_live{}, _watchdog{};
 	uint64_t _neutral_after{};

@@ -432,10 +432,8 @@ then
 	if param compare SYS_AUTOSTART 4001
 	then
 		set KTY_EST_ARGS -b
-		set KTY_CTRL_ARGS board
 		. ${R}etc/init.d/rc.kty_apps
 		unset KTY_EST_ARGS
-		unset KTY_CTRL_ARGS
 	fi
 fi
 if [ $KTY_STARTED != yes ]

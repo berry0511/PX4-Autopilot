@@ -122,12 +122,8 @@ if (gz-transport_FOUND)
 			get_filename_component("world_name" ${world} NAME_WE)
 
 			if(world_name STREQUAL "default")
-				set(launch)
-				if(model_name STREQUAL "x500")
-					set(launch ${kty_x500_launch})
-				endif()
 				add_custom_target(gz_${model_name}
-					COMMAND ${CMAKE_COMMAND} -E env PX4_SIM_MODEL=gz_${model_name} GZ_IP=127.0.0.1 ${launch} $<TARGET_FILE:px4>
+					COMMAND ${CMAKE_COMMAND} -E env PX4_SIM_MODEL=gz_${model_name} GZ_IP=127.0.0.1 $<TARGET_FILE:px4>
 					VERBATIM
 					WORKING_DIRECTORY ${SITL_WORKING_DIR}
 					USES_TERMINAL

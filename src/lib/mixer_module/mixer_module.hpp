@@ -189,21 +189,6 @@ public:
 	 */
 	float actualFailsafeValue(int index) const;
 
-#if defined(CONFIG_ARCH_BOARD_PX4_SITL) && defined(CONFIG_MODULES_KTY_CONTROL)
-	// Called synchronously by the ESC driver inside updateOutputs. Do not
-	// re-read uORB here: a newer publication might already be available.
-	bool ktyMotorSample(hrt_abstime &sample) const
-	{
-		return !_kty_stop && _max_num_outputs >= 4 && _functions[0]
-		       && _function_assignment[0] == OutputFunction::Motor1
-		       && _functions[0] == _functions[1] && _functions[0] == _functions[2] && _functions[0] == _functions[3]
-		       && _functions[0]->getLatestSampleTimestamp(sample);
-	}
-
-	// Bind before the first subscription allocation; never switch a running provider.
-	void bindKtyStop() { _kty_stop = true; }
-#endif
-
 	void setIgnoreLockdown(bool ignore_lockdown) { _ignore_lockdown = ignore_lockdown; }
 
 	/**
@@ -284,9 +269,6 @@ private:
 	unsigned _max_topic_update_interval_us{0}; ///< max topic update interval (0=unlimited)
 
 	bool _throttle_armed{false};
-#if defined(CONFIG_ARCH_BOARD_PX4_SITL) && defined(CONFIG_MODULES_KTY_CONTROL)
-	bool _kty_stop{false};
-#endif
 	bool _ignore_lockdown{false}; ///< if true, ignore the _armed.lockdown flag (for HIL outputs)
 
 	const SchedulingPolicy _scheduling_policy;

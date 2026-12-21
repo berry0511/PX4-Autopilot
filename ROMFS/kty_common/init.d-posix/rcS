@@ -22,13 +22,7 @@ set VEHICLE_TYPE none
 set LOGGER_ARGS ""
 set LOGGER_BUF 1000
 
-# Profiles are read in the PX4 daemon as well as this shell.
-case "${PX4_KTY_X500_STOP:-0}:${PX4_KTY_X500_FLIGHT:-0}:${PX4_KTY_X500_SHADOW:-0}:${PX4_KTY_X500_BENCH:-0}" in
-	1:0:0:0) KTY_EST_ARGS=-v; KTY_CTRL_ARGS=-o ;;
-	0:1:0:0) KTY_EST_ARGS=-v; KTY_CTRL_ARGS=-f ;;
-	0:0:1:0|0:0:0:1) KTY_EST_ARGS=-g; KTY_CTRL_ARGS=-x ;;
-	*) echo "ERROR [kty] missing or conflicting X500 profiles"; exit 1 ;;
-esac
+KTY_EST_ARGS=-v
 
 set PARAM_FILE parameters.bson
 set PARAM_BACKUP_FILE parameters_backup.bson

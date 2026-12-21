@@ -120,7 +120,7 @@ else()
 
 	set(dds_input_flags)
 	if(CONFIG_MODULES_KTY_CONTROL)
-		list(APPEND dds_input_flags --exclude-input actuator_motors)
+		list(APPEND dds_input_flags --exclude-input actuator_motors --exclude-input vehicle_thrust_setpoint --exclude-input vehicle_torque_setpoint)
 	endif()
 
 	add_custom_command(OUTPUT ${CMAKE_CURRENT_BINARY_DIR}/dds_topics.h

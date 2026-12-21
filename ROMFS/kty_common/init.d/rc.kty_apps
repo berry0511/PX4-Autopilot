@@ -6,17 +6,14 @@ if kty_estimator start $KTY_EST_ARGS
 then
 	if land_detector start multicopter
 	then
-		if [ "$KTY_CTRL_ARGS" = board ]
+		if control_allocator start
 		then
 			if kty_control start
 			then
 				set KTY_STARTED yes
 			fi
 		else
-			if kty_control start $KTY_CTRL_ARGS
-			then
-				set KTY_STARTED yes
-			fi
+			echo "ERROR [kty] control allocator startup failed"
 		fi
 	else
 		echo "ERROR [kty] land detector startup failed"

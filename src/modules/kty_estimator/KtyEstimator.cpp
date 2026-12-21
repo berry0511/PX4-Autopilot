@@ -66,15 +66,7 @@ public:
 		const bool vehicle = argc == 2 && strcmp(argv[1], "-v") == 0;
 
 		if (vehicle) {
-			const char *stop = std::getenv("PX4_KTY_X500_STOP");
 			const char *model = std::getenv("PX4_SIM_MODEL");
-
-			const char *flight = std::getenv("PX4_KTY_X500_FLIGHT");
-
-			if ((!stop || strcmp(stop, "1")) && (!flight || strcmp(flight, "1"))) {
-				return PX4_ERROR;
-			}
-
 			if (!model || strcmp(model, "gz_x500") != 0) {
 				PX4_ERR("vehicle probe requires gz_x500 profile");
 				return PX4_ERROR;
@@ -227,9 +219,7 @@ public:
 #elif defined(CONFIG_ARCH_BOARD_PX4_SITL)
 				if (output) {
 					instance->_output = new kty::NavigationOutput(vehicle);
-					const char *flight = std::getenv("PX4_KTY_X500_FLIGHT");
-					const char *stop = std::getenv("PX4_KTY_X500_STOP");
-					instance->_flight_profile = vehicle && flight && !strcmp(flight, "1") && !(stop && !strcmp(stop, "1"));
+					instance->_flight_profile = vehicle;
 
 					if (!instance->_output) {
 						delete instance;
