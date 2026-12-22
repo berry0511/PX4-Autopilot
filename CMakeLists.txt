@@ -419,6 +419,12 @@ endif()
 #=============================================================================
 # message, and airframe generation
 #
+# These sources publish both raw vectors from one measurement. Physical
+# IMUs may run on independent clocks and must not use exact pairing.
+if(PX4_CONFIG MATCHES "^(px4_sitl_kty|micoair_h743-v2_kty_(sih|hitl))$")
+	add_compile_definitions(KTY_SIM_IMU)
+endif()
+
 # VehicleIMU, estimator and control must use one cadence for the USB HIL target.
 if(PX4_CONFIG STREQUAL "micoair_h743-v2_kty_hitl")
 	if(NOT CONFIG_BOARD_ROMFSROOT STREQUAL "kty_common/hitl")

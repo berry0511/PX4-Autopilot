@@ -20,3 +20,12 @@
 仍须看 setpoints 是否增长。first_reject 记录会话准备或生效期间首次拒收，
 如 8 为 IMU 时序或队列异常，4 为手动输入异常，12 为时效异常。
 拒收不一定等于已撤销；另看 revocations 和飞控日志。不要混用旧固件或旧脚本。
+
+同一 HIL_SENSOR 的加速度、角速度必须配对后积分。原生 X500、SIH 和 HITL
+使用相同输入规则；物理传感器可以异步。先在未解锁状态下连续观察至少 90 秒：
+检查 same_end=1、gyro 和 accel 的 dt_us 一致、deadline 与 timing_errors 的增量、
+queue_gaps 和 ESO 的变化。same_end 是瞬时值，不代表每一帧；ESO 不增长或
+错误计数持续增加时不要解锁。kind 是首次拒收的类别，reject_us、gyro_end、
+accel_end 单位为飞控启动后微秒，gyro_dt、accel_dt 为积分长度。无新历史时
+输出的是上一次历史的端点，并非新样本。paired_diag=unavailable 表示未看到
+新版诊断字段。本次没有改变 8 ms 时间限制或增加控制权自动恢复。

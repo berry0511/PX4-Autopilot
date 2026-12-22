@@ -32,6 +32,19 @@ def integer(param):
     return struct.unpack("<i", struct.pack("<f", param.param_value))[0]
 
 
+def timing_detail(d):
+    if d[36] != 1.:
+        return "paired_diag=unavailable"
+    text = f"same_end={d[35]:g} deadline={d[18]:g}"
+    if not d[25]:
+        return text
+    kinds = {0: "other", 1: "input", 2: "continuity", 3: "coverage", 4: "deadline", 5: "queue"}
+    def us(i):
+        return int(d[i]) * 1000000 + int(d[i+1])
+    return (f"{text} kind={kinds.get(d[26], 'unknown')} reject_us={us(27)} "
+            f"gyro_end={us(29)} accel_end={us(31)} gyro_dt={d[33]:g} accel_dt={d[34]:g}")
+
+
 def speeds(msg):
     u = msg.controls[:4]
     if (msg.mode & (HIL | ARMED)) != HIL | ARMED or len(u) != 4 or not all(0 <= x <= 1 for x in u):
@@ -318,7 +331,7 @@ def run(port, world, model):
                     d = link.diag
                     print(f"KTY status={d[0]:g} ESO={d[1]:g} dt_us={d[2]:g} timing_errors={d[10]:g} "
                           f"queue_gaps={d[14]:g} setpoints={d[19]:g} revocations={d[20]:g} "
-                          f"ready={d[23]:g} session={d[24]:g} first_reject={d[25]:g}")
+                          f"ready={d[23]:g} session={d[24]:g} first_reject={d[25]:g} {timing_detail(d)}")
                 sensors.sent = link.motor_count = 0
                 report = now
     finally:

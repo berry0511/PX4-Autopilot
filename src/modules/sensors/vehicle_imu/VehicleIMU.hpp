@@ -34,6 +34,9 @@
 #pragma once
 
 #include <Integrator.hpp>
+#if defined(KTY_SIM_IMU)
+#include <lib/kty/ImuPair.hpp>
+#endif
 
 #include <lib/mathlib/math/Limits.hpp>
 #include <lib/mathlib/math/WelfordMean.hpp>
@@ -85,8 +88,8 @@ private:
 	bool Publish();
 	void Run() override;
 
-	bool UpdateAccel();
-	bool UpdateGyro();
+	bool UpdateAccel(const sensor_accel_s *paired = nullptr, bool anchor = false);
+	bool UpdateGyro(const sensor_gyro_s *paired = nullptr, bool anchor = false);
 
 	void UpdateIntegratorConfiguration();
 
@@ -134,6 +137,9 @@ private:
 	calibration::Accelerometer _accel_calibration{};
 	calibration::Gyroscope _gyro_calibration{};
 
+#if defined(KTY_SIM_IMU)
+	kty::ImuPair _sim_pair{};
+#endif
 	sensors::Integrator       _accel_integrator{};
 	sensors::IntegratorConing _gyro_integrator{};
 

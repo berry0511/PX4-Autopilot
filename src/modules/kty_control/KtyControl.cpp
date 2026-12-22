@@ -184,7 +184,7 @@ private:
 	void output(unsigned code, uint64_t now)
 	{
 		if ((code && !_session.keepPending(code, false)) || _trace.flight.crash || (_driving && now - _sent > 10000)) {
-			if (!_first_failure && _session.epoch) { _first_failure = code ? code : 13; }
+			if (_session.epoch) { recordFailure(code ? code : 13, false); }
 			_session.revoke();
 		}
 
@@ -284,6 +284,21 @@ private:
 		       && _session.canWait(now, v, armed, m);
 	}
 
+	// Capture before clearing the pending arm edge. A periodic diagnostic
+	// sample alone cannot reconstruct which two intervals failed.
+	void recordFailure(unsigned code, bool gap)
+	{
+		if (_first_failure) { return; }
+
+		_first_failure = code;
+		_failure_time = hrt_absolute_time();
+		_failure_kind = code == 8 ? (gap ? 5u : 1u + unsigned(_grid.fault())) : 0u;
+		_failure_gyro = _h.imu.timestamp_sample;
+		_failure_accel = _h.accel_end;
+		_failure_gdt = _h.imu.delta_angle_dt;
+		_failure_adt = _h.imu.delta_velocity_dt;
+	}
+
 	void Run() override
 	{
 		if (should_exit()) {
@@ -314,10 +329,11 @@ private:
 			const bool gap = _have_generation && generation != _generation + 1u;
 			_generation = generation;
 			_have_generation = true;
+			const bool eligible = _session.epoch || _session.ready;
 			code = gap ? 8 : process();
 
 			if (code) {
-				if (!_first_failure && (_session.epoch || _session.ready)) { _first_failure = code; }
+				if (eligible || _session.epoch || _session.ready) { recordFailure(code, gap); }
 				clear(_session.keepPending(code, gap));
 				_rejected.fetch_add(1);
 				if (code == 8) {
@@ -342,6 +358,7 @@ private:
 		if (code == 1) {
 			if (wake < _watchdog && canWaitForHistory()) { ScheduleAt(_watchdog); return; }
 
+			if (_session.epoch || _session.ready) { recordFailure(code, false); }
 			clear();
 		}
 
@@ -381,6 +398,22 @@ private:
 			d.data[23] = _session.ready ? 1.f : 0.f;
 			d.data[24] = _session.epoch ? 1.f : 0.f;
 			d.data[25] = float(_first_failure);
+
+			if (_first_failure) {
+				// Split whole seconds and microseconds: no float timestamp rounding.
+				d.data[26] = float(_failure_kind);
+				d.data[27] = float(_failure_time / 1000000);
+				d.data[28] = float(_failure_time % 1000000);
+				d.data[29] = float(_failure_gyro / 1000000);
+				d.data[30] = float(_failure_gyro % 1000000);
+				d.data[31] = float(_failure_accel / 1000000);
+				d.data[32] = float(_failure_accel % 1000000);
+				d.data[33] = float(_failure_gdt);
+				d.data[34] = float(_failure_adt);
+			}
+
+			d.data[35] = float(_h.accel_end == _h.imu.timestamp_sample && _h.imu.timestamp_sample != 0);
+			d.data[36] = 1.f; // paired IMU diagnostics present
 			d.data[0] = float(code);
 			d.data[1] = float(_count.load());
 			d.data[2] = float(_h.imu.delta_angle_dt);
@@ -608,7 +641,9 @@ private:
 	kty::MotorSession _session{};
 	Guidance _guidance{};
 	float _height{};
-	unsigned _first_failure{};
+	unsigned _first_failure{}, _failure_kind{};
+	uint64_t _failure_time{}, _failure_gyro{}, _failure_accel{};
+	uint32_t _failure_gdt{}, _failure_adt{};
 	uint8_t _nav_state{};
 	uint64_t _cancelled_arm{};
 	uORB::Subscription _cancel_sub{ORB_ID(kty_takeoff_cancel)};

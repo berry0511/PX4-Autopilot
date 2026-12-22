@@ -756,9 +756,9 @@ private:
 			// A continuous publication sequence cannot rule out raw sensor loss.
 			bool invalid_packet = packet.data_gap || !packet.accel_end || packet.accel_end > imu.timestamp
 					      || packet.accel_end < imu.delta_velocity_dt;
-#if defined(CONFIG_ARCH_BOARD_PX4_SITL)
-			// The native X500 delivers gyro and accel in one sample. Hardware is asynchronous.
-			invalid_packet |= packet.accel_end != imu.timestamp_sample;
+#if defined(KTY_SIM_IMU)
+			// Synthetic vectors share both endpoints. Physical clocks are independent.
+			invalid_packet |= packet.accel_end != imu.timestamp_sample || imu.delta_velocity_dt != imu.delta_angle_dt;
 #endif
 
 			if (invalid_packet) {
