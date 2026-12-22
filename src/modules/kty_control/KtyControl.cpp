@@ -425,24 +425,11 @@ private:
 
 		if (!_vehicle.copy(&v) || !_armed.copy(&armed)) { return 3; }
 		const bool automatic = kty::MotorSession::automatic(v.nav_state);
-		if (!automatic && (!_manual.copy(&m) || !m.valid || !_receiver.copy(&rc)
-		    || !(fabsf(m.roll) <= 1.f && fabsf(m.pitch) <= 1.f && fabsf(m.yaw) <= 1.f
-			 && fabsf(m.throttle) <= 1.f))) {
-			// No manual command. A disarmed standby can still receive an
-			// autonomous takeoff transaction without fabricating pilot input.
-			if (!armed.armed && !v.armed_time && v.arming_state == Status::ARMING_STATE_DISARMED) {
-				clear();
-				_session.observeGround(v, armed);
-				return 0;
-			}
-			return 4;
-		}
+		const bool have_input = automatic || (_manual.copy(&m) && m.valid && _receiver.copy(&rc)
+					&& fabsf(m.roll) <= 1.f && fabsf(m.pitch) <= 1.f && fabsf(m.yaw) <= 1.f
+					&& fabsf(m.throttle) <= 1.f);
 
 		const uint64_t now = hrt_absolute_time();
-		if (!armed.armed && v.arming_state == Status::ARMING_STATE_DISARMED) {
-			_session.observeGround(v, armed);
-			_first_failure = 0;
-		}
 
 		if (!stamp || stamp != l.timestamp_sample || stamp != imu.timestamp_sample
 		    || stamp > _h.timestamp || _h.timestamp > now || now - stamp > kty::ImuGrid::max_age
@@ -452,9 +439,6 @@ private:
 		if (imu.delta_angle_clipping || imu.delta_velocity_clipping || !l.heading_good_for_control) { return 9; }
 
 		if (!v.timestamp || v.timestamp > now || now - v.timestamp > 1500000) { return 3; }
-
-		if (!automatic && (!m.timestamp_sample || m.timestamp_sample > now
-		    || now - m.timestamp_sample >= _session.manual_timeout_us)) { return 4; }
 
 		_nav_state = v.nav_state;
 		const auto previous_mode = _mode;
@@ -507,6 +491,23 @@ private:
 		// Keep the previous counters current even for inactive axes.
 		_xy = l.xy_reset_counter;
 		_z = l.z_reset_counter;
+		// Record the sensor identity even on a cold start without an RC.
+		// A true device/reset change on the arm edge still invalidates standby.
+		const bool standby = !armed.armed && !v.armed_time && v.arming_state == Status::ARMING_STATE_DISARMED;
+		if (!have_input) {
+			clear();
+			if (!standby) { return 4; }
+		}
+
+		if (standby) {
+			_session.observeGround(v, armed);
+			_first_failure = 0;
+			if (!have_input) { return 0; }
+		}
+
+		if (!automatic && (!m.timestamp_sample || m.timestamp_sample > now
+		    || now - m.timestamp_sample >= _session.manual_timeout_us)) { return 4; }
+
 		matrix::Quatd q{a.q[0], a.q[1], a.q[2], a.q[3]};
 
 		if (!q.isAllFinite() || fabs(q.norm_squared() - 1.) > .001) { return 6; }
