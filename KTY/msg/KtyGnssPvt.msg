@@ -10,6 +10,7 @@ int32[3] velocity_ned_mm_s # [mm/s] north, east, down
 uint32 h_acc_mm            # [mm]
 uint32 v_acc_mm            # [mm]
 uint32 s_acc_mm_s          # [mm/s]
+uint16 pdop_raw         # AC62 PVT offset 76, 65535 if unavailable; ignore when !has_pvt
 uint8 fix_type
 uint8 flags
 uint8 num_sv

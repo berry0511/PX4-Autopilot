@@ -10,6 +10,7 @@ int main()
 	p.iTOW = 604799900;
 	p.fixType = 3;
 	p.numSV = 10;
+	p.pDOP = 147;
 	p.flags = 1;
 	p.vAcc = p.hAcc = 500;
 	p.sAcc = 120;
@@ -46,6 +47,8 @@ int main()
 	assert(fabs(g.altitude_msl_m - 123.456) < 1.e-8 && fabs(g.vel_d_m_s + 1.245) < 1.e-5);
 	kty_gnss_pvt_s raw{};
 	parser.observation(p, g.vel_ned_valid, raw);
+	assert(isnan(g.hdop) && isnan(g.vdop) && raw.pdop_raw == 147);
+	assert(fabsf(g.eph - .5f) < 1.e-6f && fabsf(g.epv - .5f) < 1.e-6f);
 	assert(raw.has_pvt && raw.fix_type == 3 && raw.flags == 1 && raw.velocity_ned_mm_s[2] == -1245);
 	assert(raw.altitude_msl_mm == 123456 && raw.itow_ms == 604799900);
 	assert(!parser.report(p, 101, g));
@@ -59,6 +62,7 @@ int main()
 	p.hAcc = UINT32_MAX;
 	assert(parser.report(p, 105, g) && !g.vel_ned_valid && g.fix_type == 0);
 	parser.observation(p, g.vel_ned_valid, raw);
+	assert(raw.pdop_raw == UINT16_MAX);
 	assert(raw.has_pvt && !raw.flags && !raw.fix_type);
 	parser = {};
 	parser.beginBatch(100);

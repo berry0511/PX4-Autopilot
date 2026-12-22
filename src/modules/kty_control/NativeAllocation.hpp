@@ -63,6 +63,8 @@ public:
 
 	NativeAllocation() : ModuleParams(nullptr), _rotors(this) {}
 
+	bool physicalModel() const { return _model.physical; }
+
 	bool changed()
 	{
 		ModuleParams::updateParams();
@@ -271,6 +273,8 @@ private:
 
 		if (fabsf(p[0]) + fabsf(p[1]) + fabsf(p[2]) <= 0.f) { return true; }
 
+		if (!QuadRateLoop::Dynamics::validInertia(p[0], p[1], p[2])) { return false; }
+
 		if (!(p[3] >= .004f && p[3] <= .5f && p[4] >= 0.f && p[4] <= .5f
 		      && p[5] >= 0.f && p[5] <= 1.f && p[6] >= 0.f && p[6] <= 1.f)) { return false; }
 
@@ -283,7 +287,6 @@ private:
 		// angular acceleration. FRD/FLU signs cancel on the diagonal.
 		// A common drive curve scales all four rotors at the hover point.
 		for (int axis = 0; axis < 3; ++axis) {
-			if (!(p[axis] > 0.f)) { return false; }
 			double moment = 0.;
 
 			for (int i = 0; i < 4; ++i) {

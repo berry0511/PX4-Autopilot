@@ -210,6 +210,7 @@ private:
 		now = hrt_absolute_time();
 
 		if (sample < _arm_time || sample > now || now - sample > kty::ImuGrid::max_age) {
+			++_commit_expired;
 			recordFailure(12, false);
 			stop(now);
 			return;
@@ -282,6 +283,13 @@ private:
 			// reports just because the stored next-boot profile changed.
 			if (!_checked) {
 				_configured = _native.configure();
+				if (!_configured) {
+					PX4_ERR("invalid allocation geometry or dynamics");
+				} else if (!_native.physicalModel()) {
+					PX4_WARN("reference dynamics: no airframe inertia");
+				} else {
+					PX4_INFO("physical dynamics configured");
+				}
 				_checked = true;
 				clear();
 			} else {
@@ -375,6 +383,8 @@ private:
 			d.data[37] = 1.f; // PX4 state, not a private arm session
 			_native.diagnostics(d.data);
 			d.data[51] = float(_pending_model);
+			d.data[55] = float(_history_bins);
+			d.data[56] = float(_commit_expired);
 			for (int i = 0; i < 3; ++i) { d.data[52 + i] = float(_trace.response(i)); }
 			for (int i = 0; i < 3; ++i) { d.data[44 + i] = float(_trace.effectiveness(i)); }
 
@@ -582,9 +592,13 @@ private:
 			_position_entry = stamp;
 		}
 
-		return _grid.push(imu, _h.accel_end, {q, nav}, now, [&](const kty::ImuGrid::Bin &bin) {
+		const unsigned result = _grid.push(imu, _h.accel_end, {q, nav}, now, [&](const kty::ImuGrid::Bin &bin) {
 			return observe(bin, pilot);
 		});
+
+		if (result || !_driving || !_running) { return result; }
+
+		return _grid.checkProgress(hrt_absolute_time(), _sent);
 	}
 
 	// The land detector sends transitions immediately and stable state at
@@ -605,7 +619,9 @@ private:
 		const double yaw = 2. * atan2(aligned(3), aligned(0));
 		kty::QuadRateLoop::Sample s{};
 		s.time_us = bin.end;
-		s.observer_only = _h.historical || hrt_elapsed_time(&bin.end) > kty::ImuGrid::max_age;
+		s.late_bin = bin.history_only || kty::ImuGrid::observerOnly(bin.end, hrt_absolute_time());
+		s.observer_only = s.late_bin || _h.historical;
+		if (s.observer_only) { ++_history_bins; }
 		s.stopped = !_running || bin.end < _arm_time;
 		s.tilt = matrix::Quatd{matrix::Euler<double>{0., 0., -yaw}} * aligned;
 		s.idle = _guidance == Guidance::Pilot && !s.stopped && Modes::idleStick(_mode == Modes::Mode::Stabilized, pilot.throttle);
@@ -653,6 +669,7 @@ private:
 	px4::atomic<unsigned> _zeros{0}, _zero_errors{0};
 	uint64_t _next_zero{};
 	uint64_t _sent{};
+	uint32_t _history_bins{}, _commit_expired{};
 	bool _driving{};
 	kty::ImuGrid _grid{};
 	uint64_t _position_entry{};

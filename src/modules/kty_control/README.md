@@ -43,6 +43,15 @@ A zero setpoint is not disarming. Do not assume loss of a setpoint stops
 motors. Control consumes measured intervals with exact adjacency, bounded grid coverage
 and fresh endpoints. Duration alone is not delivery age. Timing discontinuities
 re-anchor the grid without synthesizing missing bins or reusing old commands.
+Keep the raw pair and publication age limits at two observer periods.
+Allow one extra period only for the oldest fully covered history bin.
+Reserve 200 us within the publication window for computation; this is a
+scheduling budget, not a measured worst case. A late control slot waits for
+the next fresh bin, advances at most once and never bursts to catch up.
+While processing input, if the last published sample is three control periods
+plus the age limit behind, revoke via the timing fault path. This is NOT a
+watchdog on missing callbacks. Debug 743 indices 55/56 count observer-only
+bins and output timestamp rejections. Real scheduling needs bench validation.
 There is no separate KTY arm handshake, RC whitelist, 10 ms output timer or
 arm-cycle lockout. The current PX4 state and the current calculation determine
 publication. A rejected input is not a disarm request. A subsequent valid input

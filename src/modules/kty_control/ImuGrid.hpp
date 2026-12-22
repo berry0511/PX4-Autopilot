@@ -22,11 +22,36 @@ public:
 		uint64_t end{};
 		matrix::Vector3d angle{}, velocity{};
 		Pose pose{};
+		bool history_only{};
 	};
 
 	enum class Fault { Input, Continuity, Coverage, Deadline };
 	Fault fault() const { return _fault; } // Only meaningful on code 8.
 	void clear() { _start = 0; }
+
+	// Reserve execution time *inside* the hard publication deadline. Not
+	// a guarantee: output() independently checks the clock after computing.
+	static constexpr unsigned commit_budget = 200;
+	static_assert(commit_budget < max_age, "positive control window");
+	static bool observerOnly(uint64_t end, uint64_t now)
+	{
+		return end > now || now - end > max_age - commit_budget;
+	}
+
+	// Bound consecutive skipped slots by the last actual publication,
+	// never an internal candidate. Route outages through timing reanchor,
+	// not an algorithm error that would reset the flight phase.
+	unsigned checkProgress(uint64_t now, uint64_t sent)
+	{
+		constexpr uint64_t span = period * Timing::control_divisor;
+
+		if (sent && now >= sent && now - sent >= 3 * span + max_age) {
+			_fault = Fault::Deadline;
+			return fail(8);
+		}
+
+		return 0;
+	}
 
 	// The first pose anchors interpolation. Discard partial coverage on either
 	// side of this new epoch, including any data preceding a mode/reset edge.
@@ -72,14 +97,16 @@ public:
 		_gyro = g;
 		_accel = a;
 
-		// One older, completely covered bin may advance internal history
-		// only if this same batch ends with a fresh bin. No hold or output.
+		// Sensor clocks are asynchronous. A complete bin may trail fresh
+		// endpoints by a fraction of a period, even as the only bin in
+		// this batch. Keep the original oldest-bin limit; only the observer
+		// can consume that history. The control loop bounds missed slots.
 		const uint64_t covered = g < a ? g : a;
 		const unsigned due = covered > _start ? (covered - _start) / period : 0;
 
 		_fault = Fault::Deadline;
 
-		if (due && (now - (_start + due * period) > max_age || now - (_start + period) > max_age + period)) {
+		if (due && now - (_start + period) > max_age + period) {
 			return fail(8);
 		}
 
@@ -89,6 +116,8 @@ public:
 			auto &bin = _bins[_index];
 
 			if (bin.end != _start + period) { return fail(8); }
+
+			bin.history_only = now - bin.end > max_age;
 
 			if (!consume(bin)) { return fail(7); }
 

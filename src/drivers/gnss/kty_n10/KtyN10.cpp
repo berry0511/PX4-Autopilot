@@ -9,6 +9,7 @@
 #include <px4_platform_common/module.h>
 #include <uORB/Publication.hpp>
 #include <uORB/PublicationMulti.hpp>
+#include <uORB/topics/debug_key_value.h>
 #include <uORB/topics/gps_dump.h>
 #include <uORB/topics/kty_gnss_pvt.h>
 #include <uORB/topics/sensor_gps.h>
@@ -134,6 +135,17 @@ private:
 		_id.devid_s.devtype = DRV_GPS_DEVTYPE_N10;
 	}
 
+	// GPS_RAW_INT has no pDOP field. Keep the receiver integer separate
+	// from horizontal/vertical DOP and the metre-valued uncertainties.
+	void publishDop(uint64_t now, uint16_t raw)
+	{
+		debug_key_value_s value{};
+		value.timestamp = now;
+		memcpy(value.key, "PDOP_RAW", sizeof("PDOP_RAW"));
+		value.value = raw == UINT16_MAX ? NAN : float(raw);
+		_dop.publish(value);
+	}
+
 	void report(const N10Pvt &p)
 	{
 		const uint64_t now = hrt_absolute_time();
@@ -151,6 +163,7 @@ private:
 		N10Parser::observation(p, gps.vel_ned_valid, raw);
 		_pvt.publish(raw);
 		_gps.publish(gps);
+		publishDop(now, raw.pdop_raw);
 	}
 
 	void endSession(uint64_t now)
@@ -160,7 +173,9 @@ private:
 			end.timestamp = now;
 			end.receiver_epoch = _epoch;
 			end.device_id = _id.devid;
+			end.pdop_raw = UINT16_MAX;
 			_pvt.publish(end);
+			publishDop(now, end.pdop_raw);
 		}
 
 		_epoch = 0;
@@ -183,6 +198,7 @@ private:
 	device::Serial _uart;
 	device::Device::DeviceId _id{};
 	N10Parser _parser{};
+	uORB::Publication<debug_key_value_s> _dop{ORB_ID(debug_key_value)};
 	uint64_t _epoch{};
 	gps_dump_s _chunk{};
 	uORB::Publication<gps_dump_s> _dump{ORB_ID(gps_dump)};

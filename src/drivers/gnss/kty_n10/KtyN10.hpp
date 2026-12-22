@@ -122,6 +122,7 @@ public:
 		raw.h_acc_mm = p.hAcc;
 		raw.v_acc_mm = p.vAcc;
 		raw.s_acc_mm_s = p.sAcc;
+		raw.pdop_raw = valid && p.pDOP ? p.pDOP : UINT16_MAX;
 		raw.fix_type = valid ? p.fixType : 0;
 		raw.flags = valid ? p.flags : 0;
 		raw.num_sv = p.numSV;

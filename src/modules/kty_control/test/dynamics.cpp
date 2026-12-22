@@ -9,6 +9,14 @@ using Time = kty::Timing;
 
 int main()
 {
+	using Dynamics = Loop::Dynamics;
+	assert(Dynamics::validInertia(.024, .024, .044));
+	assert(Dynamics::validInertia(.03, .02, .05));
+	assert(!Dynamics::validInertia(.03, 0., .05));
+	assert(!Dynamics::validInertia(.01, .01, .05));
+	assert(!Dynamics::validInertia(NAN, .012, .015));
+	puts("PASS inertia consistency: physical, planar, partial, impossible, invalid");
+
 	using Modes = kty::PilotModes;
 	kty::HorizontalControl::Input stick{};
 	Modes::velocityIntent(stick, M_PI_2, Modes::stick(.29), 0.);

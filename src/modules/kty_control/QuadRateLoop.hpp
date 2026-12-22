@@ -24,6 +24,14 @@ public:
 		double tau{.07f}, idle{}, quadratic{}, inverse{};
 		bool physical{};
 
+		// Principal moments of a real body satisfy all three triangle
+		// inequalities. Do not infer inertia from arm spacing or mass.
+		static bool validInertia(double x, double y, double z)
+		{
+			return x > 0. && y > 0. && z > 0. && std::isfinite(x + y + z)
+			       && x <= (y + z) * 1.000001 && y <= (x + z) * 1.000001 && z <= (x + y) * 1.000001;
+		}
+
 		// Differentiate the plant after FunctionMotors' inverse curve
 		// and the driver's minimum-to-maximum affine map.
 		double slope(double collective) const
@@ -119,6 +127,7 @@ public:
 		bool free_flight{}; // fresh platform contact report; learning only
 		bool idle{}; // equal motor minimum, no attitude torque
 		bool observer_only{}; // catch-up bin; keep previously applied command
+		bool late_bin{}; // wait for a fresh bin instead of losing a whole control period
 		bool stopped{}; // actual output inhibited; do not feed fictitious thrust to ESO
 	};
 
@@ -381,7 +390,9 @@ private:
 		effective.gain = _model.gain.emult(ratio);
 		frame.effectiveness = effective.gain * _scale;
 
-		if (controlDue()) {
+		// A late control slot advances the observers only. Do not run the
+		// ramp, latch a new request or catch up by two steps on recovery.
+		if (controlDue() && (!s.observer_only || s.stopped)) {
 			if (horizontal && !_horizontal.advance(*horizontal, airborne, angles->yaw, _tracker.yawRate(),
 							      _horizontal_output, _tracker.remainingTilt())) {
 				return invalidate();
@@ -486,7 +497,11 @@ private:
 		static_cast<Command &>(frame) = _command;
 		frame.filtered_acceleration = _filtered;
 		out = frame;
-		_phase = (_phase + 1) % Timing::control_divisor;
+		// A missed deadline never banks work: at most one step on the
+		// next fresh bin, followed by a full control interval.
+		if (!(s.late_bin && s.observer_only && !s.stopped && controlDue())) {
+			_phase = (_phase + 1) % Timing::control_divisor;
+		}
 		_last = s.time_us;
 		return true;
 	}

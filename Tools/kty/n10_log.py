@@ -64,6 +64,10 @@ def inspect(path):
             else:
                 item["receiver_end_markers"] = sum(not d["has_pvt"][i] for i in ii)
                 item["epochs"] = len({int(d["receiver_epoch"][i]) for i in ii})
+                if "pdop_raw" in d:
+                    pdop = [int(d["pdop_raw"][i]) for i in ii if d["has_pvt"][i]
+                            and d["fix_type"][i] == 3 and 0 < d["pdop_raw"][i] < 65535]
+                    item["pdop_raw_range"] = [min(pdop), max(pdop)] if pdop else None
         elif name == "vehicle_local_position":
             for key in ("xy_valid", "z_valid", "heading_good_for_control"):
                 item[key] = int(sum(d[key]))

@@ -72,7 +72,7 @@ static void check_latency(bool nearest, unsigned latency)
 	Imu imu{};
 	constexpr uint64_t origin = 100000000000ULL;
 	uint64_t prev = origin;
-	unsigned count = 0, late = 0;
+	unsigned count = 0, late = 0, historical = 0;
 	uint64_t first = 0, last = 0;
 
 	for (unsigned i = 1; i <= 53370; ++i) {
@@ -86,6 +86,9 @@ static void check_latency(bool nearest, unsigned latency)
 		const unsigned before = count;
 		const auto code = grid.push(imu, a, pose, now, [&](const Grid::Bin &bin) {
 			assert(bin.end <= std::min(g, a));
+			assert(bin.history_only == (now - bin.end > Grid::max_age));
+			assert(now - bin.end <= Grid::max_age + Grid::period);
+			if (bin.history_only) { ++historical; }
 			if (!first) { first = bin.end; }
 			if (nearest && latency <= 600 && last) { assert(bin.end == last + Grid::period); }
 			last = bin.end;
@@ -98,7 +101,7 @@ static void check_latency(bool nearest, unsigned latency)
 			++late;
 
 		} else if (count != before) {
-			assert(now - last <= Grid::max_age);
+			assert(now - last <= Grid::max_age + Grid::period);
 		}
 	}
 
@@ -106,10 +109,10 @@ static void check_latency(bool nearest, unsigned latency)
 		assert(!late && count > 63990 && last - first == (count - 1) * Grid::period);
 
 	} else {
-		assert(late > 0);
+		assert(!late && historical > 0 && count > 63990 && last - first == (count - 1) * Grid::period);
 	}
 
-	printf("PASS nearest=%d delay=%u inputs=53370 bins=%u deadline_rejects=%u\n", int(nearest), latency, count, late);
+	printf("PASS nearest=%d delay=%u inputs=53370 bins=%u deadline_rejects=%u observer_only=%u\n", int(nearest), latency, count, late, historical);
 }
 
 // First valid XY coincides with an Altitude -> Position request. Never
