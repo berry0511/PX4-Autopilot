@@ -75,6 +75,8 @@ int main()
 	for (auto next : {Guidance::Takeoff, Guidance::Land}) {
 		modes.clear();
 		s.applied = {};
+		s.gyro(0) = .15;
+		s.tilt = matrix::Quatd{matrix::Euler<double>{.12, 0., 0.}};
 		nav.xy = false;
 		for (unsigned i = 0; i < T::control_divisor; ++i) {
 			step(Mode::Altitude, next == Guidance::Land ? Guidance::Descend : Guidance::VerticalHold);

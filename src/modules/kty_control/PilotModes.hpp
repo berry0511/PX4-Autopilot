@@ -159,6 +159,14 @@ public:
 		// detector or integrator. Latch changes only on a control tick.
 		const bool due = _loop.controlDue() && !s.observer_only && !s.stopped;
 
+		// Navigation recovery is not another takeoff request. Resolve a
+		// ground interruption exactly like a cancelled ramp, including the
+		// torque on a tilted vehicle and the next observer-only tick.
+		if (guidance == Guidance::Takeoff && !_loop.airborne()
+		    && (_guidance == Guidance::VerticalHold || _guidance == Guidance::Descend || _guidance == Guidance::Cancel)) {
+			guidance = Guidance::Cancel;
+		}
+
 		if (guidance == Guidance::VerticalHold || guidance == Guidance::Descend) {
 			if (mode != Mode::Altitude) { return false; }
 

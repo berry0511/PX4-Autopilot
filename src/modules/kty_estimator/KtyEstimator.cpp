@@ -1452,7 +1452,10 @@ private:
 						     ? _fields.slots[id].sample.timestamp_sample : 0;
 #if defined(CONFIG_ARCH_BOARD_MICOAIR_H743_V2)
 				const uint64_t accel_end = _accel_end;
-				const bool backlog = _imu.updated();
+				// A second queued sample does not make a fresh H743
+				// control tick historical. At 800/400 Hz the next tick
+				// can be observation only. Keep the paired age limit.
+				constexpr bool backlog = false;
 #else
 				const uint64_t accel_end = sample;
 				const bool backlog = _backlog || _imu.updated();
