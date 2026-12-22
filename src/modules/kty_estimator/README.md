@@ -7,6 +7,24 @@ estimator-dependent relative and GNSS barometer autocalibration paths are not
 built for KTY, regardless of SENS_BAR_AUTOCAL. Native sensor voting and stored
 sensor calibrations remain; verify their provenance before bench use.
 
+### Vehicle cold start: magnetic heading
+
+MAX scans once; a negative seed on slot 0 cannot be promoted by merely
+selecting that slot again. KTY defers that scan before its first vehicle
+output. Require verified cold disarmed status and fresh, nonvertical,
+calibrated and tracked field within the same 0.30–0.90 G seed interval.
+After a failed check require one second of advancing samples on the same
+slot, device and calibration, within 10 degrees of the recovered vector
+in the gyro-stabilized frame. An interrupted window starts over. A failure
+after seeding but before first output discards the unpublished epoch.
+Acquisition still requires ordinary heading selection, positive health,
+and a fresh nonhistorical aid. No score write, fallback, change to MAX
+tracking after first output, or change to Commander arming checks.
+This pre-scan window is a KTY adaptation, not MAX motion-assisted yaw.
+Check kty_estimator status for the last startup reason, measured/filtered
+mG, slot, startup health and discarded epochs. These are not live heading
+certification. Persistent low field is not a software-recoverable condition.
+
 H743-v2 multicopter
 bench startup invokes -b, publishing KTY navigation with fresh magnetic aid.
 H743 -b uses the existing NavigationCycle, calibrated vehicle_air_data,

@@ -39,6 +39,7 @@
 #include <px4_platform_common/px4_work_queue/ScheduledWorkItem.hpp>
 #include <uORB/SubscriptionCallback.hpp>
 #include <lib/perf/perf_counter.h>
+#include <systemlib/mavlink_log.h>
 
 class KtyEstimator final : public ModuleBase, public px4::ScheduledWorkItem
 {
@@ -278,6 +279,9 @@ public:
 #else
 		PX4_INFO("vehicle navigation: %s", _output ? "enabled" : "disabled");
 #endif
+		PX4_INFO("mag startup: %s; raw/filtered %d/%d mG, seed slot %d, health %d, retries %u",
+			 magReason(_mag_reason.load()), _mag_raw.load(), _mag_filtered.load(), _mag_initial.load(),
+			 _mag_health.load(), _mag_retries.load());
 		PX4_INFO("TD4 base %.3f", (double)_gain);
 		PX4_INFO("gyro history: %s", _history ? "enabled" : "off");
 
@@ -326,6 +330,53 @@ private:
 	uint64_t _accel_end{};
 	static constexpr bool buffered() { return true; }
 #endif
+
+	using Startup = kty::MagneticInputs::Startup;
+	Startup _mag_start{};
+	uORB::Subscription _boot_status_sub{ORB_ID(vehicle_status)};
+	vehicle_status_s _boot_status{};
+	orb_advert_t _mag_log{};
+	px4::atomic<int> _mag_reason{-1}, _mag_raw{0}, _mag_filtered{0}, _mag_initial{-1}, _mag_health{-100};
+	px4::atomic<unsigned> _mag_retries{0};
+	bool _mag_warned{};
+
+	static const char *magReason(int value)
+	{
+		switch (value) {
+		case Startup::Ready: return "tracking";
+		case Startup::NoField: return "missing/stale field";
+		case Startup::Strength: return "outside 300-900 mG";
+		case Startup::Authority: return "need cold disarmed state";
+		case Startup::Changed: return "unstable input";
+		case Startup::Settling: return "qualifying field";
+		case Startup::Tilt: return "waiting for tilt";
+		default: return "not scanned";
+		}
+	}
+
+	bool coldStart() const { return _output && _output->vehicle_enabled && !_output->a.timestamp; }
+
+	bool readyForScan(const matrix::Quatd &integral, bool tilt)
+	{
+		const auto reason = _mag_start.check(_fields.slots, _alignment, integral, hrt_absolute_time(), _boot_status, tilt);
+		_mag_reason.store(reason);
+		const auto milliGauss = [](double v) { return v >= 0. && v < 1000. ? static_cast<int>(v * 1000. + .5) : -1; };
+		_mag_raw.store(milliGauss(_mag_start.raw));
+		_mag_filtered.store(milliGauss(_mag_start.filtered));
+
+		if (reason == Startup::Ready) {
+			return true;
+		}
+
+		// A field can fail after seeding but before first aid. Discard the
+		// entire unpublished prediction epoch, not just its heading score.
+		if (_frames.initial_scan_done) {
+			_restart = true;
+			_mag_retries.fetch_add(1);
+		}
+
+		return false;
+	}
 
 	// Heading comes from calibrated magnetic inputs only.
 	void trackHeading([[maybe_unused]] uint64_t sample, double dt)
@@ -659,6 +710,17 @@ private:
 		}
 
 		ScheduleDelayed(50000);
+
+		if (coldStart()) {
+			_boot_status_sub.update(&_boot_status);
+			const int reason = _mag_reason.load();
+
+			if (!_mag_warned && (reason == Startup::Strength || reason == Startup::NoField)) {
+				_mag_warned = true;
+				mavlink_log_warning(&_mag_log, "KTY mag: %s (%d/%d mG)", magReason(reason), _mag_raw.load(), _mag_filtered.load());
+			}
+		}
+
 #if defined(CONFIG_ARCH_BOARD_PX4_SITL) || defined(CONFIG_ARCH_BOARD_MICOAIR_H743_V2)
 		if (buffered()) {
 			for (unsigned i = 0; i < kty_imu_s::ORB_QUEUE_LENGTH && _imu.updated(); ++i) {
@@ -829,6 +891,10 @@ private:
 
 #endif
 			perf_count(_epochs);
+			if (_mag_start.first && coldStart()) {
+				_mag_start.wait(Startup::Changed);
+			}
+
 			_frames = {};
 
 			if (_history) {
@@ -1350,11 +1416,20 @@ private:
 		bool covered{};
 		const bool tilt_valid = ratio > 0.9 && ratio < 1.1;
 
+		if (coldStart() && !readyForScan(integral, tilt_valid)) {
+			return;
+		}
+
 		// MAX calls MS_AttitudeHeading before selecting the position correction.
 		// Consume this tick's heading, but project heading inputs with the prior tilt.
 		if (tilt_valid) {
 			trackHeading(sample, imu.delta_angle_dt * 1.e-6);
 			_slot.store(_frames.selection.selected);
+
+			if (coldStart()) {
+				_mag_initial.store(_frames.initial);
+				_mag_health.store(static_cast<int>(_frames.health));
+			}
 		}
 
 		if (_mid) {

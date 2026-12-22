@@ -1,0 +1,84 @@
+#include "../MagneticInputs.hpp"
+#include <cassert>
+#include <cstdio>
+
+int main()
+{
+	using Start = kty::MagneticInputs::Startup;
+	using Frames = kty::HeadingFrames;
+	assert(Frames::seedStrength(.3) && Frames::seedStrength(.9));
+	assert(!Frames::seedStrength(.299999) && !Frames::seedStrength(.900001));
+	assert(!Frames::seedStrength(NAN) && !Frames::seedStrength(INFINITY));
+
+	Start gate;
+	kty::MagneticInputs fields;
+	auto &slot = fields.slots[0];
+	auto &m = slot.sample;
+	vehicle_status_s status{};
+	status.arming_state = vehicle_status_s::ARMING_STATE_DISARMED;
+	uint64_t now = 2000000;
+	auto check = [&]() { return gate.check(fields.slots, {}, {}, now, status, true); };
+	auto step = [&](float x, float y = 0.f) {
+		now += 20000;
+		m.timestamp_sample = status.timestamp = now;
+		m.device_id = 123;
+		m.magnetometer_ga[0] = x;
+		m.magnetometer_ga[1] = y;
+		slot.tracker.value = matrix::Vector3d{x, y, 0.};
+		return check();
+	};
+	assert(check() == Start::NoField);
+	gate = {};
+	assert(step(.35f) == Start::Ready);
+	assert(step(.27f) == Start::Strength);
+	assert(step(.95f) == Start::Strength);
+	assert(step(.35f) == Start::Settling);
+
+	for (int i = 0; i < 800; ++i) {
+		assert(check() == Start::Settling);
+	}
+
+	assert(step(0.f, .35f) == Start::Changed);
+	assert(step(.35f) == Start::Settling);
+	m.device_id++;
+	assert(check() == Start::Changed);
+	assert(step(.35f) == Start::Settling);
+	m.calibration_count++;
+	assert(check() == Start::Changed);
+	assert(step(.35f) == Start::Settling);
+	m.timestamp_sample--;
+	assert(check() == Start::Changed);
+	m.timestamp_sample = now + 1;
+	assert(check() == Start::NoField);
+	m.timestamp_sample = now - 250001;
+	assert(check() == Start::NoField);
+	m.timestamp_sample = now;
+	status.timestamp = 0;
+	assert(check() == Start::Authority);
+	status.timestamp = now - 1000001;
+	assert(check() == Start::Authority);
+	status.timestamp = now + 1;
+	assert(check() == Start::Authority);
+	status.timestamp = now;
+	slot.tracker.value(0) = .27;
+	assert(check() == Start::Strength);
+	assert(step(.35f) == Start::Settling);
+	assert(step(.27f) == Start::Strength);
+
+	for (int i = 0; i < 50; ++i) {
+		assert(step(.35f) == Start::Settling);
+	}
+
+	assert(step(.35f) == Start::Ready);
+	assert(step(.28f) == Start::Strength);
+	assert(step(.35f) == Start::Settling);
+	assert(gate.check(fields.slots, {}, {}, now, status, false) == Start::Tilt);
+	status.arming_state = vehicle_status_s::ARMING_STATE_ARMED;
+	assert(step(.35f) == Start::Authority);
+	status.arming_state = vehicle_status_s::ARMING_STATE_DISARMED;
+	assert(step(.35f) == Start::Authority);
+	gate = {};
+	status.latest_disarming_reason = 1;
+	assert(step(.35f) == Start::Authority);
+	puts("PASS seed boundaries, absent, stale, future, duplicate, reversal, field, dwell, identity, direction, tilt and arming");
+}

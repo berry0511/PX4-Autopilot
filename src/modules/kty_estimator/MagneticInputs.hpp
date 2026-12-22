@@ -1,6 +1,7 @@
 #pragma once
 
-#include "TrackingDifferentiator.hpp"
+#include "HeadingFrames.hpp"
+#include <uORB/topics/vehicle_status.h>
 #include <uORB/topics/vehicle_magnetometer.h>
 
 namespace kty
@@ -54,6 +55,91 @@ struct MagneticInputs {
 			if (!tracker.update(field, dt, gain)) {
 				*this = {};
 			}
+		}
+	};
+
+	// KTY cold start only. Never promote a score or re-align a published solution.
+	// MAX scans once, so defer a bad scan instead of latching a failed seed.
+	struct Startup {
+		enum Reason { Ready, NoField, Strength, Authority, Changed, Settling, Tilt };
+		bool waiting{}, armed_once{};
+		uint64_t first{}, last{};
+		uint32_t device{};
+		int index{-1};
+		uint8_t calibration{};
+		matrix::Vector3d direction{};
+		double raw{}, filtered{};
+
+		Reason wait(Reason reason)
+		{
+			waiting = true;
+			first = last = 0;
+			return reason;
+		}
+
+		Reason check(const Slot (&slots)[3], const matrix::Quatd &alignment, const matrix::Quatd &integral,
+			     uint64_t now, const vehicle_status_s &status, bool tilt)
+		{
+			raw = filtered = 0.;
+			armed_once |= status.arming_state == vehicle_status_s::ARMING_STATE_ARMED || status.armed_time
+				      || status.latest_arming_reason || status.latest_disarming_reason;
+
+			if (!tilt) {
+				return wait(Tilt);
+			}
+
+			int i = 0;
+			while (i < 3 && !slots[i].sample.timestamp_sample) {
+				++i;
+			}
+
+			if (i == 3) {
+				return wait(NoField);
+			}
+
+			const auto &s = slots[i].sample;
+			const auto stamp = s.timestamp_sample;
+			const auto field = alignment.rotateVector(slots[i].tracker.value);
+			const auto &v = s.magnetometer_ga;
+			const auto input = alignment.rotateVector(integral.rotateVector(matrix::Vector3d{v[0], v[1], v[2]}));
+			raw = input.norm();
+			filtered = field.norm();
+
+			if (!s.device_id || stamp > now || now - stamp > 250000 || !(hypot(field(0), field(1)) > 1.e-6)
+			    || !(hypot(input(0), input(1)) > 1.e-6)) {
+				return wait(NoField);
+			}
+
+			if (!HeadingFrames::seedStrength(raw) || !HeadingFrames::seedStrength(filtered)) {
+				return wait(Strength);
+			}
+
+			if (armed_once || status.arming_state != vehicle_status_s::ARMING_STATE_DISARMED
+			    || !status.timestamp || status.timestamp > now || now - status.timestamp > 1000000) {
+				return wait(Authority);
+			}
+
+			if (last && (device != s.device_id || calibration != s.calibration_count || index != i
+				     || stamp < last || stamp - last > 250000)) {
+				return wait(Changed);
+			}
+
+			if (!first) {
+				first = stamp;
+				device = s.device_id;
+				calibration = s.calibration_count;
+				index = i;
+				direction = input / raw;
+			}
+
+			// Duplicates never advance the dwell. In the gyro-relative frame a
+			// recovered field must stay within 10 degrees of the first direction.
+			if (waiting && (direction.dot(input) < .984807753 * raw || direction.dot(field) < .984807753 * filtered)) {
+				return wait(Changed);
+			}
+
+			last = stamp;
+			return waiting && stamp - first < 1000000 ? Settling : Ready;
 		}
 	};
 
