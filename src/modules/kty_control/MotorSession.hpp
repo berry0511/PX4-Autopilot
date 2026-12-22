@@ -43,7 +43,7 @@ struct MotorSession {
 		const bool assisted = v.nav_state == vehicle_status_s::NAVIGATION_STATE_ALTCTL
 				      || v.nav_state == vehicle_status_s::NAVIGATION_STATE_POSCTL;
 		const bool neutral = safe(v, m);
-#if defined(KTY_H743_SIH)
+#if defined(KTY_H743_SIH) || defined(KTY_H743_HITL)
 		constexpr auto expected_hil = vehicle_status_s::HIL_STATE_ON;
 #else
 		constexpr auto expected_hil = vehicle_status_s::HIL_STATE_OFF;

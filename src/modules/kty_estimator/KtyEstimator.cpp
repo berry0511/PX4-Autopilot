@@ -12,7 +12,7 @@
 #include <uORB/topics/vehicle_air_data.h>
 #endif
 #include <uORB/topics/kty_imu.h>
-#if defined(CONFIG_ARCH_BOARD_PX4_SITL) || defined(KTY_H743_SIH)
+#if defined(CONFIG_ARCH_BOARD_PX4_SITL) || defined(KTY_H743_SIH) || defined(KTY_H743_HITL)
 #if defined(KTY_SITL_RECEIPTS)
 #include <uORB/topics/kty_estimator_receipt.h>
 #endif
@@ -138,8 +138,8 @@ public:
 					return PX4_ERROR;
 				}
 
-#if defined(CONFIG_ARCH_BOARD_PX4_SITL) || defined(KTY_H743_SIH)
-#if defined(KTY_H743_SIH)
+#if defined(CONFIG_ARCH_BOARD_PX4_SITL) || defined(KTY_H743_SIH) || defined(KTY_H743_HITL)
+#if defined(KTY_H743_SIH) || defined(KTY_H743_HITL)
 				if (output) {
 #else
 				if (gazebo) {
@@ -151,7 +151,13 @@ public:
 					}
 
 					device::Device::DeviceId id{};
+#if defined(KTY_H743_HITL)
+					// Only USB MAVLink instance 0 and the dedicated HIL sensor source.
+					id.devid_s.bus_type = device::Device::DeviceBusType_MAVLINK;
+					id.devid_s.address = 242;
+#else
 					id.devid_s.bus_type = device::Device::DeviceBusType_SIMULATION;
+#endif
 					id.devid_s.devtype = DRV_GPS_DEVTYPE_SIM;
 					// sensor_gps_sim uses the zero bus/address, unlike GZBridge.
 #if defined(CONFIG_ARCH_BOARD_PX4_SITL)
@@ -428,7 +434,7 @@ private:
 		return ok;
 	}
 
-#if defined(CONFIG_ARCH_BOARD_PX4_SITL) || defined(KTY_H743_SIH)
+#if defined(CONFIG_ARCH_BOARD_PX4_SITL) || defined(KTY_H743_SIH) || defined(KTY_H743_HITL)
 	bool _simulated_gps{};
 #if defined(KTY_SITL_RECEIPTS)
 	uORB::Publication<kty_estimator_receipt_s> _input_receipts{ORB_ID(kty_estimator_receipt)};
@@ -460,7 +466,11 @@ private:
 	// Native simulated measurements only. SIH publishes asynchronously.
 	bool validSimStamp(const sensor_gps_s &g) const
 	{
-#if defined(KTY_H743_SIH)
+#if defined(KTY_H743_HITL)
+		// PX4 HIL_GPS supplies only a board receipt stamp (not a sample clock).
+		return !g.timestamp_sample && g.timestamp > _last_sim_sample
+		       && g.s_variance_m_s >= 0.f && PX4_ISFINITE(g.s_variance_m_s);
+#elif defined(KTY_H743_SIH)
 		return g.timestamp_sample && g.timestamp_sample >= _epoch && g.timestamp_sample <= g.timestamp
 		       && g.timestamp - g.timestamp_sample <= 250000 && g.timestamp_sample > _last_sim_sample
 		       && g.s_variance_m_s >= 0.f && PX4_ISFINITE(g.s_variance_m_s);
@@ -468,7 +478,7 @@ private:
 		return g.timestamp_sample == g.timestamp;
 #endif
 	}
-#if defined(KTY_H743_SIH)
+#if defined(KTY_H743_SIH) || defined(KTY_H743_HITL)
 	uint64_t _last_sim_sample{};
 #endif
 	void updateSimGps()
@@ -517,8 +527,8 @@ private:
 				p.velocity_ned_mm_s[2] = lround(static_cast<double>(g.vel_d_m_s) * 1000.);
 				p.h_acc_mm = lround(static_cast<double>(g.eph) * 1000.);
 				p.v_acc_mm = lround(static_cast<double>(g.epv) * 1000.);
-#if defined(KTY_H743_SIH)
-				_last_sim_sample = g.timestamp_sample;
+#if defined(KTY_H743_SIH) || defined(KTY_H743_HITL)
+				_last_sim_sample = g.timestamp_sample ? g.timestamp_sample : g.timestamp;
 				_accuracy[0][0] = g.eph;
 				_accuracy[0][1] = g.s_variance_m_s;
 				slot.observe(p, now, _epoch, false, false);
@@ -550,7 +560,7 @@ private:
 
 	void updatePvt()
 	{
-#if defined(KTY_H743_SIH)
+#if defined(KTY_H743_SIH) || defined(KTY_H743_HITL)
 		if (_simulated_gps) {
 			updateSimGps();
 			return;

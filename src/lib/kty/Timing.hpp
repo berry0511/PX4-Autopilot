@@ -8,7 +8,7 @@ namespace kty
 // update; the board integrates asynchronous sensor intervals on its own grid.
 // PX4 supplies real sample times; an absent integral is never synthesized.
 struct Timing {
-#if defined(CONFIG_ARCH_BOARD_PX4_SITL)
+#if defined(CONFIG_ARCH_BOARD_PX4_SITL) || defined(KTY_H743_HITL)
 	static constexpr unsigned observer_hz = 250;
 	static constexpr unsigned control_divisor = 1;
 #else

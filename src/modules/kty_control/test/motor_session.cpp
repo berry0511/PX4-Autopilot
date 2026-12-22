@@ -11,7 +11,7 @@ int main()
 	using M = manual_control_setpoint_s;
 	constexpr uint64_t t = 1000000;
 	V v{};
-#if defined(KTY_H743_SIH)
+#if defined(KTY_H743_SIH) || defined(KTY_H743_HITL)
 	v.hil_state = V::HIL_STATE_ON;
 	constexpr auto wrong_hil = V::HIL_STATE_OFF;
 #else
@@ -180,13 +180,13 @@ int main()
 	in.cosine = cos(.35);
 	in.tilt = matrix::Quatd{matrix::Euler<double>{.35, 0., 0.}};
 
-	for (unsigned i = 0; i < 800; ++i) {
-		in.time_us = t + 1250 * i;
+	for (unsigned i = 0; i < kty::Timing::observer_hz; ++i) {
+		in.time_us = t + kty::Timing::period_us * i;
 		kty::QuadRateLoop::Trace trace{};
 		assert(modes.step(kty::PilotModes::Mode::Stabilized, {1., -1., 1., -.81}, {}, in, 0., trace, true));
 
 		if (i) {
-			assert(trace.allocation_time == in.time_us - (i % 2 ? 0 : 1250));
+			assert(trace.allocation_time == in.time_us - ((i + 1) % kty::Timing::control_divisor) * kty::Timing::period_us);
 			for (auto r : trace.allocation.rotor) { assert(r == 10.); }
 
 			assert(trace.allocation.realized.norm() == 0. && trace.allocation.collective == 0.);
@@ -196,7 +196,7 @@ int main()
 	in = {};
 	in.cosine = 1.;
 	for (unsigned i = 0; i < 600; ++i) {
-		in.time_us = t + 1250 * i;
+		in.time_us = t + kty::Timing::period_us * i;
 		in.up_acceleration = i < 500 ? 220. : 0.;
 		in.idle = i >= 500;
 		kty::QuadRateLoop::Trace trace{};
@@ -205,6 +205,6 @@ int main()
 	}
 
 	puts("PASS low stick preserves airborne feedback for 100 simulated ticks");
-	puts("PASS 400 allocations: full stick plus 0.35 rad tilt at idle");
+	puts("PASS allocations: full stick plus 0.35 rad tilt at idle");
 	puts("PASS post-arm low RC, 19 revocations, no automatic restart, Quad X signs and freshness");
 }

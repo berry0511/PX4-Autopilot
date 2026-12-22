@@ -419,6 +419,14 @@ endif()
 #=============================================================================
 # message, and airframe generation
 #
+# VehicleIMU, estimator and control must use one cadence for the USB HIL target.
+if(PX4_CONFIG STREQUAL "micoair_h743-v2_kty_hitl")
+	if(NOT CONFIG_BOARD_ROMFSROOT STREQUAL "kty_common/hitl")
+		message(FATAL_ERROR "HITL must not use hardware startup")
+	endif()
+	add_compile_definitions(KTY_H743_HITL)
+endif()
+
 if(CONFIG_MODULES_KTY_ESTIMATOR OR CONFIG_DRIVERS_GNSS_KTY_N10)
 	if(NOT EXTERNAL_MODULES_LOCATION STREQUAL "" AND NOT EXTERNAL_MODULES_LOCATION STREQUAL "${PX4_SOURCE_DIR}/KTY")
 		message(FATAL_ERROR "KTY requires its own external message directory")

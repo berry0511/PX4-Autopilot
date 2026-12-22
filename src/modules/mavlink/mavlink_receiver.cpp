@@ -398,6 +398,20 @@ MavlinkReceiver::handle_message(mavlink_message_t *msg)
 	 * Accept HIL GPS messages if use_hil_gps flag is true.
 	 * This allows to provide fake gps measurements to the system.
 	 */
+#if defined(KTY_H743_HITL)
+	// The USB HITL adapter sends measurements only. Never accept simulator
+	// truth as a second writer of attitude, position or inertial data.
+	if (_mavlink.get_hil_enabled() && _mavlink.get_instance_id() == 0
+	    && msg->sysid == 242 && msg->compid == MAV_COMP_ID_PERIPHERAL) {
+		if (msg->msgid == MAVLINK_MSG_ID_HIL_SENSOR) {
+			handle_message_hil_sensor(msg);
+
+		} else if (msg->msgid == MAVLINK_MSG_ID_HIL_GPS) {
+			handle_message_hil_gps(msg);
+		}
+	}
+
+#else
 	if (_mavlink.get_hil_enabled()) {
 		switch (msg->msgid) {
 		case MAVLINK_MSG_ID_HIL_SENSOR:
@@ -429,6 +443,8 @@ MavlinkReceiver::handle_message(mavlink_message_t *msg)
 		}
 
 	}
+
+#endif
 
 	/* handle packet with mission manager */
 	_mission_manager.handle_message(msg);

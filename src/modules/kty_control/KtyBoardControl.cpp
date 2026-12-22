@@ -72,8 +72,12 @@ private:
 	static bool quadConfigured()
 	{
 		const struct { const char *name; int32_t value; } expected[] {
-#if defined(KTY_H743_SIH)
+#if defined(KTY_H743_SIH) || defined(KTY_H743_HITL)
+#if defined(KTY_H743_HITL)
+			{"SYS_AUTOSTART", 1001}, {"SYS_HITL", 1}, {"IMU_INTEG_RATE", 250}, {"HIL_ACT_REV", 0},
+#else
 			{"SYS_AUTOSTART", 1100}, {"SYS_HITL", 2}, {"SIH_VEHICLE_TYPE", 0},
+#endif
 			{"CA_ROTOR_COUNT", 4}, {"CA_AIRFRAME", 0},
 			{"HIL_ACT_FUNC1", 101}, {"HIL_ACT_FUNC2", 102}, {"HIL_ACT_FUNC3", 103}, {"HIL_ACT_FUNC4", 104}
 #else
@@ -91,7 +95,7 @@ private:
 		}
 
 		float factor{};
-#if defined(KTY_H743_SIH)
+#if defined(KTY_H743_SIH) || defined(KTY_H743_HITL)
 		return param_get(param_find("THR_MDL_FAC"), &factor) == PX4_OK && fabsf(factor) <= FLT_EPSILON;
 #else
 		float minimum{};
@@ -290,9 +294,9 @@ private:
 
 		output(code, now);
 
-		// Empty wakes cannot move the watchdog. The 2.5 ms bin age
+		// Empty wakes cannot move the watchdog. The platform bin age
 		// constrains new results, not arrival of the next IMU pair.
-		_watchdog = wake + 5000;
+		_watchdog = wake + 4 * kty::Timing::period_us;
 
 		if (_driving && _sent + 10001 < _watchdog) { _watchdog = _sent + 10001; }
 
@@ -303,7 +307,12 @@ private:
 			debug_array_s d{};
 			d.timestamp = now;
 			d.id = 743;
+#if defined(KTY_H743_HITL)
+			memcpy(d.name, "KTY_HITL", 9);
+			d.data[21] = _configured ? 1.f : 0.f;
+#else
 			memcpy(d.name, "KTY_ESO", 8);
+#endif
 			d.data[0] = float(code);
 			d.data[1] = float(_count.load());
 			d.data[2] = float(_h.imu.delta_angle_dt);
