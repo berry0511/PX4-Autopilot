@@ -130,3 +130,13 @@ and assignment. Only the learning eligibility uses the land detector's
 1 Hz heartbeat plus 250 ms scheduling margin. Ground contact, freefall,
 descent, near-ground state and lost heartbeat inhibit learning, not output.
 This does not change IMU freshness or land detection.
+
+### Pilot velocity approach
+
+The M32 radial tilt cap uses measured speed error. For active POSCTL
+stick only, KTY additionally projects the small-angle velocity remaining
+in the MAX tilt tracker during leveling onto that error. This is an
+approved extension, not a claim of MAX equivalence. It can only reduce
+the proportional request, not reverse it. The speed target, measured
+velocity, yaw feedforward, neutral braking law and automatic guidance
+are unchanged. Expect a softer approach to target speed.

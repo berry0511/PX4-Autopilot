@@ -2,6 +2,7 @@
 #include "../PilotModes.hpp"
 #include <cassert>
 #include <cstdio>
+#include <initializer_list>
 
 using Loop = kty::QuadRateLoop;
 using Time = kty::Timing;
@@ -23,6 +24,37 @@ int main()
 	Modes::velocityIntent(stick, 0., .5, -.5);
 	assert(fabs(stick.roll_limit - 50. * atan2(12., 980.665)) < 1.e-8);
 	puts("PASS M32 speed error in native units, floor, cap, diagonal and unchanged stick envelope");
+
+	using H = kty::HorizontalControl;
+	using V = matrix::Vector2<double>;
+	for (double yaw : {0., M_PI_2, -M_PI_2, M_PI}) {
+		for (V body : {V{1., 0.}, V{0., -1.}, V{-.6, .8}}) {
+			H::Input cmd{};
+			Modes::velocityIntent(cmd, yaw, .2 * body(0), -.2 * body(1));
+			const V area = V{-body(1), body(0)} * (10. / 980.665);
+			auto run = [&](const V &a) {
+				H ctl{};
+				H::Output out{};
+				assert(ctl.advance(cmd, true, yaw, 0., out, a));
+				return out.acceleration;
+			};
+			const V base = run({});
+			const V reduced = run(area);
+			assert(fabs(reduced.norm() - 600. * tanh(40. / 600.)) < 1.e-8);
+			assert(reduced.dot(base) > 0. && reduced.norm() < base.norm());
+			assert((run(-area) - base).norm() < 1.e-8);
+			assert((run(body) - base).norm() < 1.e-8);
+			assert(run(area * 100.).norm() < 1.e-8);
+			cmd.pilot_velocity = false;
+			assert((run(area) - base).norm() < 1.e-8);
+			cmd.pilot_velocity = true;
+			cmd.velocity = cmd.goal;
+			assert(run(area).norm() < 1.e-8);
+			cmd.command = H::Command::Lock;
+			assert((run(area) - run({})).norm() < 1.e-8);
+		}
+	}
+	puts("PASS pilot-only leveling projection, sign, yaw, diagonal, cap, lock and zero error");
 
 	Loop::Dynamics model{};
 	model.gain = {2.75, 2.75, .069};

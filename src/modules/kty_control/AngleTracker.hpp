@@ -15,7 +15,18 @@ class AngleTracker
 	using Q = matrix::Quatd;
 	static constexpr double dt = Timing::control_dt;
 
+	static constexpr double tilt_p = 15., tilt_q = 25.;
+
 public:
+	// Small-signal roll/pitch area (rad s) left if level is commanded now.
+	// Sum the Euler recurrences to rest: the linearized TD has poles
+	// -p, -p, -q. Use the same states and coefficients at either cadence.
+	V2 remainingTilt() const
+	{
+		constexpr double p = tilt_p, q = tilt_q;
+		return (_angle * (p * p + 2. * p * q) + _rate * (2. * p + q) + _acc) / (p * p * q);
+	}
+
 	enum class YawCommand : uint8_t { Angle, Rate, Lock, Offboard, Absolute, Relative, OffboardRelative, Continue };
 
 	// Euler yaw at command admission is not the tilt-removed yaw used by the loop.
@@ -84,7 +95,7 @@ private:
 		const V2 dn = (v - n * speed) / r;
 		const double accel = n.dot(a) + dn.dot(v);
 		const V2 ddn = (a - n * accel - dn * (2. * speed)) / r;
-		const Jet f = response(15., limit, {r, speed, accel});
+		const Jet f = response(tilt_p, limit, {r, speed, accel});
 		return {n * f.value, n * f.first + dn * f.value,
 			n * f.second + dn * (2. * f.first) + ddn * f.value};
 	}
@@ -99,7 +110,7 @@ private:
 		_jerk = a.first + v.second;
 
 		if (r >= DBL_EPSILON) {
-			_jerk += gap * (bound * tanh(25. * r / bound) / r);
+			_jerk += gap * (bound * tanh(tilt_q * r / bound) / r);
 		}
 
 		_angle += _rate * dt;

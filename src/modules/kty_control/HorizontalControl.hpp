@@ -23,6 +23,7 @@ public:
 		double roll_limit{-1.}, pitch_limit{-1.};
 		double brake_limit{-1.}; // optional MAX lock command argument, cm/s²
 		Command command{Command::Position};
+		bool pilot_velocity{};
 
 		bool valid() const
 		{
@@ -47,7 +48,8 @@ public:
 		_started = true;
 	}
 
-	bool advance(const Input &in, bool airborne, double yaw, double tracker_rate, Output &out)
+	bool advance(const Input &in, bool airborne, double yaw, double tracker_rate, Output &out,
+		     const V &tilt_area = {})
 	{
 		out = {};
 
@@ -174,7 +176,20 @@ public:
 			}
 		}
 
-		const V dv = out.velocity - in.velocity;
+		V dv = out.velocity - in.velocity;
+
+		// POSCTL stick only. Credit the expected speed gained while
+		// leveling, projected onto the remaining ENU error. Never add
+		// lateral demand or reverse the error on prediction alone.
+		if (in.pilot_velocity && in.command == Command::Velocity && dv.norm_squared() >= DBL_EPSILON) {
+			const V coast = D(yaw) * V{tilt_area(1), -tilt_area(0)} * g;
+			const double fraction = dv.dot(coast) / dv.norm_squared();
+
+			if (!std::isfinite(fraction)) { return false; }
+
+			dv *= 1. - fmax(0., fmin(1., fraction));
+		}
+
 		const double speed = dv.norm();
 		const double gain = speed_mode ? 4. : 2.;
 		out.acceleration = feed;

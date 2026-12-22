@@ -36,6 +36,7 @@ public:
 		const matrix::Vector2<double> intent = matrix::Dcm2<double>(yaw) * body * pilot_speed;
 		const double error = (intent - horizontal.velocity).norm() / velocity_per_unit;
 		horizontal.command = HorizontalControl::Command::Velocity;
+		horizontal.pilot_velocity = true;
 		horizontal.roll_limit = fmax(.05, fmin(50., error) * atan2(600. / 50., 980.665));
 		horizontal.goal = intent / fmax(1., body.norm());
 	}
@@ -158,7 +159,7 @@ public:
 		horizontal.position = {nav.east * 100., nav.north * 100.};
 		horizontal.velocity = {nav.ve * 100., nav.vn * 100.};
 
-		if (xy && (fabs(pitch) > 0. || fabs(roll) > 0.)) {
+		if (guidance == Guidance::Pilot && xy && (fabs(pitch) > 0. || fabs(roll) > 0.)) {
 			velocityIntent(horizontal, yaw, pitch, roll);
 
 		} else if (xy) {

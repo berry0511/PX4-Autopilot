@@ -382,7 +382,8 @@ private:
 		frame.effectiveness = effective.gain * _scale;
 
 		if (controlDue()) {
-			if (horizontal && !_horizontal.advance(*horizontal, airborne, angles->yaw, _tracker.yawRate(), _horizontal_output)) {
+			if (horizontal && !_horizontal.advance(*horizontal, airborne, angles->yaw, _tracker.yawRate(),
+							      _horizontal_output, _tracker.remainingTilt())) {
 				return invalidate();
 			}
 
