@@ -15,7 +15,9 @@ output. Require verified cold disarmed status and fresh, nonvertical,
 calibrated and tracked field within the same 0.30–0.90 G seed interval.
 After a failed check require one second of advancing samples on the same
 slot, device and calibration, within 10 degrees of the recovered vector
-in the gyro-stabilized frame. An interrupted window starts over. A failure
+in the gyro-stabilized frame. Before first output also require horizontal
+projections within 5 degrees of the starting direction and within 3 degrees
+of each other (calibrated vs tracked). An interrupted window starts over. A failure
 after seeding but before first output discards the unpublished epoch.
 Acquisition still requires ordinary heading selection, positive health,
 and a fresh nonhistorical aid. No score write, fallback, change to MAX

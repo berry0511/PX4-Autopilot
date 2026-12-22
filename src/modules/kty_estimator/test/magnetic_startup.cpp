@@ -32,6 +32,18 @@ int main()
 	assert(step(.35f) == Start::Ready);
 	assert(step(.27f) == Start::Strength);
 	assert(step(.95f) == Start::Strength);
+	// Less than ten degrees apart in 3D, but perpendicular headings.
+	m.magnetometer_ga[0] = .03f;
+	m.magnetometer_ga[2] = .4f;
+	slot.tracker.value = matrix::Vector3d{0., .03, .4};
+	assert(check() == Start::Changed);
+	slot.tracker.value = matrix::Vector3d{.03, 0., .4};
+	assert(check() == Start::Settling);
+	m.magnetometer_ga[0] = 0.f;
+	m.magnetometer_ga[1] = .03f;
+	slot.tracker.value = matrix::Vector3d{0., .03, .4};
+	assert(check() == Start::Changed);
+	m.magnetometer_ga[2] = 0.f;
 	assert(step(.35f) == Start::Settling);
 
 	for (int i = 0; i < 800; ++i) {

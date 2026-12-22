@@ -70,6 +70,14 @@ struct MagneticInputs {
 		matrix::Vector3d direction{};
 		double raw{}, filtered{};
 
+		// A steep field can rotate 90 degrees in yaw with very little
+		// change in its 3-D direction. Compare the actual seed plane too.
+		static bool aligned(const matrix::Vector3d &a, const matrix::Vector3d &b, double cosine)
+		{
+			const double length = hypot(a(0), a(1)) * hypot(b(0), b(1));
+			return length > 0. && a(0) * b(0) + a(1) * b(1) >= cosine * length;
+		}
+
 		Reason wait(Reason reason)
 		{
 			waiting = true;
@@ -134,7 +142,11 @@ struct MagneticInputs {
 
 			// Duplicates never advance the dwell. In the gyro-relative frame a
 			// recovered field must stay within 10 degrees of the first direction.
-			if (waiting && (direction.dot(input) < .984807753 * raw || direction.dot(field) < .984807753 * filtered)) {
+			constexpr double cos3 = .998629535;
+			constexpr double cos5 = .996194698;
+
+			if (!aligned(input, field, cos3) || !aligned(direction, input, cos5) || !aligned(direction, field, cos5)
+			    || (waiting && (direction.dot(input) < .984807753 * raw || direction.dot(field) < .984807753 * filtered))) {
 				return wait(Changed);
 			}
 
