@@ -2518,6 +2518,14 @@ MavlinkReceiver::handle_message_heartbeat(mavlink_message_t *msg)
 int
 MavlinkReceiver::set_message_interval(int msgId, float interval, float param3, float param4, float param7)
 {
+#if defined(KTY_H743_HITL)
+	// Do not acknowledge interval requests that the sender will reject.
+	if (!_mavlink.is_usb_uart() && (msgId == MAVLINK_MSG_ID_HIL_ACTUATOR_CONTROLS
+				       || msgId == MAVLINK_MSG_ID_HIL_STATE_QUATERNION)) {
+		return PX4_ERROR;
+	}
+
+#endif
 	if (msgId == MAVLINK_MSG_ID_HEARTBEAT) {
 		return PX4_ERROR;
 	}

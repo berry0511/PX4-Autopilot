@@ -1411,6 +1411,14 @@ Mavlink::configure_stream(const char *stream_name, const float rate)
 {
 	PX4_DEBUG("configure_stream(%s, %.3f)", stream_name, (double)rate);
 
+#if defined(KTY_H743_HITL)
+	// A one-shot MAV_CMD_REQUEST_MESSAGE also creates a stream (rate 0).
+	if (!is_usb_uart() && (!strcmp(stream_name, "HIL_ACTUATOR_CONTROLS") || !strcmp(stream_name, "HIL_STATE_QUATERNION"))) {
+		return PX4_ERROR;
+	}
+
+#endif
+
 	/* calculate interval in us, -1 means unlimited stream, 0 means disabled */
 	int interval = 0;
 
