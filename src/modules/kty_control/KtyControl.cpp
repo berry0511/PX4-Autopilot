@@ -457,6 +457,13 @@ private:
 		input_rc_s rc{};
 
 		if (!_vehicle.copy(&v) || !_armed.copy(&armed)) { return 3; }
+		// Hold the first fault through disarm so a short session is visible
+		// even when the next 1 Hz diagnostic falls after the disarm edge.
+		if (armed.armed && v.armed_time && v.armed_time != _failure_arm) {
+			_failure_arm = v.armed_time;
+			_first_failure = 0;
+		}
+
 		const bool automatic = kty::MotorSession::automatic(v.nav_state);
 		const bool have_input = automatic || (_manual.copy(&m) && m.valid && _receiver.copy(&rc)
 					&& fabsf(m.roll) <= 1.f && fabsf(m.pitch) <= 1.f && fabsf(m.yaw) <= 1.f
@@ -534,7 +541,6 @@ private:
 
 		if (standby) {
 			_session.observeGround(v, armed);
-			_first_failure = 0;
 			if (!have_input) { return 0; }
 		}
 
@@ -642,7 +648,7 @@ private:
 	Guidance _guidance{};
 	float _height{};
 	unsigned _first_failure{}, _failure_kind{};
-	uint64_t _failure_time{}, _failure_gyro{}, _failure_accel{};
+	uint64_t _failure_arm{}, _failure_time{}, _failure_gyro{}, _failure_accel{};
 	uint32_t _failure_gdt{}, _failure_adt{};
 	uint8_t _nav_state{};
 	uint64_t _cancelled_arm{};

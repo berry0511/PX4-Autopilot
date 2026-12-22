@@ -87,6 +87,8 @@ def test():
     d = [0.] * 58
     assert b.timing_detail(d) == "paired_diag=unavailable"
     d[35:37] = [1., 1.]
+    d[11] = 4000.
+    assert b.timing_detail(d) == "accel_dt_us=4000 same_end=1 deadline=0"
     d[25:35] = [8., 4., 121., 413909., 121., 408016., 121., 413879., 3603., 5863.]
     detail = b.timing_detail(d)
     assert "kind=deadline reject_us=121413909 gyro_end=121408016 accel_end=121413879" in detail

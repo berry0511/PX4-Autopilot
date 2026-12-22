@@ -35,7 +35,7 @@ def integer(param):
 def timing_detail(d):
     if d[36] != 1.:
         return "paired_diag=unavailable"
-    text = f"same_end={d[35]:g} deadline={d[18]:g}"
+    text = f"accel_dt_us={d[11]:g} same_end={d[35]:g} deadline={d[18]:g}"
     if not d[25]:
         return text
     kinds = {0: "other", 1: "input", 2: "continuity", 3: "coverage", 4: "deadline", 5: "queue"}

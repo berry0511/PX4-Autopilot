@@ -29,3 +29,7 @@ queue_gaps 和 ESO 的变化。same_end 是瞬时值，不代表每一帧；ESO 
 accel_end 单位为飞控启动后微秒，gyro_dt、accel_dt 为积分长度。无新历史时
 输出的是上一次历史的端点，并非新样本。paired_diag=unavailable 表示未看到
 新版诊断字段。本次没有改变 8 ms 时间限制或增加控制权自动恢复。
+
+当前两路时长分别为 dt_us（陀螺仪）和 accel_dt_us（加速度计）。
+首次拒收会保留到控制器读到新的解锁周期，方便在上锁后回看；
+读数属于哪次尝试需对照 reject_us 和解锁时间，不代表当前仍在拒收。
