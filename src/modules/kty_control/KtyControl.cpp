@@ -1,10 +1,10 @@
 #include <lib/kty/Timing.hpp>
 #include "ImuGrid.hpp"
-#include "MotorSession.hpp"
+#include <uORB/topics/actuator_armed.h>
+#include <uORB/topics/vehicle_control_mode.h>
 #include "NativeAllocation.hpp"
 #include <uORB/topics/vehicle_thrust_setpoint.h>
 #include <uORB/topics/trajectory_setpoint.h>
-#include <uORB/topics/input_rc.h>
 #include <uORB/topics/parameter_update.h>
 #include <parameters/param.h>
 #include <px4_platform_common/module.h>
@@ -18,13 +18,12 @@
 #include <uORB/topics/debug_array.h>
 #include <uORB/topics/kty_takeoff_cancel.h>
 #include <uORB/topics/kty_flight_state.h>
-#include <uORB/topics/sensor_gps.h>
 #include <uORB/topics/mission_result.h>
 #if defined(KTY_SITL_RECEIPTS)
 #include <uORB/topics/kty_control_receipt.h>
 #endif
 
-// KTY Quad X. Commander owns arming. One output session, rate loop and setpoint publisher across pilot modes.
+// KTY Quad X. Commander owns arming. One rate loop and setpoint publisher across pilot modes.
 class KtyControl final : public ModuleBase, public px4::ScheduledWorkItem
 {
 public:
@@ -43,7 +42,8 @@ public:
 		desc.task_id = task_id_is_work_queue;
 
 		p->_flight_state.advertise();
-		if (!p->_history.registerCallback()) {
+		if (!p->_history.registerCallback() || !p->_armed.registerCallback()) {
+			p->_history.unregisterCallback();
 			desc.object.store(nullptr);
 			desc.task_id = -1;
 			delete p;
@@ -69,7 +69,7 @@ public:
 		PX4_INFO("KTY Quad X; RC attitude/height/position output. ESO samples %u, status %u", unsigned(_count.load()), unsigned(_status.load()));
 		PX4_INFO("rejected tuples %u, timing %u", _rejected.load(), _timing.load());
 		PX4_INFO("vertical intent publish failures %u", _intent_errors.load());
-		PX4_INFO("setpoint pairs %u, revocations %u", _frames.load(), _revoked.load());
+		PX4_INFO("setpoint pairs %u, output clears %u", _frames.load(), _clears.load());
 		return PX4_OK;
 	}
 
@@ -87,47 +87,16 @@ private:
 		_flight_state.publish(state);
 	}
 
-	// Read only at startup or on parameter changes, not at sensor rate.
-	static bool quadConfigured()
+	// PX4 owns arming, mode selection and motor authority. Never latch a
+	// second permission. Read the current platform state again at publish.
+	bool running(const Status &v)
 	{
-		const struct { const char *name; int32_t value; } expected[] {
-#if defined(CONFIG_ARCH_BOARD_PX4_SITL)
-			{"SYS_AUTOSTART", 4001}, {"SIM_GZ_EN", 1}, {"CA_ROTOR_COUNT", 4}, {"CA_AIRFRAME", 0},
-			{"SIM_GZ_EC_FUNC1", 101}, {"SIM_GZ_EC_FUNC2", 102}, {"SIM_GZ_EC_FUNC3", 103}, {"SIM_GZ_EC_FUNC4", 104}
-#elif defined(KTY_H743_SIH) || defined(KTY_H743_HITL)
-#if defined(KTY_H743_HITL)
-			{"SYS_AUTOSTART", 1001}, {"SYS_HITL", 1}, {"IMU_INTEG_RATE", 250}, {"HIL_ACT_REV", 0},
-#else
-			{"SYS_AUTOSTART", 1100}, {"SYS_HITL", 2}, {"SIH_VEHICLE_TYPE", 0},
-#endif
-			{"CA_ROTOR_COUNT", 4}, {"CA_AIRFRAME", 0},
-			{"HIL_ACT_FUNC1", 101}, {"HIL_ACT_FUNC2", 102}, {"HIL_ACT_FUNC3", 103}, {"HIL_ACT_FUNC4", 104}
-#else
-			{"SYS_AUTOSTART", 4001}, {"CA_ROTOR_COUNT", 4}, {"CA_AIRFRAME", 0},
-			{"PWM_MAIN_REV", 0}, {"PWM_MAIN_TIM0", -4}, {"DSHOT_3D_ENABLE", 0},
-			{"PWM_MAIN_FUNC1", 103}, {"PWM_MAIN_FUNC2", 102}, {"PWM_MAIN_FUNC3", 104},
-			{"PWM_MAIN_FUNC4", 101}, {"PWM_MAIN_FUNC5", 0}, {"PWM_MAIN_FUNC6", 0},
-			{"PWM_MAIN_FUNC7", 0}, {"PWM_MAIN_FUNC8", 0}, {"PWM_MAIN_FUNC9", 0}, {"PWM_MAIN_FUNC10", 0}
-#endif
-		};
-
-		for (auto &item : expected) {
-			int32_t actual{};
-			if (param_get(param_find(item.name), &actual) != PX4_OK || actual != item.value) { return false; }
-		}
-
-#if defined(CONFIG_ARCH_BOARD_PX4_SITL)
-		return true;
-#else
-		float factor{};
-#if defined(KTY_H743_SIH) || defined(KTY_H743_HITL)
-		return param_get(param_find("THR_MDL_FAC"), &factor) == PX4_OK && fabsf(factor) <= FLT_EPSILON;
-#else
-		float minimum{};
-		return param_get(param_find("THR_MDL_FAC"), &factor) == PX4_OK && fabsf(factor) <= FLT_EPSILON
-		       && param_get(param_find("DSHOT_MIN"), &minimum) == PX4_OK && minimum >= 0.f && minimum <= .055f;
-#endif
-#endif
+		actuator_armed_s a{};
+		vehicle_control_mode_s mode{};
+		return _armed.copy(&a) && _control_mode.copy(&mode)
+		       && mode.flag_armed && mode.flag_control_rates_enabled && mode.flag_control_allocation_enabled
+		       && v.arming_state == Status::ARMING_STATE_ARMED && a.armed
+		       && !a.kill && !a.lockdown && !a.termination && !a.in_esc_calibration_mode;
 	}
 
 	// The native land detector latches the last descent command. Mirror
@@ -171,52 +140,46 @@ private:
 	void stop(uint64_t now)
 	{
 		if (_driving) {
-			_revoked.fetch_add(1);
+			_clears.fetch_add(1);
 			reportFlight(now, 0);
 		}
 
 		_driving = false;
-		_sent = 0;
+		// An observer-only tick must never resurrect a rejected demand.
+		_trace.allocation_time = 0;
+		_modes.discardCommand();
 		_native.clear(now);
 		publishVerticalIntent(now, NAN);
 	}
 
 	void output(unsigned code, uint64_t now)
 	{
-		if ((code && !_session.keepPending(code, false)) || _trace.flight.crash || (_driving && now - _sent > 10000)) {
-			if (_session.epoch) { recordFailure(code ? code : 13, false); }
-			_session.revoke();
-		}
+		Status v{};
 
-		if (!_session.epoch) {
+		if (code || !_running || !_vehicle.copy(&v) || !running(v)
+		    || v.armed_time != _arm_time || v.nav_state != _nav_state) {
 			stop(now);
 			return;
 		}
 
+		// Only the current result matters. An observer tick may have no new
+		// command; never re-send an old one or compare its age to a new one.
+		const auto sample = _trace.allocation_time;
+
+		if (!sample || sample <= _sent || _h.historical) { return; }
+
 		if (_mode == Modes::Mode::Stabilized) { publishVerticalIntent(now, NAN); }
 
-		const auto sample = _trace.allocation_time;
-		// Publish at the configured control cadence. No history backfill.
-		if (!sample || sample < _first_live || sample <= _sent || sample > now
-		    || now - sample > kty::ImuGrid::max_age) {
-			if (!_driving) { stop(now); }
+		now = hrt_absolute_time();
 
+		if (sample < _arm_time || sample > now || now - sample > kty::ImuGrid::max_age) {
+			recordFailure(12, false);
+			stop(now);
 			return;
 		}
 
-		// Do not publish a stale decision if an arming/mode change raced the computation.
-		if (_armed.updated() || _vehicle.updated()) {
-			vehicle_status_s v{};
-			actuator_armed_s a{};
-			if (!_vehicle.copy(&v) || !_armed.copy(&a) || v.nav_state != _nav_state
-			    || v.armed_time != _session.epoch || !a.armed || a.kill || a.lockdown || a.termination
-			    || a.in_esc_calibration_mode || v.arming_state != Status::ARMING_STATE_ARMED) {
-				return;
-			}
-		}
-
 		if (!_native.publish(_trace, now)) {
-			_session.revoke();
+			recordFailure(13, false);
 			stop(now);
 			return;
 		}
@@ -239,9 +202,8 @@ private:
 		if (_mode != Modes::Mode::Stabilized) { publishVerticalIntent(now, _modes.allocationDown()); }
 	}
 
-	void clear(bool keep_pending = false)
+	void clear()
 	{
-		if (!keep_pending) { _session.revoke(); }
 		_trace = {};
 		_grid.clear();
 		_position_entry = 0;
@@ -249,43 +211,7 @@ private:
 		_modes.clear();
 	}
 
-	static bool receiverValid(const input_rc_s &rc, const manual_control_setpoint_s &m, uint64_t now)
-	{
-		return !rc.rc_failsafe && !rc.rc_lost && rc.channel_count >= 4
-		       && (rc.input_source == input_rc_s::RC_INPUT_SOURCE_PX4FMU_SBUS
-			   || rc.input_source == input_rc_s::RC_INPUT_SOURCE_PX4FMU_CRSF
-#if defined(CONFIG_ARCH_BOARD_PX4_SITL)
-			   || rc.input_source == input_rc_s::RC_INPUT_SOURCE_MAVLINK
-#endif
-			  )
-		       && rc.timestamp_last_signal >= m.timestamp_sample && now - rc.timestamp_last_signal <= 250000;
-	}
-
-	// A queued wake can outlive the history entry consumed by the previous
-	// Run. Recheck interlocks on a copy: only a new tuple can arm or drive.
-	bool canWaitForHistory()
-	{
-		if (!_active && _session.ground_seen && !_session.epoch) { return true; }
-		if (!_active || _status.load() || !_configured || _trace.flight.crash) { return false; }
-
-		vehicle_status_s v{};
-		actuator_armed_s armed{};
-		manual_control_setpoint_s m{};
-		input_rc_s rc{};
-
-		if (!_vehicle.copy(&v) || !_armed.copy(&armed)) { return false; }
-		const bool automatic = kty::MotorSession::automatic(v.nav_state);
-		if (!automatic && (!_manual.copy(&m) || !_receiver.copy(&rc) || rc.input_source != _source
-		    || !(fabsf(m.roll) <= 1.f && fabsf(m.pitch) <= 1.f && fabsf(m.yaw) <= 1.f))) { return false; }
-
-		const uint64_t now = hrt_absolute_time();
-		return now < _watchdog && (!_driving || now - _sent <= 10000)
-		       && (automatic || (receiverValid(rc, m, now) && m.timestamp_sample <= now))
-		       && _session.canWait(now, v, armed, m);
-	}
-
-	// Capture before clearing the pending arm edge. A periodic diagnostic
-	// sample alone cannot reconstruct which two intervals failed.
+	// Preserve the first input fault until the next PX4 arm edge.
 	void recordFailure(unsigned code, bool gap)
 	{
 		if (_first_failure) { return; }
@@ -303,25 +229,34 @@ private:
 	{
 		if (should_exit()) {
 			_history.unregisterCallback();
+			_armed.unregisterCallback();
 			stop(hrt_absolute_time());
 			ScheduleClear();
 			exit_and_cleanup(desc);
 			return;
 		}
 
-		const uint64_t wake = hrt_absolute_time();
 		parameter_update_s update{};
 
 		if (_params.update(&update) || !_checked) {
-			float timeout{};
 			if (param_get(param_find("MIS_TAKEOFF_ALT"), &_height) != PX4_OK) { _height = NAN; }
-			_configured = quadConfigured() && _native.configure() && param_get(param_find("COM_RC_LOSS_T"), &timeout) == PX4_OK
-				      && timeout > 0.f && timeout <= 1000.f;
-			_session.manual_timeout_us = _configured ? static_cast<uint64_t>(timeout * 1.e6f) : 0;
+			_configured = _native.configure();
 			_checked = true;
 		}
-		unsigned code = 1;
 
+		// An arming-state callback can arrive without a new IMU sample.
+		// Never treat a duplicate wake as a missing control command.
+		if (_running && _armed.updated()) {
+			Status v{};
+			if (!_vehicle.copy(&v) || !running(v) || v.armed_time != _arm_time) {
+				stop(hrt_absolute_time());
+				clear();
+				_running = false;
+			}
+		}
+
+		unsigned code = 0;
+		bool consumed = false;
 		// Coalesced callbacks can leave the oldest entry permanently behind.
 		// Consume only actual pairs. Never extend their freshness window.
 		for (unsigned i = 0; i < kty_control_history_s::ORB_QUEUE_LENGTH && _history.update(&_h); ++i) {
@@ -329,12 +264,25 @@ private:
 			const bool gap = _have_generation && generation != _generation + 1u;
 			_generation = generation;
 			_have_generation = true;
-			const bool eligible = _session.epoch || _session.ready;
+			consumed = true;
 			code = gap ? 8 : process();
 
 			if (code) {
-				if (eligible || _session.epoch || _session.ready) { recordFailure(code, gap); }
-				clear(_session.keepPending(code, gap));
+				if (_running) { recordFailure(code, gap); }
+
+				// Do not integrate across missing measurements. Preserve flight
+				// phase and the controller's reference through a timing gap.
+				// Flush now, even if another tuple in this batch is valid.
+				stop(hrt_absolute_time());
+
+				if (code != 7) {
+					_grid.clear();
+					_modes.reanchor();
+					_trace.allocation_time = 0;
+					_active = false;
+				} else {
+					clear();
+				}
 				_rejected.fetch_add(1);
 				if (code == 8) {
 					_timing.fetch_add(1);
@@ -355,33 +303,15 @@ private:
 			}
 		}
 
-		if (code == 1) {
-			if (wake < _watchdog && canWaitForHistory()) { ScheduleAt(_watchdog); return; }
 
-			if (_session.epoch || _session.ready) { recordFailure(code, false); }
-			clear();
+		if (consumed) {
+			_status.store(code);
+			output(code, hrt_absolute_time());
 		}
 
-		if (_history.updated()) { ScheduleNow(); }
-		if (!code && _active && hrt_elapsed_time(&_last_bin) > kty::ImuGrid::max_age) { code = 12; }
-		if (!code && _h.historical && _session.epoch) {
-			// No publication from backlog; the original watchdog deadline still applies.
-			if (_watchdog > hrt_absolute_time() && canWaitForHistory()) { ScheduleAt(_watchdog); return; }
-			code = 12;
-		}
-
-		_status.store(code);
+		// HITL performs its handshake before the first sensor sample.
+		// Periodic diagnostics must never trigger control or clear outputs.
 		const uint64_t now = hrt_absolute_time();
-
-		output(code, now);
-
-		// Empty wakes cannot move the watchdog. The platform bin age
-		// constrains new results, not arrival of the next IMU pair.
-		_watchdog = wake + 4 * kty::Timing::period_us;
-
-		if (_driving && _sent + 10001 < _watchdog) { _watchdog = _sent + 10001; }
-
-		ScheduleAt(_watchdog);
 
 		if (now - _log >= 1000000) {
 			_log = now;
@@ -395,8 +325,9 @@ private:
 #else
 			memcpy(d.name, "KTY_ESO", 8);
 #endif
-			d.data[23] = _session.ready ? 1.f : 0.f;
-			d.data[24] = _session.epoch ? 1.f : 0.f;
+			d.data[23] = _running ? 1.f : 0.f;
+			d.data[24] = _driving ? 1.f : 0.f;
+			d.data[37] = 1.f; // PX4 state, not a private arm session
 			d.data[25] = float(_first_failure);
 
 			if (_first_failure) {
@@ -414,7 +345,7 @@ private:
 
 			d.data[35] = float(_h.accel_end == _h.imu.timestamp_sample && _h.imu.timestamp_sample != 0);
 			d.data[36] = 1.f; // paired IMU diagnostics present
-			d.data[0] = float(code);
+			d.data[0] = float(_status.load());
 			d.data[1] = float(_count.load());
 			d.data[2] = float(_h.imu.delta_angle_dt);
 			d.data[3] = float(_mode);
@@ -425,11 +356,11 @@ private:
 			d.data[13] = float(_pair_rejects);
 			d.data[14] = float(_queue_gaps);
 			d.data[19] = float(_frames.load());
-			d.data[20] = float(_revoked.load());
+			d.data[20] = float(_clears.load());
 
 			for (unsigned i = 0; i < 4; ++i) { d.data[15 + i] = float(_grid_faults[i]); }
 
-			if (!code && _active) {
+			if (!_status.load() && _active) {
 				for (unsigned i = 0; i < 3; ++i) {
 					d.data[4 + i] = float(_trace.axes[i].disturbance);
 				}
@@ -440,6 +371,9 @@ private:
 
 			_debug.publish(d);
 		}
+
+		ScheduleAt(_log + 1000000);
+		if (_history.updated()) { ScheduleNow(); }
 	}
 
 	unsigned process()
@@ -453,19 +387,22 @@ private:
 		// the reads, including the history age and the first live output.
 		vehicle_status_s v{};
 		manual_control_setpoint_s m{};
-		actuator_armed_s armed{};
-		input_rc_s rc{};
+		if (!_vehicle.copy(&v)) { return 3; }
+		_running = running(v);
 
-		if (!_vehicle.copy(&v) || !_armed.copy(&armed)) { return 3; }
-		// Hold the first fault through disarm so a short session is visible
-		// even when the next 1 Hz diagnostic falls after the disarm edge.
-		if (armed.armed && v.armed_time && v.armed_time != _failure_arm) {
-			_failure_arm = v.armed_time;
-			_first_failure = 0;
+		// armed_time identifies a different flight, never a local grant.
+		if (v.armed_time != _arm_time) {
+			stop(hrt_absolute_time());
+			clear();
+			_arm_time = v.armed_time;
+			_sent = 0;
+			if (_arm_time) { _first_failure = 0; }
 		}
 
-		const bool automatic = kty::MotorSession::automatic(v.nav_state);
-		const bool have_input = automatic || (_manual.copy(&m) && m.valid && _receiver.copy(&rc)
+		const bool automatic = v.nav_state == Status::NAVIGATION_STATE_AUTO_TAKEOFF
+				       || v.nav_state == Status::NAVIGATION_STATE_AUTO_LOITER
+				       || v.nav_state == Status::NAVIGATION_STATE_AUTO_LAND;
+		const bool have_input = automatic || (_manual.copy(&m) && m.valid
 					&& fabsf(m.roll) <= 1.f && fabsf(m.pitch) <= 1.f && fabsf(m.yaw) <= 1.f
 					&& fabsf(m.throttle) <= 1.f);
 
@@ -478,7 +415,7 @@ private:
 
 		if (imu.delta_angle_clipping || imu.delta_velocity_clipping || !l.heading_good_for_control) { return 9; }
 
-		if (!v.timestamp || v.timestamp > now || now - v.timestamp > 1500000) { return 3; }
+		if (!v.timestamp || v.timestamp > now || !_configured) { return 3; }
 
 		_nav_state = v.nav_state;
 		const auto previous_mode = _mode;
@@ -488,7 +425,7 @@ private:
 		switch (v.nav_state) {
 		case Status::NAVIGATION_STATE_AUTO_TAKEOFF:
 			_takeoff_entry = v.nav_state_timestamp;
-			if (!(_height >= .5f && _height <= 5.f)) { return 5; }
+			if (!PX4_ISFINITE(_height) || _height <= 0.f) { return 5; }
 			_mode = Modes::Mode::Position;
 			_guidance = Guidance::Takeoff;
 			break;
@@ -531,21 +468,9 @@ private:
 		// Keep the previous counters current even for inactive axes.
 		_xy = l.xy_reset_counter;
 		_z = l.z_reset_counter;
-		// Record the sensor identity even on a cold start without an RC.
-		// A true device/reset change on the arm edge still invalidates standby.
-		const bool standby = !armed.armed && !v.armed_time && v.arming_state == Status::ARMING_STATE_DISARMED;
-		if (!have_input) {
-			clear();
-			if (!standby) { return 4; }
-		}
-
-		if (standby) {
-			_session.observeGround(v, armed);
-			if (!have_input) { return 0; }
-		}
-
-		if (!automatic && (!m.timestamp_sample || m.timestamp_sample > now
-		    || now - m.timestamp_sample >= _session.manual_timeout_us)) { return 4; }
+		// PX4 ManualControl owns receiver selection and COM_RC_LOSS_T.
+		if (!have_input) { return _running ? 4 : 0; }
+		if (!automatic && (!m.timestamp_sample || m.timestamp_sample > now)) { return 4; }
 
 		matrix::Quatd q{a.q[0], a.q[1], a.q[2], a.q[3]};
 
@@ -559,21 +484,7 @@ private:
 
 		Modes::Pilot pilot{m.roll, m.pitch, m.yaw, m.throttle};
 
-		const bool had_epoch = _session.epoch != 0;
-		const bool receiver = automatic || receiverValid(rc, m, now);
-		// Only enter automatic flight on a fresh GPS measurement. Once in
-		// flight the estimator owns validity, including loss and recovery.
-		if (automatic && !_session.epoch) {
-			sensor_gps_s gps{};
-			if (!_gps.copy(&gps)) { return 11; }
-			const auto gps_now = hrt_absolute_time();
-			if (!gps.timestamp || gps.timestamp > gps_now || gps_now - gps.timestamp > 250000
-			    || gps.fix_type < 3 || !gps.vel_ned_valid || gps.satellites_used < 5
-			    || !l.ref_timestamp || !(l.eph > 0.f && l.evh > 0.f) || !PX4_ISFINITE(l.eph)
-			    || !PX4_ISFINITE(l.evh)) { return 11; }
-		}
-
-		if (_guidance == Guidance::Takeoff && armed.armed && v.armed_time) {
+		if (_guidance == Guidance::Takeoff && _running && v.armed_time) {
 			kty_takeoff_cancel_s request{};
 			if (_cancel_sub.update(&request) && request.armed_time == v.armed_time
 			    && request.timestamp >= v.armed_time && request.timestamp <= hrt_absolute_time()) {
@@ -583,28 +494,7 @@ private:
 			if (_cancelled_arm == v.armed_time) { _guidance = Guidance::Cancel; }
 		}
 
-		if (!receiver || !_configured || (!automatic && _source && _source != rc.input_source)) {
-			_session.revoke();
-		}
-		if (!automatic) { _source = rc.input_source; }
-
-		const bool drive = receiver && _configured && _session.allow(now, v, armed, m);
-
-		if (!had_epoch && drive) { _first_live = now; }
-
-		// Require a new neutral sample after any ground mode change.
-		// Never convert an existing climb request to launch or half thrust.
-		if (!drive || _trace.flight.airborne) {
-			_neutral_after = 0;
-		} else if (!automatic && (previous_mode != _mode || previous_guidance != Guidance::Pilot)) {
-			_neutral_after = now;
-		}
-
-		if (_neutral_after && m.timestamp_sample >= _neutral_after && kty::MotorSession::safe(v, m)) {
-			_neutral_after = 0;
-		}
-
-		if (!drive || _neutral_after) { pilot = {0., 0., 0., _mode == Modes::Mode::Stabilized ? -1. : 0.}; }
+		if (!_running) { pilot = {0., 0., 0., _mode == Modes::Mode::Stabilized ? -1. : 0.}; }
 
 		// Date the Altitude -> Position upgrade to its first accepted
 		// sensor tuple. Missing XY before that edge is not a current loss.
@@ -628,7 +518,7 @@ private:
 		kty::QuadRateLoop::Sample s{};
 		s.time_us = bin.end;
 		s.observer_only = _h.historical || hrt_elapsed_time(&bin.end) > kty::ImuGrid::max_age;
-		s.stopped = !_session.epoch || bin.end < _first_live;
+		s.stopped = !_running || bin.end < _arm_time;
 		s.tilt = matrix::Quatd{matrix::Euler<double>{0., 0., -yaw}} * aligned;
 		s.idle = _guidance == Guidance::Pilot && !s.stopped && Modes::idleStick(_mode == Modes::Mode::Stabilized, pilot.throttle);
 		s.cosine = 1. - 2. * (q(1) * q(1) + q(2) * q(2));
@@ -639,44 +529,40 @@ private:
 		if (!_modes.step(_mode, pilot, bin.pose.nav, s, yaw, _trace, _position_entry, _guidance, double(_height) * 100., _finish_takeoff)) { return false; }
 
 		_count.fetch_add(1);
-		_last_bin = bin.end;
 		_active = true;
 		return true;
 	}
 
-	kty::MotorSession _session{};
+	bool _running{};
 	Guidance _guidance{};
 	float _height{};
 	unsigned _first_failure{}, _failure_kind{};
-	uint64_t _failure_arm{}, _failure_time{}, _failure_gyro{}, _failure_accel{};
+	uint64_t _arm_time{}, _failure_time{}, _failure_gyro{}, _failure_accel{};
 	uint32_t _failure_gdt{}, _failure_adt{};
 	uint8_t _nav_state{};
 	uint64_t _cancelled_arm{};
 	uORB::Subscription _cancel_sub{ORB_ID(kty_takeoff_cancel)};
 	uORB::Publication<kty_flight_state_s> _flight_state{ORB_ID(kty_flight_state)};
-	uORB::Subscription _gps{ORB_ID(sensor_gps)};
 	uORB::Subscription _mission{ORB_ID(mission_result)};
 	uint64_t _takeoff_entry{};
 	bool _finish_takeoff{};
 #if defined(KTY_SITL_RECEIPTS)
 	uORB::Publication<kty_control_receipt_s> _receipts{ORB_ID(kty_control_receipt)};
 #endif
-	uORB::Subscription _receiver{ORB_ID(input_rc)};
+	uORB::Subscription _control_mode{ORB_ID(vehicle_control_mode)};
 	uORB::Subscription _params{ORB_ID(parameter_update)};
 	bool _configured{}, _checked{};
-	uint8_t _source{};
-	uORB::Subscription _armed{ORB_ID(actuator_armed)};
+	uORB::SubscriptionCallbackWorkItem _armed{this, ORB_ID(actuator_armed)};
 	kty::NativeAllocation _native;
 	uORB::Publication<trajectory_setpoint_s> _trajectory{ORB_ID(trajectory_setpoint)};
 	px4::atomic<unsigned> _intent_errors{0};
 	uint64_t _intent_stamp{};
 	float _intent_down{};
-	px4::atomic<unsigned> _frames{0}, _revoked{0};
-	uint64_t _sent{}, _first_live{}, _watchdog{};
-	uint64_t _neutral_after{};
+	px4::atomic<unsigned> _frames{0}, _clears{0};
+	uint64_t _sent{};
 	bool _driving{};
 	kty::ImuGrid _grid{};
-	uint64_t _last_bin{}, _position_entry{};
+	uint64_t _position_entry{};
 	bool _active{}, _have_generation{};
 	uint32_t _generation{};
 	uint8_t _gc{}, _ac{};

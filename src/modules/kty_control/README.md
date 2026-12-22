@@ -8,13 +8,13 @@ land detector and PX4 control allocator have started.
 All four targets build KtyControl.cpp. The estimator supplies KtyControlHistory;
 only the last current tuple may actuate. PilotModes selects guidance from
 Commander (Stabilized, Altitude, Position, Takeoff, Hold or Land), never from
-the build label. Both pilot and automatic commands share MotorSession, ImuGrid,
+the build label. Both pilot and automatic commands share ImuGrid,
 one QuadRateLoop, MAX state reporting and NativeAllocation. Do not use an
 automatic-only flight to qualify the manual input path.
 H743-v2 uses the receiver and Commander.
-The original 4001 board wiring requirement remains: DShot, nonreversible,
-CH1..4 functions 103,102,104,101. The radio must be SBUS or CRSF.
-Manual input follows COM_RC_LOSS_T, separate from live receiver health.
+Use the board wiring from its PX4 airframe. The controller consumes the
+selected manual_control_setpoint, not input_rc. PX4 selects the source, validates
+it against COM_RC_LOSS_T and owns arming, failsafe mode and actuator inhibition.
 SITL supports native Gazebo X500 auto takeoff, hold and normal AUTO_LAND.
 For all KTY targets the Commander takeoff event/time follows the first valid MAX
 airborne observation after arming (sample age at most 50 ms). Loss of contact
@@ -35,10 +35,13 @@ KTY publishes vehicle_thrust_setpoint then vehicle_torque_setpoint in FRD.
 PX4 control_allocator alone generates actuator_motors. The stock mixer, DShot
 and Gazebo ESC retain PX4 arming, test, idle, timeout and failsafe behavior.
 A zero setpoint is not disarming. Do not assume loss of a setpoint stops
-motors. A rejected gyro interval cannot drive motors. A pending neutral RC edge
-is not an output grant: recheck the fresh pilot sample and all interlocks.
-After actual drive, revocation cannot automatically re-enter within that arm.
-The controller has a 10 ms output watchdog, not a separate mixer override.
+motors. Control consumes measured intervals with exact adjacency, bounded grid coverage
+and fresh endpoints. Duration alone is not delivery age. Timing discontinuities
+re-anchor the grid without synthesizing missing bins or reusing old commands.
+There is no separate KTY arm handshake, RC whitelist, 10 ms output timer or
+arm-cycle lockout. The current PX4 state and the current calculation determine
+publication. A rejected input is not a disarm request. A subsequent valid input
+can produce a new setpoint in the same PX4 arming interval.
 For KTY simulated board outputs the normalized range includes idle: stop=0,
 idle=0.15, maximum=1. HITL requires the matching v2 bridge. Ordinary zero
 thrust while armed is not a physical disarm. SIH and real motors are not
@@ -55,7 +58,7 @@ A controller tick stores one command (sample ID, three torques, collective).
 An observer-only tick never replaces a pending command. Stop and reset discard it.
 For delayed allocation, retain the four most recently published sample IDs
 in a fixed PX4 timestamp buffer. Accept exact, strictly advancing replies
-older than the observer tick, once per session. This is not an output watchdog.
+older than the observer tick, once per publication window. This is not an output watchdog.
 The projection still reflects the latest received motor sample, not a
 guarantee that every publication was delivered. See test/native_allocation.cpp
 for host-side batch, delay and geometry checks.

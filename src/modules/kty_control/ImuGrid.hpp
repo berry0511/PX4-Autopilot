@@ -40,12 +40,14 @@ public:
 		const unsigned ad = imu.delta_velocity_dt;
 
 		if (!g || !a || g > now || a > now || now - g > max_age || now - a > max_age
-		    || !gd || !ad || gd > max_age || ad > 3 * period || gd >= g || ad >= a
+		    || !gd || !ad || gd >= g || ad >= a
 		    || imu.delta_angle_clipping || imu.delta_velocity_clipping
 		    || !matrix::Vector3f{imu.delta_angle}.isAllFinite() || !matrix::Vector3f{imu.delta_velocity}.isAllFinite()) {
 			return fail(8);
 		}
 
+		// Duration is not transport age. Exact adjacency, bounded bin
+		// coverage and the deadline below constrain real integrated data.
 		if (!_start) {
 			_start = g > a ? g : a;
 			_index = 0;

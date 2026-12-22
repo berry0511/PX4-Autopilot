@@ -111,7 +111,18 @@ public:
 		return _ready;
 	}
 
-	// The pilot changes outer loops, not the IMU epoch or actuator session.
+	// Do not step the observers through a gap or reuse an old command.
+	// The next complete bin re-establishes the fixed-rate time base.
+	void discardCommand() { _command = {}; _held = {}; }
+
+	void reanchor()
+	{
+		_last = 0;
+		_phase = 0;
+		discardCommand();
+	}
+
+	// The pilot changes outer loops, not the IMU epoch.
 	bool airborne() const { return _flight.flags().airborne; }
 	bool controlDue() const { return _phase + 1 == Timing::control_divisor; }
 

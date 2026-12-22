@@ -1,5 +1,4 @@
 #include "../PilotModes.hpp"
-#include "../MotorSession.hpp"
 #include <cassert>
 #include <cstdio>
 #include <initializer_list>

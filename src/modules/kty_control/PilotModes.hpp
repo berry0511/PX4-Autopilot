@@ -31,6 +31,9 @@ public:
 		bool xy{}, z{};
 	};
 
+	void discardCommand() { _loop.discardCommand(); _allocation_down = NAN; }
+	void reanchor() { _loop.reanchor(); _allocation_down = NAN; }
+
 	void clear() { _started = false; _guidance = Guidance::Pilot; _landing = false; _allocation_down = NAN; }
 
 	// NED velocity intent for the completed allocation, not the
