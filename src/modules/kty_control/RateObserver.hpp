@@ -107,15 +107,22 @@ public:
 	}
 
 	// MAX model-domain allocation result, not a motor command or a PWM value.
-	bool feedback(double realized, double gain_scale)
+	bool feedback(double realized, double gain_scale, bool valid_input = true)
 	{
 		if (!_pending || !std::isfinite(realized) || !(gain_scale > 0.) || !std::isfinite(gain_scale)) {
 			return invalidate();
 		}
 
 		_scale = gain_scale;
-		_rate += _dt * (_power + _disturbance);
-		_power += _alpha * (_gain * gain_scale * realized - _power);
+		// No allocation measurement: correct from gyro, do not repeatedly
+		// inject a stale torque or infer that the motor stopped.
+		if (valid_input) {
+			_rate += _dt * (_power + _disturbance);
+			_power += _alpha * (_gain * gain_scale * realized - _power);
+		} else {
+			_rate += _dt * _disturbance;
+			_power = 0.;
+		}
 		_pending = false;
 
 		if (!std::isfinite(_rate) || !std::isfinite(_power)) {

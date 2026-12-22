@@ -1,6 +1,7 @@
 #pragma once
 
 #include "QuadRateLoop.hpp"
+#include <parameters/param.h>
 #include <lib/ringbuffer/TimestampedRingBuffer.hpp>
 #include <ControlAllocationPseudoInverse.hpp>
 #include <ActuatorEffectivenessRotors.hpp>
@@ -21,14 +22,16 @@ public:
 	// The allocator may finish after a newer demand was sent. Match the
 	// exact sample, not the nearest older entry (a skipped tick was not sent).
 	struct FeedbackWindow {
-		struct Stamp { uint64_t time_us{}; };
+		struct Stamp { uint64_t time_us{}; double scale{1.}; };
 		TimestampedRingBuffer<Stamp, 4> sent;
 		uint64_t received{};
+		double scale{};
 
 		void reset()
 		{
 			sent.reset();
 			received = 0;
+			scale = 0.;
 		}
 
 		bool accept(uint64_t stamp, uint64_t observer_time)
@@ -40,6 +43,7 @@ public:
 			for (int i = 0; i < sent.entries(); ++i) {
 				if (sent[idx].time_us == stamp) {
 					received = stamp;
+					scale = sent[idx].scale;
 					return true;
 				}
 
@@ -52,8 +56,35 @@ public:
 
 	NativeAllocation() : ModuleParams(nullptr), _rotors(this) {}
 
+	bool changed()
+	{
+		ModuleParams::updateParams();
+		ActuatorEffectiveness::EffectivenessMatrix candidate{};
+		const auto &geometry = _rotors.geometry();
+
+		if (geometry.num_rotors != 4 || ActuatorEffectivenessRotors::computeEffectivenessMatrix(geometry, candidate) != 4
+		    || !candidate.isAllFinite()) { return true; }
+
+		for (int i = 0; i < 4; ++i) {
+			for (int j = 0; j < 6; ++j) {
+				if (fabsf(candidate(j, i) - _matrix(j, i)) > 0.f) { return true; }
+			}
+		}
+
+		float p[7]{};
+		if (!readModel(p)) { return true; }
+
+		for (int i = 0; i < 7; ++i) {
+			if (fabsf(p[i] - _parameters[i]) > 0.f) { return true; }
+		}
+
+		return false;
+	}
+
 	bool configure()
 	{
+		_window.reset();
+		_applied = {};
 		ModuleParams::updateParams();
 		_matrix.setZero();
 		const auto &geometry = _rotors.geometry();
@@ -80,7 +111,23 @@ public:
 		setNormalizeRPY(true);
 		setEffectivenessMatrix(_matrix, {}, {}, 4, true);
 		updatePseudoInverse();
-		return true;
+		// Require an independent normalized basis, with every motor
+		// able to increase and decrease thrust around positive trim.
+		for (int i = 0; i < 4; ++i) {
+			if (!(_mix(i, THRUST_Z) < 0.f)) { return false; }
+		}
+
+		for (int axis : axes) {
+			for (int row : axes) {
+				float projected = 0.f;
+				for (int i = 0; i < 4; ++i) { projected += _matrix(row, i) * _mix(i, axis); }
+
+				const float expected = row == axis ? 1.f : 0.f;
+				if (!(fabsf(projected * _control_allocation_scale(row) - expected) < .01f)) { return false; }
+			}
+		}
+
+		return configureDynamics();
 	}
 
 	bool publish(const QuadRateLoop::Command &trace, uint64_t now)
@@ -99,7 +146,7 @@ public:
 		// The torque publication schedules the allocator.
 		if (!_thrust.publish(thrust) || !_torque.publish(torque)) { return false; }
 
-		_window.sent.push({trace.allocation_time});
+		_window.sent.push({trace.allocation_time, trace.scale});
 		return true;
 	}
 
@@ -117,17 +164,59 @@ public:
 		_applied = {};
 	}
 
-	void feedback(QuadRateLoop::Sample &sample)
+	// Accumulate sample-to-first-consumption ages, not just publication times.
+	void diagnostics(float *d) const
 	{
+		d[38] = float(_received);
+		d[39] = float(_late);
+		d[40] = float(_oldest);
+		d[41] = float(_age);
+		d[42] = float(_model.physical);
+		d[43] = float(_model.tau);
+		d[47] = float(_invalid);
+		d[48] = float(_expired);
+		d[49] = float(_held_age);
+		d[50] = float(_held_max);
+	}
+
+	void feedback(QuadRateLoop::Sample &sample, bool mismatch)
+	{
+		sample.dynamics = _model;
+
+		if (mismatch) {
+			sample.applied = {};
+			sample.applied.missing = true;
+			return;
+		}
+
 		actuator_motors_s motors{};
 
 		if (!_window.sent.empty() && _motors.copy(&motors)
 		    && _window.accept(motors.timestamp_sample, sample.time_us)) {
 			ActuatorVector values{};
+			bool interior = true;
 
 			for (int i = 0; i < 4; ++i) {
-				values(i) = std::isfinite(motors.control[i]) ? motors.control[i] : 0.f;
+				values(i) = motors.control[i];
+
+				if (!(values(i) >= 0.f && values(i) <= 1.f)) {
+					++_invalid;
+					_applied = {};
+					sample.applied = {};
+					sample.applied.missing = true;
+					return;
+				}
+
+				interior &= values(i) > 0.f && values(i) < 1.f;
 			}
+
+			_applied.scale = _window.scale;
+			_applied.interior = interior;
+			_applied.sample = motors.timestamp_sample;
+			_age = sample.time_us - motors.timestamp_sample;
+			++_received;
+			if (_age > Timing::period_us) { ++_late; }
+			if (_age > _oldest) { _oldest = _age; }
 
 			setActuatorSetpoint(values);
 			const auto applied = getAllocatedControl();
@@ -136,9 +225,76 @@ public:
 		}
 
 		sample.applied = _applied;
+		_held_age = _applied.sample && _applied.sample <= sample.time_us ? sample.time_us - _applied.sample : 0;
+		if (_held_age > _held_max) { _held_max = _held_age; }
+
+		// Only predict through the expected control hold, including
+		// the divider tick. Unknown force is not a stop or a revoke.
+		if (!_window.sent.empty() && (!_held_age || _held_age > Timing::period_us * Timing::control_divisor)) {
+			sample.applied = {};
+			sample.applied.missing = true;
+			++_expired;
+		}
 	}
 
 private:
+	static bool readModel(float (&p)[7])
+	{
+		const char *names[]{"KTY_JXX", "KTY_JYY", "KTY_JZZ", "KTY_MOT_TAU",
+				    "KTY_MOT_IDLE", "KTY_MOT_QUAD", "THR_MDL_FAC"};
+		for (unsigned i = 0; i < 7; ++i) {
+			if (param_get(param_find(names[i]), &p[i]) != PX4_OK || !std::isfinite(p[i])) { return false; }
+		}
+
+		return true;
+	}
+
+	bool configureDynamics()
+	{
+		// The generic real board has no known airframe. Keep the declared
+		// MAX reference profile for all-zero inertia; never infer X500 from
+		// the board ID or silently accept a partial physical description.
+		if (!readModel(_parameters)) { return false; }
+		const auto &p = _parameters;
+		_model = {};
+
+		if (fabsf(p[0]) + fabsf(p[1]) + fabsf(p[2]) <= 0.f) { return true; }
+
+		if (!(p[3] >= .004f && p[3] <= .5f && p[4] >= 0.f && p[4] <= .5f
+		      && p[5] >= 0.f && p[5] <= 1.f && p[6] >= 0.f && p[6] <= 1.f)) { return false; }
+
+		_model.tau = p[3];
+		_model.idle = p[4];
+		_model.quadratic = p[5];
+		_model.inverse = p[6];
+
+		// Native normalized torque -> differential drive -> Nm ->
+		// angular acceleration. FRD/FLU signs cancel on the diagonal.
+		// A common drive curve scales all four rotors at the hover point.
+		for (int axis = 0; axis < 3; ++axis) {
+			if (!(p[axis] > 0.f)) { return false; }
+			double moment = 0.;
+
+			for (int i = 0; i < 4; ++i) {
+				moment += double(_matrix(axis, i)) * double(_mix(i, axis));
+			}
+
+			const double gain = moment * (axis == YAW ? yaw : rp) / double(p[axis]);
+
+			if (!(gain > 0. && std::isfinite(gain))) { return false; }
+
+			_model.gain(axis) = gain;
+		}
+
+		_model.physical = true;
+		return true;
+	}
+
+	float _parameters[7]{};
+	QuadRateLoop::Dynamics _model{};
+	uint64_t _age{}, _oldest{}, _held_age{}, _held_max{};
+	unsigned _expired{};
+	unsigned _received{}, _late{}, _invalid{};
 	static constexpr double rp = 1.4142135623730951 / 90.;
 	static constexpr double yaw = .5 / 90.;
 	ActuatorEffectivenessRotors _rotors;

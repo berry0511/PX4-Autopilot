@@ -15,6 +15,7 @@
 #include <uORB/topics/kty_control_history.h>
 #include <uORB/topics/manual_control_setpoint.h>
 #include <uORB/topics/vehicle_status.h>
+#include <uORB/topics/vehicle_land_detected.h>
 #include <uORB/topics/debug_array.h>
 #include <uORB/topics/kty_takeoff_cancel.h>
 #include <uORB/topics/kty_flight_state.h>
@@ -240,8 +241,20 @@ private:
 
 		if (_params.update(&update) || !_checked) {
 			if (param_get(param_find("MIS_TAKEOFF_ALT"), &_height) != PX4_OK) { _height = NAN; }
-			_configured = _native.configure();
-			_checked = true;
+			_pending_model |= !_checked || !_configured || _native.changed();
+		}
+
+		if (_pending_model) {
+			Status status{};
+
+			// Never re-project outstanding motor samples under new
+			// geometry. Parameter traffic alone must not reset a loop.
+			if (!_checked || (_vehicle.copy(&status) && status.arming_state == Status::ARMING_STATE_DISARMED)) {
+				_configured = _native.configure();
+				_checked = true;
+				_pending_model = false;
+				clear();
+			}
 		}
 
 		// An arming-state callback can arrive without a new IMU sample.
@@ -328,6 +341,10 @@ private:
 			d.data[23] = _running ? 1.f : 0.f;
 			d.data[24] = _driving ? 1.f : 0.f;
 			d.data[37] = 1.f; // PX4 state, not a private arm session
+			_native.diagnostics(d.data);
+			d.data[51] = float(_pending_model);
+			for (int i = 0; i < 3; ++i) { d.data[44 + i] = float(_trace.effectiveness(i)); }
+
 			d.data[25] = float(_first_failure);
 
 			if (_first_failure) {
@@ -551,7 +568,11 @@ private:
 		s.gyro = matrix::Vector3d{bin.angle(0), -bin.angle(1), -bin.angle(2)} * kty::Timing::observer_hz;
 		const auto &dv = bin.velocity;
 		s.up_acceleration = (-double(kty::Timing::observer_hz) * q.rotateVector(dv)(2) - 9.80665) * 100.;
-		_native.feedback(s);
+		vehicle_land_detected_s land{};
+		s.free_flight = _land.copy(&land) && land.timestamp > 0 && land.timestamp <= s.time_us
+				&& s.time_us - land.timestamp <= 500000 && !land.ground_contact
+				&& !land.landed && !land.in_ground_effect && !land.in_descend;
+		_native.feedback(s, _pending_model);
 		if (!_modes.step(_mode, pilot, bin.pose.nav, s, yaw, _trace, _position_entry, _guidance, double(_height) * 100., _finish_takeoff)) { return false; }
 
 		_count.fetch_add(1);
@@ -576,8 +597,9 @@ private:
 	uORB::Publication<kty_control_receipt_s> _receipts{ORB_ID(kty_control_receipt)};
 #endif
 	uORB::Subscription _control_mode{ORB_ID(vehicle_control_mode)};
+	uORB::Subscription _land{ORB_ID(vehicle_land_detected)};
 	uORB::Subscription _params{ORB_ID(parameter_update)};
-	bool _configured{}, _checked{};
+	bool _configured{}, _checked{}, _pending_model{};
 	uORB::SubscriptionCallbackWorkItem _armed{this, ORB_ID(actuator_armed)};
 	kty::NativeAllocation _native;
 	uORB::Publication<trajectory_setpoint_s> _trajectory{ORB_ID(trajectory_setpoint)};

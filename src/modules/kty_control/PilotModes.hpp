@@ -69,6 +69,7 @@ public:
 
 		if (!_started) {
 #ifdef KTY_PX4_ALLOCATION
+			_loop.setDynamics(s.dynamics);
 			if (s.airborne || !_loop.reset(true, z, xy, true)) {
 #else
 			if (s.airborne || !_loop.reset(true, z, xy, true,
@@ -147,7 +148,13 @@ public:
 			// PX4 positive pitch: forward. MAX yaw is measured from East toward North.
 			const matrix::Vector2<double> body{pitch, -roll};
 			horizontal.command = HorizontalControl::Command::Velocity;
-			horizontal.goal = matrix::Dcm2<double>(yaw) * body * (100. / fmax(1., body.norm()));
+			// M32: radial limit from velocity error in 0..50 stick units,
+			// before clipping the diagonal goal. Keep the 1 m/s pilot envelope.
+			constexpr double speed = 100.; // cm/s
+			const matrix::Vector2<double> intent = matrix::Dcm2<double>(yaw) * body;
+			const double error = 50. * (intent - horizontal.velocity / speed).norm();
+			horizontal.roll_limit = fmax(.05, fmin(50., error) * atan2(600. / 50., 980.665));
+			horizontal.goal = intent * (speed / fmax(1., body.norm()));
 
 		} else if (xy) {
 			// MAX XYLock brakes on entry. Once captured, repeated

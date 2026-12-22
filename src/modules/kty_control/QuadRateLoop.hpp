@@ -17,18 +17,42 @@ namespace kty
 class QuadRateLoop
 {
 public:
+	// Diagonal FLU acceleration per internal differential unit at unit
+	// thrust slope. Scale the forward and inverse paths together.
+	struct Dynamics {
+		matrix::Vector3d gain{5.5, 5.5, 1.};
+		double tau{.07f}, idle{}, quadratic{}, inverse{};
+		bool physical{};
+
+		// Differentiate the plant after FunctionMotors' inverse curve
+		// and the driver's minimum-to-maximum affine map.
+		double slope(double collective) const
+		{
+			const double b = 1. - inverse;
+			const double derivative = sqrt(b * b + 4. * inverse * collective);
+			const double drive = 2. * collective / (b + derivative);
+			const double motor = idle + (1. - idle) * drive;
+			return (1. - idle) * (1. - quadratic + 2. * quadratic * motor) / derivative;
+		}
+	};
+
 	struct Applied {
 		matrix::Vector3d realized{};
 		double collective{};
+		uint64_t sample{};
+		double scale{};
+		bool interior{}, missing{};
 	};
 
 	struct Sample {
 		Applied applied{};
+		Dynamics dynamics{};
 		uint64_t time_us{};
 		matrix::Vector3d gyro{};
 		matrix::Quatd tilt{}; // yaw removed, forward rotation for acceleration filtering
 		double up_acceleration{}, cosine{};
 		bool airborne{};
+		bool free_flight{}; // fresh platform contact report; learning only
 		bool idle{}; // equal motor minimum, no attitude torque
 		bool observer_only{}; // catch-up bin; keep previously applied command
 		bool stopped{}; // actual output inhibited; do not feed fictitious thrust to ESO
@@ -53,10 +77,12 @@ public:
 		matrix::Vector3d request{};
 		double throttle{};
 		uint64_t allocation_time{};
+		double scale{1.};
 	};
 
 	struct Trace : Command {
 		FlightState::Flags flight{};
+		matrix::Vector3d effectiveness{};
 		HorizontalControl::Output horizontal{};
 		HeightControl::Output height{};
 		AngleTracker::Output tracking{};
@@ -101,17 +127,25 @@ public:
 		_filtered.zero();
 		_command = {};
 		_last = 0;
-		_scale = 1.;
+		_scale = _model.slope(.5);
+		_operating_point = .5;
 		_hover = 0.;
 		_phase = 0;
 		_angle_mode = angle_mode;
+		RateObserver::Profile roll{}, pitch{}, yaw = RateObserver::Profile::yaw(Timing::observer_hz);
+		roll.lag = pitch.lag = _model.tau;
+		roll.effectiveness = _model.gain(0);
+		pitch.effectiveness = _model.gain(1);
+		yaw.effectiveness = _model.gain(2);
 		_ready = (!detect || angle_mode) && ((!height_mode && !horizontal_mode) || angle_mode)
-			 && _vertical.reset(Timing::observer_hz) && _axes[0].reset({}) && _axes[1].reset({})
-			 && _axes[2].reset(RateObserver::Profile::yaw(Timing::observer_hz));
+			 && _vertical.reset(Timing::observer_hz) && _axes[0].reset(roll) && _axes[1].reset(pitch)
+			 && _axes[2].reset(yaw);
 		return _ready;
 	}
 
 #ifdef KTY_PX4_ALLOCATION
+	void setDynamics(const Dynamics &model) { _model = model; }
+
 	// A cancellation resolved after flight detection must survive the
 	// next observer tick, without changing the applied motor feedback.
 	void retainResolvedCommand(const Command &resolved) { _command = resolved; }
@@ -193,6 +227,9 @@ private:
 
 #ifdef KTY_PX4_ALLOCATION
 		_held = s.applied;
+		const bool missing = _held.missing && !s.stopped;
+#else
+		const bool missing = false;
 #endif
 		const bool ground_idle = s.idle && !_flight.flags().airborne;
 
@@ -227,9 +264,24 @@ private:
 			acceleration(i) = frame.axes[i].acceleration;
 		}
 
-		if (!_vertical.correct(s.up_acceleration, frame.vertical)) {
+		if (!_vertical.correct(s.up_acceleration, frame.vertical, !missing)) {
 			return invalidate();
 		}
+
+		// Schedule around the measured hover point, not instantaneous
+		// stick or requested power. No learning on the ground, in a gap,
+		// on a clipped/old allocation or outside the vertical ESO domain.
+#ifdef KTY_PX4_ALLOCATION
+		if (_model.physical && airborne && s.free_flight && !s.stopped && !missing && !s.observer_only
+		    && _held.interior && _held.sample && s.time_us > _held.sample
+		    && s.time_us - _held.sample <= Timing::period_us * Timing::control_divisor
+		    && s.cosine > .9 && frame.vertical.hover > 10. && frame.vertical.hover < 95.) {
+			_operating_point += (1. / Timing::observer_hz) * (frame.vertical.hover * .01 - _operating_point);
+		}
+
+#endif
+		_scale = target.gain_scale * _model.slope(_operating_point);
+		frame.effectiveness = _model.gain * _scale;
 
 		if (controlDue()) {
 			if (horizontal && !_horizontal.advance(*horizontal, airborne, angles->yaw, _tracker.yawRate(), _horizontal_output)) {
@@ -275,7 +327,7 @@ private:
 			}
 
 			if (!s.observer_only && !s.stopped) {
-				auto request = demand(target, frame.axes, _filtered, _scale);
+				auto request = demand(target, frame.axes, _filtered, _scale, _model);
 
 #ifdef KTY_PX4_ALLOCATION
 				if (ground_idle) { request.zero(); }
@@ -286,7 +338,7 @@ private:
 				}
 
 #endif
-				_command = {request, ground_idle ? 0. : fmin(100., target.throttle), s.time_us};
+				_command = {request, ground_idle ? 0. : fmin(100., target.throttle), s.time_us, _scale};
 			}
 
 			if (s.stopped || (ground_idle && !s.observer_only)) {
@@ -298,7 +350,7 @@ private:
 				}
 
 #endif
-			} else if (_detect && !s.observer_only) {
+			} else if (_detect && !s.observer_only && !missing) {
 				const matrix::Vector3d rates{frame.axes[0].rate, frame.axes[1].rate, frame.axes[2].rate};
 
 				if (!_flight.update(_held.collective, frame.vertical.hover, height ? height->acceleration : s.up_acceleration, s.cosine,
@@ -307,17 +359,21 @@ private:
 				}
 			}
 
-			_scale = target.gain_scale;
 			_hover = frame.vertical.hover;
 		}
 
+		double applied_scale = _scale;
+#ifdef KTY_PX4_ALLOCATION
+		if (_held.scale > 0.) { applied_scale = _held.scale; }
+#endif
+
 		for (int i = 0; i < 3; ++i) {
-			if (!_axes[i].feedback(_held.realized(i), _scale)) {
+			if (!_axes[i].feedback(_held.realized(i), applied_scale, !missing)) {
 				return invalidate();
 			}
 		}
 
-		if (!_vertical.feedback(_held.collective, s.cosine)) {
+		if (!_vertical.feedback(_held.collective, s.cosine, !missing)) {
 			return invalidate();
 		}
 
@@ -336,7 +392,7 @@ private:
 
 public:
 	static matrix::Vector3d demand(const Target &t, const RateObserver::Estimate (&axes)[3],
-				     const matrix::Vector3d &acc, double scale)
+				     const matrix::Vector3d &acc, double scale, const Dynamics &model)
 	{
 		matrix::Vector3d u{};
 
@@ -344,12 +400,12 @@ public:
 			const double desired = 10. * (t.rate(i) - axes[i].rate) + t.acceleration(i);
 			const double slope = 10. * (t.acceleration(i) - acc(i)) + t.jerk(i);
 			const double change = 36. * (desired - acc(i)) + slope;
-			const double active = acc(i) - axes[i].filtered + static_cast<double>(.07f) * change;
-			u(i) = (t.pre_rp ? active : 10. * t.rate(i)) / (5.5 * scale);
+			const double active = acc(i) - axes[i].filtered + model.tau * change;
+			u(i) = (t.pre_rp ? active : 10. * t.rate(i)) / (model.gain(i) * scale);
 		}
 
 		const double yaw = 5. * (t.rate(2) - axes[2].rate) + t.acceleration(2);
-		u(2) = (t.pre_yaw ? yaw - axes[2].filtered : t.rate(2)) / scale;
+		u(2) = (t.pre_yaw ? yaw - axes[2].filtered : t.rate(2)) / (model.gain(2) * scale);
 		return u;
 	}
 
@@ -374,6 +430,8 @@ private:
 	bool _height_mode{};
 	AngleTracker _tracker{};
 	AngleTracker::Output _tracking{};
+	Dynamics _model{};
+	double _operating_point{.5};
 	bool _angle_mode{};
 	RateSpectrum::Basis _basis{};
 	RateSpectrum _spectra[3]{};

@@ -1,0 +1,37 @@
+#!/bin/sh
+# Standard SIH quad design: 0.2 m arms, 5 N and 0.1 Nm per rotor.
+param set CA_ROTOR0_PX 0.2
+param set CA_ROTOR0_PY 0.2
+param set CA_ROTOR0_CT 5.0
+param set CA_ROTOR0_KM 0.02
+param set CA_ROTOR1_PX -0.2
+param set CA_ROTOR1_PY -0.2
+param set CA_ROTOR1_CT 5.0
+param set CA_ROTOR1_KM 0.02
+param set CA_ROTOR2_PX 0.2
+param set CA_ROTOR2_PY -0.2
+param set CA_ROTOR2_CT 5.0
+param set CA_ROTOR2_KM -0.02
+param set CA_ROTOR3_PX -0.2
+param set CA_ROTOR3_PY 0.2
+param set CA_ROTOR3_CT 5.0
+param set CA_ROTOR3_KM -0.02
+
+# Nominal principal inertias, motor response and output range.
+param set KTY_JXX 0.025
+param set KTY_JYY 0.025
+param set KTY_JZZ 0.03
+param set KTY_MOT_TAU 0.05
+param set KTY_MOT_IDLE 0.15
+param set KTY_MOT_QUAD 0
+param set CA_AIRFRAME 0
+param set CA_ROTOR_COUNT 4
+param set THR_MDL_FAC 0
+param set SIH_L_ROLL 0.2
+param set SIH_L_PITCH 0.2
+param set SIH_IXX 0.025
+param set SIH_IYY 0.025
+param set SIH_IZZ 0.03
+param set SIH_T_MAX 5
+param set SIH_Q_MAX 0.1
+param set SIH_T_TAU 0.05

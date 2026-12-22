@@ -178,6 +178,12 @@ if ! param compare SYS_AUTOSTART 4001 || ! param compare SIM_GZ_EN 1 ||
 	echo "ERROR [kty] expected X500, native Gazebo and 250 Hz IMU integration"
 	exit 1
 fi
+# Dedicated X500 physical design. Apply after saved and environment overrides.
+. "${R}etc/init.d/rc.kty_x500"
+for motor in 1 2 3 4; do
+	param set "SIM_GZ_EC_MIN${motor}" 150
+	param set "SIM_GZ_EC_MAX${motor}" 1000
+done
 dataman start
 . px4-rc.gzsim
 

@@ -71,3 +71,34 @@ speed through the Commander handover; LAND/DESCEND retain the descent
 intent. This does not request a mode change. It requires valid attitude,
 height, vertical speed and acceleration; no blind descent on invalid Z.
 IMU clipping remains a separate invalid-input fault, not a heading event.
+
+## Airframe response and feedback
+
+The physical profile uses PX4 CA positions relative to CG, CT in N at
+full drive and signed KM in m. It requires independent quad axes,
+positive motor trim, principal inertia KTY_JXX/JYY/JZZ (kg m²), motor lag
+KTY_MOT_TAU (s), drive minimum KTY_MOT_IDLE and actual quadratic fraction
+KTY_MOT_QUAD. CA does not identify inertia, motor curves or time constants;
+THR_MDL_FAC describes inverse compensation, not the physical curve. These
+are airframe specifications, not per-airframe control gains. Only change
+them on the ground and restart. X500 uses one design file in SITL and
+HITL. Standard SIH thrust is linear. The generic real H743 has no airframe
+specifications; three zero inertias explicitly retain the unqualified
+reference profile. It must not be treated as a configured aircraft.
+
+Project each normalized mixer column through the physical moment row;
+divide by inertia and apply the MAX differential unit conversion. Schedule
+its thrust derivative around a bounded hover operating point updated from
+the existing vertical ESO only with live interior allocations in free flight.
+This does not estimate inertia or CG. No velocity envelope increase: M32
+stick error operates in the selected 1 m/s envelope. Angular R/P prediction
+and inverse dynamics use motor lag. Yaw retains the reference single tick.
+The vertical model is unchanged apart from unknown allocation handling.
+
+Diagnostic array 38..41: accepted and late counts, maximum and latest
+sample-to-first-consumption us. 42..46: physical profile flag, lag and
+current R/P/Y effectiveness (rad/s² per internal unit). 47..51: invalid
+motor frames, missing feedback ticks, current and peak held age us, pending
+configuration. A missing CA reply is not a stop, a new arming gate or a
+measured zero. Freeze gain learning and omit stale torque prediction.
+No guarantee of motor stop on a full upstream outage.

@@ -1,0 +1,58 @@
+module_name: kty_control
+parameters:
+- group: KTY Airframe
+  definitions:
+    KTY_JXX:
+      description:
+        short: Roll inertia about CG in kg m^2 (all inertias zero selects MAX reference profile)
+      type: float
+      default: 0.0
+      min: 0
+      max: 100
+      decimal: 6
+      reboot_required: true
+    KTY_JYY:
+      description:
+        short: Pitch inertia about CG in kg m^2
+      type: float
+      default: 0.0
+      min: 0
+      max: 100
+      decimal: 6
+      reboot_required: true
+    KTY_JZZ:
+      description:
+        short: Yaw inertia about CG in kg m^2
+      type: float
+      default: 0.0
+      min: 0
+      max: 100
+      decimal: 6
+      reboot_required: true
+    KTY_MOT_TAU:
+      description:
+        short: Mean incremental motor time constant in seconds
+      type: float
+      default: 0.07
+      min: 0.004
+      max: 0.5
+      decimal: 6
+      reboot_required: true
+    KTY_MOT_IDLE:
+      description:
+        short: Normalized actuator idle relative to full drive
+      type: float
+      default: 0.0
+      min: 0
+      max: 0.5
+      decimal: 6
+      reboot_required: true
+    KTY_MOT_QUAD:
+      description:
+        short: Quadratic fraction of actual motor thrust curve before PX4 compensation
+      type: float
+      default: 1.0
+      min: 0
+      max: 1
+      decimal: 6
+      reboot_required: true

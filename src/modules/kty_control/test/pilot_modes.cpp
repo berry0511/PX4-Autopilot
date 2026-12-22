@@ -74,9 +74,9 @@ int main()
 
 	for (int j = 0; j < 3; ++j) { disturbed.axes[j].filtered = 1.; }
 
-	assert((Loop::demand(target, disturbed.axes, {}, 1.) - Loop::demand(target, zero.axes, {}, 1.)).norm() == 0.);
+	assert((Loop::demand(target, disturbed.axes, {}, 1., {}) - Loop::demand(target, zero.axes, {}, 1., {})).norm() == 0.);
 	target.pre_rp = target.pre_yaw = true;
-	const auto diff = Loop::demand(target, disturbed.axes, {}, 1.) - Loop::demand(target, zero.axes, {}, 1.);
+	const auto diff = Loop::demand(target, disturbed.axes, {}, 1., {}) - Loop::demand(target, zero.axes, {}, 1., {});
 	assert(diff(0) < 0. && diff(1) < 0. && diff(2) < 0.);
 	puts("PASS timing, unavailable inputs, compensation off/on");
 }

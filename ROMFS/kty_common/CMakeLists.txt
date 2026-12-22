@@ -37,6 +37,7 @@ if(PX4_BOARD STREQUAL "px4_sitl")
 		endif()
 	endforeach()
 
+	kty_romfs(init.d/rc.kty_x500 init.d/rc.kty_x500)
 	kty_romfs(init.d-posix/rcS init.d-posix/rcS)
 	foreach(file px4-rc.gzsim px4-rc.mavlink airframes/4001_gz_x500)
 		kty_romfs(${native}/init.d-posix/${file} init.d-posix/${file})
