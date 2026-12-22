@@ -837,6 +837,11 @@ Mavlink::set_hil_enabled(bool hil_enabled)
 {
 	int ret = OK;
 
+#if defined(KTY_H743_HITL)
+	// TELEM1 is for the GCS, even at a baud rate that could carry HIL.
+	hil_enabled = hil_enabled && is_usb_uart();
+#endif
+
 	/* enable HIL (only on links with sufficient bandwidth) */
 	if (hil_enabled && !_hil_enabled && _datarate > 5000) {
 		_hil_enabled = true;

@@ -401,7 +401,7 @@ MavlinkReceiver::handle_message(mavlink_message_t *msg)
 #if defined(KTY_H743_HITL)
 	// The USB HITL adapter sends measurements only. Never accept simulator
 	// truth as a second writer of attitude, position or inertial data.
-	if (_mavlink.get_hil_enabled() && _mavlink.get_instance_id() == 0
+	if (_mavlink.get_hil_enabled() && _mavlink.is_usb_uart()
 	    && msg->sysid == 242 && msg->compid == MAV_COMP_ID_PERIPHERAL) {
 		if (msg->msgid == MAVLINK_MSG_ID_HIL_SENSOR) {
 			handle_message_hil_sensor(msg);
@@ -2709,7 +2709,12 @@ MavlinkReceiver::handle_message_hil_gps(mavlink_message_t *msg)
 
 	device::Device::DeviceId device_id;
 	device_id.devid_s.bus_type = device::Device::DeviceBusType::DeviceBusType_MAVLINK;
+#if defined(KTY_H743_HITL)
+	// One USB-only HIL GPS, stable logical device across reconnects.
+	device_id.devid_s.bus = 0;
+#else
 	device_id.devid_s.bus = _mavlink.get_instance_id();
+#endif
 	device_id.devid_s.address = msg->sysid;
 	device_id.devid_s.devtype = DRV_GPS_DEVTYPE_SIM;
 

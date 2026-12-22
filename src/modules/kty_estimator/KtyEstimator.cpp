@@ -152,7 +152,7 @@ public:
 
 					device::Device::DeviceId id{};
 #if defined(KTY_H743_HITL)
-					// Only USB MAVLink instance 0 and the dedicated HIL sensor source.
+					// USB HIL GPS has logical bus 0, independent of MAVLink start order.
 					id.devid_s.bus_type = device::Device::DeviceBusType_MAVLINK;
 					id.devid_s.address = 242;
 #else

@@ -85,6 +85,18 @@ else
 	echo "ERROR [kty] HITL startup incomplete"
 fi
 rc_input start
+# A dedicated ground-station port. Do not source the full hardware rc.serial
+# or forward HIL traffic. Keep the USB simulator available if TELEM1 fails.
+param set MAV_0_CONFIG 101
+param set MAV_0_MODE 0
+param set MAV_0_FORWARD 0
+param set MAV_0_FLOW_CTRL 0
+param set MAV_0_RADIO_CTL 0
+param set-default MAV_0_RATE 0
+if ! mavlink start -d /dev/ttyS0 -b p:SER_TEL1_BAUD -m p:MAV_0_MODE -r p:MAV_0_RATE -Z -x
+then
+	echo "ERROR [kty] UART1 MAVLink unavailable"
+fi
 if ! cdcacm_autostart start
 then
 	mavlink start -d /dev/ttyACM0
