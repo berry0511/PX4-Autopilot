@@ -117,8 +117,8 @@ param set-default BAT1_N_CELLS 4
 param set-default COM_CPU_MAX -1
 param set-default COM_RAM_MAX -1
 
-# Don't require RC calibration and configuration
-param set-default COM_RC_IN_MODE 1
+# Prefer simulated input_rc through rc_update; AUTO remains independent of sticks.
+param set-default COM_RC_IN_MODE 2
 
 
 param set-default IMU_GYRO_FFT_EN 1

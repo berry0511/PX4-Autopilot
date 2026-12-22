@@ -55,7 +55,7 @@ asynchronous measurement timestamp; the GZ 1/1 timestamp contract is unchanged.
 Nominal H743 grid: 800 Hz observer, 400 Hz control; measure on the board.
 
 Uses the board manual control path (SBUS/CRSF receiver on RC, stabilized,
-altitude or position control), not SITL AUTO_TAKEOFF. No automatic arming.
+altitude or position control). Automatic guidance shares the same controller. No automatic arming.
 Parameters use a separate microSD file `/fs/microsd/kty_sih.bson`; verify
 receiver calibration and channel mapping separately. Check while disarmed:
 `simulator_sih status`, `pwm_out_sim status`, `kty_estimator status`,

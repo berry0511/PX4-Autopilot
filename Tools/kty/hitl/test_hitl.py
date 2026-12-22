@@ -119,6 +119,8 @@ def test():
             param(key, value)
         assert not link.pending and not link.confirmed
         remote.debug_float_array_send(1, b"KTY_HITL", 743, [0.]*21+[1.]+[0.]*36)
+        expect_error(lambda: tick(1.025))
+        remote.debug_float_array_send(2, b"KTY_HITL", 743, [0.]*21+[1., 2.]+[0.]*35)
         tick(1.03)
         assert link.confirmed
         test_backlog(link)
@@ -132,11 +134,15 @@ def test():
         for i, (mode, u, expected) in enumerate([
             (b.HIL, .5, [0]*4), (b.ARMED, .5, [0]*4),
             (b.ARMED | b.HIL, float("nan"), [0]*4),
-            (b.ARMED | b.HIL, .5, [150., 575., 1000., 362.5])
+            (b.ARMED | b.HIL, .5, [0., 500., 1000., 250.])
         ]):
             remote.hil_actuator_controls_send(10+i, [0., u, 1., .25]+[0.]*12, mode, 0)
             tick(1.05)
             assert out[-1] == expected
+        for stamp, u, speed in [(20, 0., 0.), (21, .15, 150.)]:
+            remote.hil_actuator_controls_send(stamp, [u]*4+[0.]*12, b.HIL | b.ARMED, 0)
+            tick(1.05)
+            assert all(abs(x-speed) < .001 for x in out[-1])
         expect_error(lambda: link.tick(1.16))
         assert out[-1] == [0.]*4
         expect_error(lambda: link.tick(5.))

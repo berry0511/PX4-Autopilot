@@ -142,7 +142,7 @@ static void entry(unsigned gyro, unsigned accel)
 				sample.time_us = bin.end;
 				assert(bin.pose.nav.xy == (bin.end >= entry_time));
 				if (bin.pose.nav.xy) { assert(fabs(bin.pose.nav.ve - .75) < 1.e-12); }
-				assert(modes.step(mode, {}, bin.pose.nav, sample, 0., trace, true, j >= n ? entry_time : 0));
+				assert(modes.step(mode, {}, bin.pose.nav, sample, 0., trace, j >= n ? entry_time : 0));
 				if (j >= n && bin.end < entry_time) { assert(trace.allocation_time == previous); }
 				return true;
 			}));
@@ -150,7 +150,7 @@ static void entry(unsigned gyro, unsigned accel)
 		assert(trace.allocation_time >= entry_time);
 		sample.time_us += Grid::period;
 		if (n % 2) { p.nav.xy = false; } else { p.nav.ve = NAN; }
-		assert(!modes.step(Mode::Position, {}, p.nav, sample, 0., trace, true, entry_time));
+		assert(!modes.step(Mode::Position, {}, p.nav, sample, 0., trace, entry_time));
 		assert(!trace.allocation_time);
 	}
 	printf("PASS Altitude -> Position, no early XY or allocation, current loss rejected: %u/%u\n", gyro, accel);
@@ -174,7 +174,7 @@ static void fresh_entry()
 	constexpr uint64_t start = 100000;
 	for (unsigned i = 0; i < 2; ++i) {
 		s.time_us = start - 1250 + 1250 * i;
-		assert(modes.step(Mode::Altitude, {}, nav, s, 0., t, true));
+		assert(modes.step(Mode::Altitude, {}, nav, s, 0., t));
 	}
 	assert(t.allocation_time == start);
 	unsigned last_g = 0, last_a = 0;
@@ -189,7 +189,7 @@ static void fresh_entry()
 		assert(!grid.push(imu, start + a, {{}, nav}, start + now, [&](const Grid::Bin &bin) {
 			s.time_us = bin.end;
 			s.observer_only = start + now - bin.end > Grid::max_age;
-			return modes.step(pos ? Mode::Position : Mode::Altitude, {}, bin.pose.nav, s, 0., t, true,
+			return modes.step(pos ? Mode::Position : Mode::Altitude, {}, bin.pose.nav, s, 0., t,
 					  pos ? start + 3470 : 0);
 		}));
 		assert(t.allocation_time == start + (pos ? 2500 : 0));

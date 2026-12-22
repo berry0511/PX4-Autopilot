@@ -9,7 +9,7 @@ set(kty_messages
 	KtyFlightState.msg
 	KtyGnssPvt.msg
 )
-if(CONFIG_MODULES_KTY_CONTROL AND PX4_BOARD STREQUAL "px4_sitl")
+if(CONFIG_MODULES_KTY_CONTROL)
 	list(APPEND kty_messages KtyTakeoffCancel.msg)
 endif()
 if(KTY_SITL_RECEIPTS)

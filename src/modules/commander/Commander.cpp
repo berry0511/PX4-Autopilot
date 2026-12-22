@@ -2011,7 +2011,7 @@ void Commander::run()
 		systemPowerUpdate();
 
 		landDetectorUpdate();
-#if defined(CONFIG_ARCH_BOARD_PX4_SITL) && defined(CONFIG_MODULES_KTY_CONTROL)
+#if defined(CONFIG_MODULES_KTY_CONTROL)
 		_user_mode_intention.retryTakeoffCancel();
 #endif
 
@@ -2320,7 +2320,7 @@ void Commander::landDetectorUpdate()
 			} else if (was_landed && !_vehicle_land_detected.landed) {
 				// Preserve PX4's auto-disarm interlock even without a control-state report.
 				_have_taken_off_since_arming = true;
-#if !defined(CONFIG_ARCH_BOARD_PX4_SITL) || !defined(CONFIG_MODULES_KTY_CONTROL)
+#if !defined(CONFIG_MODULES_KTY_CONTROL)
 				reportTakeoff(hrt_absolute_time());
 #endif
 			}
@@ -2340,7 +2340,7 @@ void Commander::landDetectorUpdate()
 		}
 	}
 
-#if defined(CONFIG_ARCH_BOARD_PX4_SITL) && defined(CONFIG_MODULES_KTY_CONTROL)
+#if defined(CONFIG_MODULES_KTY_CONTROL)
 	// A throttle ramp can clear landed before lift. Consume the MAX observation
 	// independently of the slower land detector; never use it to grant disarm.
 	if (isArmed() && !_vehicle_status.takeoff_time && !_vehicle_land_detected.landed) {

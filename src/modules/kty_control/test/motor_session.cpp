@@ -183,7 +183,7 @@ int main()
 	for (unsigned i = 0; i < kty::Timing::observer_hz; ++i) {
 		in.time_us = t + kty::Timing::period_us * i;
 		kty::QuadRateLoop::Trace trace{};
-		assert(modes.step(kty::PilotModes::Mode::Stabilized, {1., -1., 1., -.81}, {}, in, 0., trace, true));
+		assert(modes.step(kty::PilotModes::Mode::Stabilized, {1., -1., 1., -.81}, {}, in, 0., trace));
 
 		if (i) {
 			assert(trace.allocation_time == in.time_us - ((i + 1) % kty::Timing::control_divisor) * kty::Timing::period_us);
@@ -200,7 +200,7 @@ int main()
 		in.up_acceleration = i < 500 ? 220. : 0.;
 		in.idle = i >= 500;
 		kty::QuadRateLoop::Trace trace{};
-		assert(modes.step(kty::PilotModes::Mode::Stabilized, {0., 0., 0., in.idle ? -1. : 0.}, {}, in, 0., trace, true));
+		assert(modes.step(kty::PilotModes::Mode::Stabilized, {0., 0., 0., in.idle ? -1. : 0.}, {}, in, 0., trace));
 		if (in.idle) { assert(trace.flight.airborne && trace.flight.pre_rp && trace.flight.pre_yaw); }
 	}
 

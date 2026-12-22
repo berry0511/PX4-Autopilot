@@ -80,7 +80,7 @@
 #include <uORB/topics/vehicle_command.h>
 #include <uORB/topics/vehicle_global_position.h>
 #include <uORB/topics/vehicle_land_detected.h>
-#if defined(CONFIG_ARCH_BOARD_PX4_SITL) && defined(CONFIG_MODULES_KTY_CONTROL)
+#if defined(CONFIG_MODULES_KTY_CONTROL)
 #include <uORB/topics/kty_flight_state.h>
 #endif
 #include <uORB/topics/vtol_vehicle_status.h>
@@ -310,7 +310,7 @@ private:
 	uORB::Subscription					_vehicle_command_sub{ORB_ID(vehicle_command)};
 	uORB::Subscription					_vehicle_command_mode_executor_sub{ORB_ID(vehicle_command_mode_executor)};
 	uORB::Subscription					_vehicle_land_detected_sub{ORB_ID(vehicle_land_detected)};
-#if defined(CONFIG_ARCH_BOARD_PX4_SITL) && defined(CONFIG_MODULES_KTY_CONTROL)
+#if defined(CONFIG_MODULES_KTY_CONTROL)
 	uORB::Subscription _kty_flight_state_sub{ORB_ID(kty_flight_state)};
 #endif
 	uORB::Subscription					_vtol_vehicle_status_sub{ORB_ID(vtol_vehicle_status)};

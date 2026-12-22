@@ -40,11 +40,11 @@ static void batch()
 				sample.cosine = sample.tilt.dcm_z()(2);
 				sample.gyro = bin.angle * 800.;
 				const double stick = .12 * sin(.05 * double(i));
-				return modes.step(kty::PilotModes::Mode::Stabilized, {.2, -.1, .4, stick}, {}, sample, 0., trace, true);
+				return modes.step(kty::PilotModes::Mode::Stabilized, {.2, -.1, .4, stick}, {}, sample, 0., trace);
 			});
 			assert(rc == 0);
 
-			// Model KtyBoardControl's batch-end publish eligibility, not actual arming.
+			// Model KtyControl's batch-end publish eligibility, not actual arming.
 			if (wait || trace.allocation_time <= sent || trace.allocation_time > now
 			    || now - trace.allocation_time > kty::ImuGrid::max_age) { continue; }
 

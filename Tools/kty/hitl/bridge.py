@@ -34,10 +34,10 @@ def integer(param):
 
 def speeds(msg):
     u = msg.controls[:4]
-    if (msg.mode & (HIL | ARMED)) != HIL | ARMED or len(u) != 4 or not all(0 <= x <= 1 for x in u) or not any(u):
+    if (msg.mode & (HIL | ARMED)) != HIL | ARMED or len(u) != 4 or not all(0 <= x <= 1 for x in u):
         return [0.] * 4
     # 4001_gz_x500: non-reversible normalized motor command -> rad/s.
-    return [150. + 850. * x for x in u]
+    return [1000. * x for x in u]
 
 
 def timestamp(message):
@@ -146,6 +146,8 @@ class Link:
         elif self.system and kind == "DEBUG_FLOAT_ARRAY" and msg.name == "KTY_HITL" and msg.array_id == 743:
             if msg.time_usec <= self.diag_stamp:
                 return
+            if msg.data[22] != 2.:
+                raise RuntimeError("Update KTY HITL firmware: virtual motor range v2 required")
             if msg.data[21] != 1.:
                 raise RuntimeError("KTY HITL configuration invalid")
             self.last_kty, self.diag_stamp, self.diag = now, msg.time_usec, msg.data

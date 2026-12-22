@@ -4,7 +4,7 @@
 
 namespace kty
 {
-// MAX ordinary function 1. Guidance only in SITL; Commander owns disarming.
+// MAX ordinary function 1. Guidance only; Commander owns disarming.
 class DirectLand
 {
 public:

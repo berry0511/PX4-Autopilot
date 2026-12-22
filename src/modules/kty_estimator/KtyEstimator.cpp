@@ -1469,7 +1469,7 @@ private:
 						       && _frames.selection.selected == 0 && mag_stamp && now - mag_stamp <= 250000;
 				const bool historical = buffered() && (_backlog || _imu.updated() || now - sample > kty::Timing::pair_age_us);
 				_output->update(now, sample, _epoch, _frames.attitude(_alignment * integral),
-						_prediction, *_errors, heading, buffered() ? &imu : nullptr, historical);
+						_prediction, *_errors, heading, buffered() ? &imu : nullptr, historical, sample);
 			}
 
 #endif

@@ -47,8 +47,16 @@ PWMSim::PWMSim(bool hil_mode_enabled) :
 	OutputModuleInterface(MODULE_NAME, px4::wq_configurations::hp_default)
 {
 	_mixing_output.setAllDisarmedValues(PWM_SIM_DISARMED_MAGIC);
+	// Keep stop at zero and encode motor idle before the normalized
+	// transport loses the distinction. The KTY HIL models use the
+	// same nonreversible motor range as the native Gazebo X500.
+#if defined(CONFIG_MODULES_KTY_CONTROL) && defined(CONFIG_ARCH_BOARD_MICOAIR_H743_V2)
+	_mixing_output.setAllFailsafeValues(PWM_SIM_DISARMED_MAGIC);
+	_mixing_output.setAllMinValues(PWM_SIM_PWM_MIN_MAGIC + 150);
+#else
 	_mixing_output.setAllFailsafeValues(PWM_SIM_FAILSAFE_MAGIC);
 	_mixing_output.setAllMinValues(PWM_SIM_PWM_MIN_MAGIC);
+#endif
 	_mixing_output.setAllMaxValues(PWM_SIM_PWM_MAX_MAGIC);
 
 	_mixing_output.setIgnoreLockdown(hil_mode_enabled);

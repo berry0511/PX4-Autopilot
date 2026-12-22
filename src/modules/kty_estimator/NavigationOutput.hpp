@@ -315,6 +315,7 @@ struct NavigationOutput {
 			packet.timestamp = now;
 			packet.imu = *paired;
 			packet.accel_end = accel_end;
+			packet.historical = historical;
 			packet.attitude = a;
 			packet.local = l;
 			history.publish(packet);

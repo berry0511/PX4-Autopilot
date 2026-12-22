@@ -49,13 +49,11 @@ bool UserModeIntention::change(uint8_t user_intended_nav_state, ModeChangeSource
 		user_intended_nav_state = _handler->getReplacedModeIfAny(user_intended_nav_state);
 	}
 
-#if defined(CONFIG_ARCH_BOARD_PX4_SITL) && defined(CONFIG_MODULES_KTY_CONTROL)
+#if defined(CONFIG_MODULES_KTY_CONTROL)
 	// A normal LAND or HOLD request during spool-up cancels the ramp.
 	// Reject the requested mode, including forced LAND. Never intercept a
 	// failsafe action or use PX4's early !landed edge as proof of lift.
 	if (!from_failsafe && isArmed() && !_vehicle_status.failsafe && !_vehicle_status.takeoff_time
-	    && (_user_intented_nav_state == vehicle_status_s::NAVIGATION_STATE_AUTO_TAKEOFF
-		|| _vehicle_status.nav_state == vehicle_status_s::NAVIGATION_STATE_AUTO_TAKEOFF)
 	    && (user_intended_nav_state == vehicle_status_s::NAVIGATION_STATE_AUTO_LAND
 		|| user_intended_nav_state == vehicle_status_s::NAVIGATION_STATE_AUTO_LOITER)) {
 		_cancel_armed_time = _vehicle_status.armed_time;
@@ -105,7 +103,7 @@ bool UserModeIntention::change(uint8_t user_intended_nav_state, ModeChangeSource
 	return allow_change;
 }
 
-#if defined(CONFIG_ARCH_BOARD_PX4_SITL) && defined(CONFIG_MODULES_KTY_CONTROL)
+#if defined(CONFIG_MODULES_KTY_CONTROL)
 void UserModeIntention::retryTakeoffCancel()
 {
 	if (!_cancel_armed_time) {

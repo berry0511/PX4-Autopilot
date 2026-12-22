@@ -35,7 +35,7 @@
 
 #include <px4_platform_common/defines.h>
 #include <uORB/topics/vehicle_status.h>
-#if defined(CONFIG_ARCH_BOARD_PX4_SITL) && defined(CONFIG_MODULES_KTY_CONTROL)
+#if defined(CONFIG_MODULES_KTY_CONTROL)
 #include <uORB/Publication.hpp>
 #include <uORB/topics/kty_takeoff_cancel.h>
 #endif
@@ -105,7 +105,7 @@ public:
 	 */
 	void onDisarm();
 
-#if defined(CONFIG_ARCH_BOARD_PX4_SITL) && defined(CONFIG_MODULES_KTY_CONTROL)
+#if defined(CONFIG_MODULES_KTY_CONTROL)
 	void retryTakeoffCancel();
 #endif
 
@@ -123,7 +123,7 @@ private:
 	uint8_t _nav_state_after_disarming{vehicle_status_s::NAVIGATION_STATE_POSCTL}; ///< Mode that is switched into after landing/disarming
 
 	bool _had_mode_change{false};
-#if defined(CONFIG_ARCH_BOARD_PX4_SITL) && defined(CONFIG_MODULES_KTY_CONTROL)
+#if defined(CONFIG_MODULES_KTY_CONTROL)
 	uint64_t _cancel_armed_time{};
 	uORB::Publication<kty_takeoff_cancel_s> _cancel_pub{ORB_ID(kty_takeoff_cancel)};
 #endif ///< true if there was a mode change call since the last getHadModeChangeAndClear()

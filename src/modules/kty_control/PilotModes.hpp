@@ -1,6 +1,6 @@
 #pragma once
 #include <lib/kty/Timing.hpp>
-#include "QuadRateLoop.hpp"
+#include "DirectLand.hpp"
 
 namespace kty
 {
@@ -8,6 +8,7 @@ namespace kty
 class PilotModes
 {
 public:
+	enum class Guidance { Pilot, Takeoff, Hold, Land, Cancel };
 	enum class Mode { Stabilized, Altitude, Position };
 	struct Pilot {
 		double roll{}, pitch{}, yaw{}, throttle{}; // normalized, centered
@@ -30,24 +31,28 @@ public:
 		bool xy{}, z{};
 	};
 
-	void clear() { _started = false; _allocation_down = NAN; }
+	void clear() { _started = false; _guidance = Guidance::Pilot; _landing = false; _allocation_down = NAN; }
 
-	// Manual NED velocity intent for the completed allocation, not the
+	// NED velocity intent for the completed allocation, not the
 	// filtered vertical velocity or the output of the tracker.
 	float allocationDown() const { return _allocation_down; }
 
 	bool step(Mode mode, const Pilot &pilot, const Nav &nav, QuadRateLoop::Sample s, double yaw,
-		  QuadRateLoop::Trace &trace, bool board = false, uint64_t position_entry = 0)
+		  QuadRateLoop::Trace &trace, uint64_t position_entry = 0,
+		  Guidance guidance = Guidance::Pilot, double height_cm = 0., bool finish_takeoff = false)
 	{
 		// Only a bin missing XY from before acquisition belongs to
 		// Altitude history. Do not skip a valid, fresh allocation or
 		// fall back on a missing XY sample at/after entry.
-		if (board && _started && _mode == Mode::Altitude && mode == Mode::Position
+		if (_started && _mode == Mode::Altitude && mode == Mode::Position
 		    && !nav.xy && s.time_us < position_entry) {
 			mode = Mode::Altitude;
+			guidance = Guidance::Pilot;
 			s.observer_only = true;
 		}
 
+		const auto previous_xy = trace.horizontal.mode;
+		const auto previous_z = trace.height.mode;
 		const bool z = mode != Mode::Stabilized;
 		const bool xy = mode == Mode::Position;
 		trace = {};
@@ -59,12 +64,12 @@ public:
 			return false;
 		}
 
-		if (!_started || (!board && mode != _mode)) {
+		if (!_started) {
 #ifdef KTY_PX4_ALLOCATION
-			if (s.airborne || !_loop.reset(true, z, xy, board)) {
+			if (s.airborne || !_loop.reset(true, z, xy, true)) {
 #else
-			if (s.airborne || !_loop.reset(true, z, xy, board,
-						       board ? QuadAllocation::Spin::X500 : QuadAllocation::Spin::Reference)) {
+			if (s.airborne || !_loop.reset(true, z, xy, true,
+						       QuadAllocation::Spin::X500)) {
 #endif
 				clear();
 				return false;
@@ -82,7 +87,7 @@ public:
 			}
 		}
 		_mode = mode;
-		if (board && (!_loop.airborne() && (s.stopped || s.idle))) {
+		if (!_loop.airborne() && (s.stopped || s.idle)) {
 			_anchor_down = nav.down;
 			_moving = false;
 		}
@@ -147,12 +152,67 @@ public:
 			horizontal.command = HorizontalControl::Command::Lock;
 		}
 
+		// Mode changes select guidance, not a different rate loop, flight
+		// detector or integrator. Latch changes only on a control tick.
+		const bool due = _loop.controlDue() && !s.observer_only && !s.stopped;
+
+		if (guidance != Guidance::Pilot) {
+			if (!xy) { return false; }
+
+			const bool entering = _guidance == Guidance::Pilot;
+			if (entering) { _yaw_goal = yaw; }
+
+			t.angles = {0., 0., _yaw_goal};
+			t.yaw_command = AngleTracker::YawCommand::Lock;
+			height.command = HeightControl::Command::Continue;
+			horizontal.command = HorizontalControl::Command::Continue;
+			_moving = false;
+
+			if (guidance == Guidance::Cancel && !_landing && !_loop.airborne()) {
+				horizontal.command = HorizontalControl::Command::Lock;
+				height.command = HeightControl::Command::Velocity;
+				height.goal = DirectLand::velocity(height.position - height.home);
+
+			} else if (guidance == Guidance::Land || guidance == Guidance::Cancel) {
+				if (!_landing && !_land.enter(_loop.airborne(), true, 0.)) { return false; }
+				_landing = true;
+				DirectLand::Input in{};
+				in.enabled = in.automatic = true;
+				in.xy_hold = previous_xy == HorizontalControl::Command::Position;
+				in.z_hold = previous_z == HeightControl::Command::Position;
+				in.xy = horizontal.position;
+				in.z = height.position;
+				in.home = height.home;
+				if (due && !_land.guide(in).apply(horizontal, height, t)) { return false; }
+
+			} else if (entering && guidance == Guidance::Takeoff && !_loop.airborne()) {
+				height.command = HeightControl::Command::Takeoff;
+				height.goal = height_cm;
+
+			} else if (_landing || entering || (guidance == Guidance::Hold && _guidance == Guidance::Takeoff && !finish_takeoff)) {
+				horizontal.command = HorizontalControl::Command::Lock;
+				height.command = HeightControl::Command::Lock;
+				if (due) { _landing = false; }
+			}
+		} else if (_guidance != Guidance::Pilot) {
+			if (z && height.command == HeightControl::Command::Position) {
+				height.command = HeightControl::Command::Lock;
+				_moving = true;
+			}
+			if (due) { _landing = false; }
+		}
+
+		if (due) { _guidance = guidance; }
+
 		if (!_loop.stepAngles(s, t, trace, z ? &height : nullptr, xy ? &horizontal : nullptr)) {
 			clear();
 			return false;
 		}
 
 		if (trace.allocation_time == s.time_us) {
+#ifdef KTY_PX4_ALLOCATION
+			if (guidance == Guidance::Cancel && !_landing) { DirectLand::resolveRampCancel(trace); }
+#endif
 			_allocation_down = NAN;
 
 			if (z && !s.stopped) {
@@ -165,6 +225,10 @@ public:
 	}
 
 private:
+	Guidance _guidance{Guidance::Pilot};
+	bool _landing{};
+	double _yaw_goal{};
+	DirectLand _land{};
 	float _allocation_down{NAN};
 	QuadRateLoop _loop{};
 	double _anchor_down{};
