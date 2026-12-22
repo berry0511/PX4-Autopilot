@@ -72,9 +72,48 @@ static void climb(Modes::Mode mode, unsigned delay, unsigned cost)
 	       unsigned(mode), delay, cost, published, skipped, applied);
 }
 
+// A late slot must not consume the first Z-lock request on stick release.
+static void center(Modes::Mode mode, double climb)
+{
+	Modes modes;
+	Modes::Nav nav{};
+	nav.z = nav.xy = true;
+	Loop::Trace trace{};
+	Loop::Sample s{};
+	s.cosine = 1.;
+	s.time_us = 1000000;
+	auto step = [&](double stick, unsigned age) {
+		s.time_us += Grid::period;
+		s.applied.sample = s.time_us - Grid::period;
+		s.late_bin = Grid::observerOnly(s.time_us, s.time_us + age);
+		s.observer_only = s.late_bin;
+		assert(modes.step(mode, {0., 0., 0., stick}, nav, s, 0., trace));
+	};
+
+	for (unsigned i = 0; i < 400; ++i) {
+		nav.ad = i >= 20 ? -1. : 0.;
+		s.applied.collective = i >= 20 ? 40. : 0.;
+		step(1., 100);
+	}
+	assert(trace.flight.airborne);
+	for (unsigned i = 0; i < 6; ++i) { step(climb, 100); }
+	assert(trace.height.mode == kty::HeightControl::Command::Velocity);
+	const auto sent = trace.allocation_time;
+	step(climb, 100);
+	step(0., 2301);
+	step(0., 2500);
+	assert(trace.allocation_time == sent);
+	step(0., 100);
+	assert(trace.allocation_time == s.time_us);
+	assert(trace.height.mode == kty::HeightControl::Command::Lock);
+	printf("PASS airborne center mode=%u stick=%.1f: first fresh slot locked Z\n", unsigned(mode), climb);
+}
+
 int main()
 {
 	for (auto mode : {Modes::Mode::Altitude, Modes::Mode::Position}) {
+		center(mode, 1.);
+		center(mode, -1.);
 		for (unsigned delay : {300u, 800u, 950u}) {
 			for (unsigned cost : {50u, 100u, 200u}) { climb(mode, delay, cost); }
 		}

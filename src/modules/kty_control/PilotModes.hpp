@@ -120,6 +120,8 @@ public:
 		t.angles = {roll * M_PI / 6., pitch * M_PI / 6., -pilot.yaw * M_PI / 2.};
 		t.pre_rp = t.pre_yaw = s.airborne;
 		HeightControl::Input height{};
+		// A late bin cannot consume a pilot edge or the first Z lock.
+		const bool due = _loop.controlDue() && !s.observer_only && !s.stopped;
 		if (!z) {
 			t.throttle = (pilot.throttle + 1.) * 50.;
 
@@ -135,12 +137,12 @@ public:
 			if (fabs(climb) > 0.) {
 				height.command = HeightControl::Command::Velocity;
 				height.goal = 100. * climb;
-				if (_loop.controlDue()) {
+				if (due) {
 					_moving = true;
 					_lock_skip = 0;
 				}
 
-			} else if (_moving && _loop.controlDue()) {
+			} else if (_moving && due) {
 				// MAX M32 sends ZLock at 50 Hz. Each call re-anchors
 				// tracker position, even after braking. Leave the inner
 				// controller running between requests; never delay release.
@@ -170,8 +172,6 @@ public:
 
 		// Mode changes select guidance, not a different rate loop, flight
 		// detector or integrator. Latch changes only on a control tick.
-		const bool due = _loop.controlDue() && !s.observer_only && !s.stopped;
-
 		// Navigation recovery is not another takeoff request. Resolve a
 		// ground interruption exactly like a cancelled ramp, including the
 		// torque on a tilted vehicle and the next observer-only tick.
