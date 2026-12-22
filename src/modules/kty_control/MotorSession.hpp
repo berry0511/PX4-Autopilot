@@ -43,10 +43,15 @@ struct MotorSession {
 		const bool assisted = v.nav_state == vehicle_status_s::NAVIGATION_STATE_ALTCTL
 				      || v.nav_state == vehicle_status_s::NAVIGATION_STATE_POSCTL;
 		const bool neutral = safe(v, m);
+#if defined(KTY_H743_SIH)
+		constexpr auto expected_hil = vehicle_status_s::HIL_STATE_ON;
+#else
+		constexpr auto expected_hil = vehicle_status_s::HIL_STATE_OFF;
+#endif
 
 		if (!a.timestamp || now - a.timestamp > 750000 || !v.timestamp || now - v.timestamp > 750000
 		    || v.failsafe || v.calibration_enabled || v.rc_calibration_in_progress
-		    || v.hil_state != vehicle_status_s::HIL_STATE_OFF || v.is_vtol
+		    || v.hil_state != expected_hil || v.is_vtol
 		    || v.vehicle_type != vehicle_status_s::VEHICLE_TYPE_ROTARY_WING
 		    || (!manual && !assisted)
 		    || a.kill || a.lockdown || a.termination || a.in_esc_calibration_mode

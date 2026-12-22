@@ -34,3 +34,9 @@ px4_add_module(
 	DEPENDS px4_work_queue ControlAllocation VehicleActuatorEffectiveness ActuatorEffectiveness
 )
 target_compile_definitions(modules__kty_control PRIVATE KTY_PX4_ALLOCATION)
+if(PX4_BOARD_LABEL STREQUAL "kty_sih")
+	if(NOT CONFIG_BOARD_ROMFSROOT STREQUAL "kty_common/sih")
+		message(FATAL_ERROR "KTY SIH cannot use a hardware startup script")
+	endif()
+	target_compile_definitions(modules__kty_control PRIVATE KTY_H743_SIH)
+endif()

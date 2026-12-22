@@ -11,6 +11,12 @@ int main()
 	using M = manual_control_setpoint_s;
 	constexpr uint64_t t = 1000000;
 	V v{};
+#if defined(KTY_H743_SIH)
+	v.hil_state = V::HIL_STATE_ON;
+	constexpr auto wrong_hil = V::HIL_STATE_OFF;
+#else
+	constexpr auto wrong_hil = V::HIL_STATE_ON;
+#endif
 	v.timestamp = t;
 	v.vehicle_type = V::VEHICLE_TYPE_ROTARY_WING;
 	v.pre_flight_checks_pass = true;
@@ -64,7 +70,7 @@ int main()
 		case 12: rc.timestamp_sample--; break;
 		case 13: rc.throttle = NAN; break;
 		case 14: rc.data_source = M::SOURCE_MAVLINK_0; break;
-		case 15: status.hil_state = V::HIL_STATE_ON; break;
+		case 15: status.hil_state = wrong_hil; break;
 		case 16: status.rc_calibration_in_progress = true; break;
 		case 17: status.calibration_enabled = true; break;
 		case 18: status.is_vtol = true; break;

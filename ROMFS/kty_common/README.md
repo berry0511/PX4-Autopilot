@@ -1,6 +1,6 @@
 # KTY startup (PX4 v1.18.0)
 
-Only the H743-v2 and px4_sitl kty.px4board overlays select this ROMFS.
+The H743-v2 and px4_sitl kty.px4board overlays select this ROMFS.
 PX4 merges each overlay on top of the unmodified board default.px4board.
 Use the explicit _kty targets below. The default targets are not KTY;
 do not use them or old default build artifacts for KTY tests or flashing.
@@ -37,3 +37,32 @@ A stock allocator may publish even while disarmed; verify actual ESC output.
 Use the PX4 logger_topics.txt format. Startup seeds a missing profile but never
 replaces an existing one. Merge logger_topics.txt entries by hand on a system
 with an operator profile.
+
+## H743-v2 SIH (bench only; not a Gazebo client)
+
+Build `make micoair_h743-v2_kty_sih`. The independent overlay selects
+`kty_common/sih` for the PX4 1100 Quad X metadata and NSH boot script.
+Use only the identically named .px4 from this target's build directory.
+No additional boot flags or external simulator are required. Do not fly it.
+Keep physical motors disconnected for bench verification.
+
+Only virtual motors: PX4 control_allocator -> pwm_out_sim (HIL_ACT) ->
+actuator_outputs_sim -> simulator_sih. There is no DShot, PWM or TAP ESC
+driver in this build. Commander and sensors run in HIL mode. KTY consumes
+integrated IMU, simulated magnetometer, barometer and sensor_gps, not the
+simulator truth topics. The SIH GNSS device has bus/address 0/0 and an
+asynchronous measurement timestamp; the GZ 1/1 timestamp contract is unchanged.
+Nominal H743 grid: 800 Hz observer, 400 Hz control; measure on the board.
+
+Uses the board manual control path (SBUS/CRSF receiver on RC, stabilized,
+altitude or position control), not SITL AUTO_TAKEOFF. No automatic arming.
+Parameters use a separate microSD file `/fs/microsd/kty_sih.bson`; verify
+receiver calibration and channel mapping separately. Check while disarmed:
+`simulator_sih status`, `pwm_out_sim status`, `kty_estimator status`,
+`kty_control status`, `commander status` and `listener input_rc`.
+Do not treat an absent receiver as a successful controller test.
+
+For separate host SITL run `Tools/kty/gazebo.sh` (GUI by default) from this
+checkout. This wrapper loads ROS Jazzy/Harmonic and invokes the native make
+target; it never flashes or connects to the SIH board. Set KTY_BUILD_ENV to
+your PX4 Python environment if the cached interpreter is unavailable.

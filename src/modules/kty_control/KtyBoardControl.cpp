@@ -72,11 +72,17 @@ private:
 	static bool quadConfigured()
 	{
 		const struct { const char *name; int32_t value; } expected[] {
+#if defined(KTY_H743_SIH)
+			{"SYS_AUTOSTART", 1100}, {"SYS_HITL", 2}, {"SIH_VEHICLE_TYPE", 0},
+			{"CA_ROTOR_COUNT", 4}, {"CA_AIRFRAME", 0},
+			{"HIL_ACT_FUNC1", 101}, {"HIL_ACT_FUNC2", 102}, {"HIL_ACT_FUNC3", 103}, {"HIL_ACT_FUNC4", 104}
+#else
 			{"SYS_AUTOSTART", 4001}, {"CA_ROTOR_COUNT", 4}, {"CA_AIRFRAME", 0},
 			{"PWM_MAIN_REV", 0}, {"PWM_MAIN_TIM0", -4}, {"DSHOT_3D_ENABLE", 0},
 			{"PWM_MAIN_FUNC1", 103}, {"PWM_MAIN_FUNC2", 102}, {"PWM_MAIN_FUNC3", 104},
 			{"PWM_MAIN_FUNC4", 101}, {"PWM_MAIN_FUNC5", 0}, {"PWM_MAIN_FUNC6", 0},
 			{"PWM_MAIN_FUNC7", 0}, {"PWM_MAIN_FUNC8", 0}, {"PWM_MAIN_FUNC9", 0}, {"PWM_MAIN_FUNC10", 0}
+#endif
 		};
 
 		for (auto &item : expected) {
@@ -84,9 +90,14 @@ private:
 			if (param_get(param_find(item.name), &actual) != PX4_OK || actual != item.value) { return false; }
 		}
 
-		float factor{}, minimum{};
+		float factor{};
+#if defined(KTY_H743_SIH)
+		return param_get(param_find("THR_MDL_FAC"), &factor) == PX4_OK && fabsf(factor) <= FLT_EPSILON;
+#else
+		float minimum{};
 		return param_get(param_find("THR_MDL_FAC"), &factor) == PX4_OK && fabsf(factor) <= FLT_EPSILON
 		       && param_get(param_find("DSHOT_MIN"), &minimum) == PX4_OK && minimum >= 0.f && minimum <= .055f;
+#endif
 	}
 
 	// The native land detector latches the last descent command. Mirror

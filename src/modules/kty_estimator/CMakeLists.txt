@@ -9,3 +9,6 @@ px4_add_module(
 	MODULE_CONFIG parameters.yaml
 	DEPENDS px4_work_queue
 )
+if(PX4_BOARD_LABEL STREQUAL "kty_sih")
+	target_compile_definitions(modules__kty_estimator PRIVATE KTY_H743_SIH)
+endif()

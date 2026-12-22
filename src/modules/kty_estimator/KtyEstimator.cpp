@@ -12,7 +12,7 @@
 #include <uORB/topics/vehicle_air_data.h>
 #endif
 #include <uORB/topics/kty_imu.h>
-#if defined(CONFIG_ARCH_BOARD_PX4_SITL)
+#if defined(CONFIG_ARCH_BOARD_PX4_SITL) || defined(KTY_H743_SIH)
 #if defined(KTY_SITL_RECEIPTS)
 #include <uORB/topics/kty_estimator_receipt.h>
 #endif
@@ -138,10 +138,14 @@ public:
 					return PX4_ERROR;
 				}
 
-#if defined(CONFIG_ARCH_BOARD_PX4_SITL)
+#if defined(CONFIG_ARCH_BOARD_PX4_SITL) || defined(KTY_H743_SIH)
+#if defined(KTY_H743_SIH)
+				if (output) {
+#else
 				if (gazebo) {
+#endif
 					if (instance->_positions[0].device || instance->_arms[0].configured()) {
-						PX4_ERR("Gazebo requires unbound receivers and zero standard lever arm");
+						PX4_ERR("Simulation requires unbound receivers and zero standard lever arm");
 						delete instance;
 						return PX4_ERROR;
 					}
@@ -149,10 +153,13 @@ public:
 					device::Device::DeviceId id{};
 					id.devid_s.bus_type = device::Device::DeviceBusType_SIMULATION;
 					id.devid_s.devtype = DRV_GPS_DEVTYPE_SIM;
+					// sensor_gps_sim uses the zero bus/address, unlike GZBridge.
+#if defined(CONFIG_ARCH_BOARD_PX4_SITL)
 					id.devid_s.bus = 1;
 					id.devid_s.address = 1;
+#endif
 					instance->_positions[0].device = id.devid;
-					instance->_gazebo = true;
+					instance->_simulated_gps = true;
 
 #if defined(KTY_SITL_RECEIPTS)
 					if (vehicle) {
@@ -258,7 +265,7 @@ public:
 	int print_status() override
 	{
 #if defined(CONFIG_ARCH_BOARD_PX4_SITL)
-		PX4_INFO("Gazebo GPS: %s; estimator aliases: %s", _gazebo ? "on" : "off", _output ? "on" : "off");
+		PX4_INFO("Gazebo GPS: %s; estimator aliases: %s", _simulated_gps ? "on" : "off", _output ? "on" : "off");
 		perf_print_counter(_caught);
 		PX4_INFO("PVT flight reports: %u fresh, %u airborne", _flight_reports.load(), _air_reports.load());
 		PX4_INFO("vehicle navigation: %s", _output && _output->vehicle_enabled ? "on" : "off");
@@ -421,8 +428,8 @@ private:
 		return ok;
 	}
 
-#if defined(CONFIG_ARCH_BOARD_PX4_SITL)
-	bool _gazebo{};
+#if defined(CONFIG_ARCH_BOARD_PX4_SITL) || defined(KTY_H743_SIH)
+	bool _simulated_gps{};
 #if defined(KTY_SITL_RECEIPTS)
 	uORB::Publication<kty_estimator_receipt_s> _input_receipts{ORB_ID(kty_estimator_receipt)};
 	kty_estimator_receipt_s _receipt{};
@@ -444,12 +451,27 @@ private:
 	}
 #endif
 
+#if defined(CONFIG_ARCH_BOARD_PX4_SITL)
 	uORB::Subscription _flight_state{ORB_ID(kty_flight_state)};
 	px4::atomic<unsigned> _flight_reports{0}, _air_reports{0};
+#endif
 	uORB::Subscription _sim_gps{ORB_ID(sensor_gps)};
 
-	// GZBridge::navSatCallback after addGpsNoise. Never advertise simulated UBX.
-	void updateGazeboGps()
+	// Native simulated measurements only. SIH publishes asynchronously.
+	bool validSimStamp(const sensor_gps_s &g) const
+	{
+#if defined(KTY_H743_SIH)
+		return g.timestamp_sample && g.timestamp_sample >= _epoch && g.timestamp_sample <= g.timestamp
+		       && g.timestamp - g.timestamp_sample <= 250000 && g.timestamp_sample > _last_sim_sample
+		       && g.s_variance_m_s >= 0.f && PX4_ISFINITE(g.s_variance_m_s);
+#else
+		return g.timestamp_sample == g.timestamp;
+#endif
+	}
+#if defined(KTY_H743_SIH)
+	uint64_t _last_sim_sample{};
+#endif
+	void updateSimGps()
 	{
 		auto &slot = _positions[0];
 		sensor_gps_s g{};
@@ -469,7 +491,7 @@ private:
 			}
 #endif
 
-			if (g.device_id != static_cast<uint32_t>(slot.device) || g.timestamp_sample != g.timestamp ||
+			if (g.device_id != static_cast<uint32_t>(slot.device) || !validSimStamp(g) ||
 			    g.timestamp < _epoch || g.timestamp > now || now - g.timestamp > 2000000ULL ||
 			    g.timestamp <= slot.receipt || g.fix_type != 3 || !g.vel_ned_valid ||
 			    !(fabs(g.latitude_deg) <= 90. && fabs(g.longitude_deg) <= 180. &&
@@ -495,6 +517,12 @@ private:
 				p.velocity_ned_mm_s[2] = lround(static_cast<double>(g.vel_d_m_s) * 1000.);
 				p.h_acc_mm = lround(static_cast<double>(g.eph) * 1000.);
 				p.v_acc_mm = lround(static_cast<double>(g.epv) * 1000.);
+#if defined(KTY_H743_SIH)
+				_last_sim_sample = g.timestamp_sample;
+				_accuracy[0][0] = g.eph;
+				_accuracy[0][1] = g.s_variance_m_s;
+				slot.observe(p, now, _epoch, false, false);
+#else
 				kty_flight_state_s state{};
 				const bool fresh = buffered() && _flight_state.copy(&state)
 						   && kty::PvtInput::freshFlight(state.timestamp_sample, state.timestamp, _epoch,
@@ -509,6 +537,7 @@ private:
 					_output->gps_eph = g.eph;
 					_output->gps_speed_accuracy = g.s_variance_m_s;
 				}
+#endif
 			}
 		}
 
@@ -521,10 +550,15 @@ private:
 
 	void updatePvt()
 	{
-#if defined(CONFIG_ARCH_BOARD_PX4_SITL)
-		if (_gazebo) {
+#if defined(KTY_H743_SIH)
+		if (_simulated_gps) {
+			updateSimGps();
+			return;
+		}
+#elif defined(CONFIG_ARCH_BOARD_PX4_SITL)
+		if (_simulated_gps) {
 			if (!_backlog) {
-				updateGazeboGps();
+				updateSimGps();
 			}
 
 			return;
