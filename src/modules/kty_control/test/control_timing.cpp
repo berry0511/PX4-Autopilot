@@ -62,6 +62,29 @@ int main()
 	assert(push(t, p, 0) == 8 && grid.fault() == G::Fault::Continuity);
 	assert(!push(t + p, p, G::max_age));
 	assert(push(t + 10 * p, 9 * p, 0) == 8);
+	// A position/altitude transition after the control tick must
+	// invalidate the pending command without reinitializing flight state.
+	kty::PilotModes modes;
+	kty::PilotModes::Nav nav{};
+	nav.xy = nav.z = true;
+	Loop::Sample s{};
+	s.cosine = 1.;
+	s.time_us = 5000000;
+	for (unsigned i = 0; i < T::control_divisor; ++i) {
+		s.time_us += p;
+		assert(modes.step(kty::PilotModes::Mode::Position, {}, nav, s, 0., out));
+	}
+	assert(out.allocation_time == s.time_us);
+	modes.discardCommand();
+	s.time_us += p;
+	assert(modes.step(kty::PilotModes::Mode::Altitude, {}, nav, s, 0., out));
+	assert(out.allocation_time == (T::control_divisor == 2 ? 0 : s.time_us));
+	if (T::control_divisor == 2) {
+		s.time_us += p;
+		assert(modes.step(kty::PilotModes::Mode::Altitude, {}, nav, s, 0., out));
+		assert(out.allocation_time == s.time_us);
+	}
+	puts("PASS pending command discarded at mode transition");
 	printf("PASS %u/%u: duration vs delivery age, stale rejection, re-anchor, no replay, continuity and bounded coverage\n",
 	       T::observer_hz, T::control_hz);
 }

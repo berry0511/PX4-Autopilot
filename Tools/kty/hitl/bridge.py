@@ -329,9 +329,11 @@ def run(port, world, model):
                 inbox.peak = 0
                 if link.diag:
                     d = link.diag
+                    state = (f"px4_enabled={d[23]:g} publishing={d[24]:g} clears={d[20]:g}" if d[37] == 1.
+                             else f"legacy_ready={d[23]:g} legacy_session={d[24]:g} revocations={d[20]:g}")
                     print(f"KTY status={d[0]:g} ESO={d[1]:g} dt_us={d[2]:g} timing_errors={d[10]:g} "
-                          f"queue_gaps={d[14]:g} setpoints={d[19]:g} clears={d[20]:g} "
-                          f"px4_enabled={d[23]:g} publishing={d[24]:g} first_reject={d[25]:g} {timing_detail(d)}")
+                          f"queue_gaps={d[14]:g} setpoints={d[19]:g} {state} "
+                          f"first_reject={d[25]:g} {timing_detail(d)}")
                 sensors.sent = link.motor_count = 0
                 report = now
     finally:

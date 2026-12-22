@@ -494,6 +494,13 @@ private:
 			if (_cancelled_arm == v.armed_time) { _guidance = Guidance::Cancel; }
 		}
 
+		// A batch can straddle a mode switch on an observer-only tick.
+		// Invalidate both copies, even if this tuple produces no new bin.
+		if (_mode != previous_mode || _guidance != previous_guidance) {
+			_trace.allocation_time = 0;
+			_modes.discardCommand();
+		}
+
 		if (!_running) { pilot = {0., 0., 0., _mode == Modes::Mode::Stabilized ? -1. : 0.}; }
 
 		// Date the Altitude -> Position upgrade to its first accepted
