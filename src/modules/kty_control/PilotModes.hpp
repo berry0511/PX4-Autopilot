@@ -214,7 +214,10 @@ public:
 
 		if (trace.allocation_time == s.time_us) {
 #ifdef KTY_PX4_ALLOCATION
-			if (guidance == Guidance::Cancel && !_landing) { DirectLand::resolveRampCancel(trace); }
+			if (guidance == Guidance::Cancel && !_landing) {
+				DirectLand::resolveRampCancel(trace);
+				_loop.retainResolvedCommand(trace);
+			}
 #endif
 			_allocation_down = NAN;
 

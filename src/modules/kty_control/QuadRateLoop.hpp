@@ -111,6 +111,12 @@ public:
 		return _ready;
 	}
 
+#ifdef KTY_PX4_ALLOCATION
+	// A cancellation resolved after flight detection must survive the
+	// next observer tick, without changing the applied motor feedback.
+	void retainResolvedCommand(const Command &resolved) { _command = resolved; }
+#endif
+
 	// Do not step the observers through a gap or reuse an old command.
 	// The next complete bin re-establishes the fixed-rate time base.
 	void discardCommand() { _command = {}; _held = {}; }

@@ -85,6 +85,31 @@ int main()
 		assert(out.allocation_time == s.time_us);
 	}
 	puts("PASS pending command discarded at mode transition");
+	// Ground cancellation must also win when the batch ends on a
+	// non-control tick. A tilt error exposes an uncorrected torque.
+	using Modes = kty::PilotModes;
+	modes.discardCommand();
+	for (unsigned i = 0; i < T::observer_hz; ++i) {
+		s.time_us += p;
+		assert(modes.step(Modes::Mode::Position, {}, nav, s, 0., out, 0, Modes::Guidance::Takeoff, 250.));
+	}
+	assert(out.throttle > 0. && !out.flight.airborne);
+	modes.discardCommand();
+	s.gyro(0) = .15;
+	s.tilt = matrix::Quatd{matrix::Euler<double>{.12, 0., 0.}};
+	for (unsigned i = 0; i < T::control_divisor; ++i) {
+		s.time_us += p;
+		assert(modes.step(Modes::Mode::Position, {}, nav, s, 0., out, 0, Modes::Guidance::Cancel));
+	}
+	const auto cancelled = s.time_us;
+	assert(!out.flight.airborne && out.allocation_time == cancelled);
+	assert(out.throttle == 0. && out.request.norm() == 0.);
+	if (T::control_divisor == 2) {
+		s.time_us += p;
+		assert(modes.step(Modes::Mode::Position, {}, nav, s, 0., out, 0, Modes::Guidance::Cancel));
+		assert(out.allocation_time == cancelled && out.throttle == 0. && out.request.norm() == 0.);
+	}
+	puts("PASS cancellation persists across observer ticks");
 	printf("PASS %u/%u: duration vs delivery age, stale rejection, re-anchor, no replay, continuity and bounded coverage\n",
 	       T::observer_hz, T::control_hz);
 }
