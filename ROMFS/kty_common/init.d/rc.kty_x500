@@ -27,4 +27,5 @@ param set KTY_MOT_IDLE 0.15
 param set KTY_MOT_QUAD 1
 param set CA_AIRFRAME 0
 param set CA_ROTOR_COUNT 4
+param set CA_R_REV 0
 param set THR_MDL_FAC 0

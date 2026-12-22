@@ -98,6 +98,7 @@ MixingOutput::MixingOutput(const char *param_prefix, uint8_t max_num_outputs, Ou
 #if defined(CONFIG_MODULES_KTY_CONTROL)
 	// Same airframe lifetime as CA geometry and the KTY motor model.
 	_startup_thrust_factor = _param_thr_mdl_fac.get();
+	_fixed_sim_outputs = !strcmp(_param_prefix, "SIM_GZ_EC") || !strcmp(_param_prefix, "HIL_ACT");
 #endif
 
 	_outputs_pub.advertise();
@@ -157,6 +158,11 @@ void MixingOutput::printStatus() const
 void MixingOutput::updateParams()
 {
 	ModuleParams::updateParams();
+#if defined(CONFIG_MODULES_KTY_CONTROL)
+	// Dedicated virtual motor endpoints are defined by the startup
+	// profile. Do not remap or reverse them on unrelated param updates.
+	if (_fixed_sim_outputs) { return; }
+#endif
 
 	bool function_changed = false;
 

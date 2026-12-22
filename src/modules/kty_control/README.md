@@ -122,3 +122,9 @@ First consumption may be one observer tick late; reuse lasts less than a
 control interval from first receipt and duplicates cannot refresh it.
 No torque measurement, fallback actuator command or stability guarantee
 during sustained loss of actuator_motors. Keep this build off aircraft.
+
+KTY dedicated HIL_ACT and SIM_GZ_EC outputs use their startup ranges
+and assignment. Only the learning eligibility uses the land detector's
+1 Hz heartbeat plus 250 ms scheduling margin. Ground contact, freefall,
+descent, near-ground state and lost heartbeat inhibit learning, not output.
+This does not change IMU freshness or land detection.

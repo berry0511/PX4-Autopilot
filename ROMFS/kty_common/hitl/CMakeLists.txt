@@ -34,7 +34,7 @@ string(REPLACE "param set UAVCAN_ENABLE 0" "param set -s UAVCAN_ENABLE 0" airfra
 set(x500 ${CMAKE_CURRENT_SOURCE_DIR}/../init.d/rc.kty_x500)
 set_property(DIRECTORY APPEND PROPERTY CMAKE_CONFIGURE_DEPENDS ${x500})
 file(STRINGS ${x500} geometry REGEX "^param set ")
-list(APPEND geometry "param set MPC_THR_HOVER 0.6")
+list(APPEND geometry "param set MPC_THR_HOVER 0.6" "param set HIL_ACT_REV 0")
 string(REGEX REPLACE "param set-default CA_ROTOR[0-3]_[A-Z]+ [^\n]*\n" "" airframe "${airframe}")
 string(REPLACE ";" "\n" geometry "${geometry}")
 string(REPLACE "param set-default CA_" "param set CA_" airframe "${airframe}")

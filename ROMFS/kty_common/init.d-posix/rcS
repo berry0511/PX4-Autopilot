@@ -180,8 +180,11 @@ if ! param compare SYS_AUTOSTART 4001 || ! param compare SIM_GZ_EN 1 ||
 fi
 # Dedicated X500 physical design. Apply after saved and environment overrides.
 . "${R}etc/init.d/rc.kty_x500"
+param set SIM_GZ_EC_REV 0
 for motor in 1 2 3 4; do
 	param set "SIM_GZ_EC_FUNC${motor}" "$((100+motor))"
+	param set "SIM_GZ_EC_DIS${motor}" 0
+	param set "SIM_GZ_EC_FAIL${motor}" 0
 	param set "SIM_GZ_EC_MIN${motor}" 150
 	param set "SIM_GZ_EC_MAX${motor}" 1000
 done

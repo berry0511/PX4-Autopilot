@@ -299,6 +299,7 @@ private:
 
 #if defined(CONFIG_MODULES_KTY_CONTROL)
 	float _startup_thrust_factor{};
+	bool _fixed_sim_outputs{};
 #endif
 
 	DEFINE_PARAMETERS(

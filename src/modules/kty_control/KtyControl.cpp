@@ -549,6 +549,16 @@ private:
 		});
 	}
 
+	// The land detector sends transitions immediately and stable state at
+	// 1 Hz. Check its publication clock, not the earlier IMU bin boundary.
+	// This is only a learning condition; it never authorizes thrust.
+	static bool freeToLearn(const vehicle_land_detected_s &land, uint64_t now)
+	{
+		return land.timestamp && land.timestamp <= now && now - land.timestamp <= 1250000
+		       && !land.ground_contact && !land.maybe_landed && !land.landed && !land.freefall
+		       && !land.in_ground_effect && !land.in_descend;
+	}
+
 	bool observe(const kty::ImuGrid::Bin &bin, const Modes::Pilot &pilot)
 	{
 		const auto &q = bin.pose.q;
@@ -566,9 +576,7 @@ private:
 		const auto &dv = bin.velocity;
 		s.up_acceleration = (-double(kty::Timing::observer_hz) * q.rotateVector(dv)(2) - 9.80665) * 100.;
 		vehicle_land_detected_s land{};
-		s.free_flight = _land.copy(&land) && land.timestamp > 0 && land.timestamp <= s.time_us
-				&& s.time_us - land.timestamp <= 500000 && !land.ground_contact
-				&& !land.landed && !land.in_ground_effect && !land.in_descend;
+		s.free_flight = _land.copy(&land) && freeToLearn(land, hrt_absolute_time());
 		_native.feedback(s);
 		if (!_modes.step(_mode, pilot, bin.pose.nav, s, yaw, _trace, _position_entry, _guidance, double(_height) * 100., _finish_takeoff)) { return false; }
 
