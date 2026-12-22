@@ -1,4 +1,5 @@
 #include "../NativeAllocation.hpp"
+#include "../PilotModes.hpp"
 #include <cassert>
 #include <cstdio>
 
@@ -7,6 +8,22 @@ using Time = kty::Timing;
 
 int main()
 {
+	using Modes = kty::PilotModes;
+	kty::HorizontalControl::Input stick{};
+	Modes::velocityIntent(stick, M_PI_2, Modes::stick(.29), 0.);
+	assert(fabs(stick.goal(1) - 19.) < 1.e-5 && fabs(stick.goal(0)) < 1.e-5);
+	assert(fabs(stick.roll_limit - .05) < 1.e-9);
+	Modes::velocityIntent(stick, 0., .9, .9);
+	assert(fabs(stick.goal.norm() - 100.) < 1.e-6);
+	assert(fabs(stick.roll_limit - sqrt(2.) * 3. * atan2(12., 980.665)) < 1.e-8);
+	stick.velocity = {0., -300.};
+	Modes::velocityIntent(stick, M_PI_2, .3, 0.);
+	assert(fabs(stick.roll_limit - 11. * atan2(12., 980.665)) < 1.e-8);
+	stick.velocity = {0., -2000.};
+	Modes::velocityIntent(stick, 0., .5, -.5);
+	assert(fabs(stick.roll_limit - 50. * atan2(12., 980.665)) < 1.e-8);
+	puts("PASS M32 speed error in native units, floor, cap, diagonal and unchanged stick envelope");
+
 	Loop::Dynamics model{};
 	model.gain = {2.75, 2.75, .069};
 	model.physical = true;

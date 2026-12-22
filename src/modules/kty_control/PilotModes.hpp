@@ -26,6 +26,20 @@ public:
 		return manual ? throttle < static_cast<double>(-.8f) : throttle <= neutral;
 	}
 
+	// Deadband-removed sticks. The pilot envelope scales the requested
+	// velocity, not the physical speed represented by one M32 error unit.
+	static void velocityIntent(HorizontalControl::Input &horizontal, double yaw, double pitch, double roll)
+	{
+		constexpr double pilot_speed = 100.; // cm/s
+		constexpr double velocity_per_unit = 1500. / 50.; // MAX nominal XY span
+		const matrix::Vector2<double> body{pitch, -roll};
+		const matrix::Vector2<double> intent = matrix::Dcm2<double>(yaw) * body * pilot_speed;
+		const double error = (intent - horizontal.velocity).norm() / velocity_per_unit;
+		horizontal.command = HorizontalControl::Command::Velocity;
+		horizontal.roll_limit = fmax(.05, fmin(50., error) * atan2(600. / 50., 980.665));
+		horizontal.goal = intent / fmax(1., body.norm());
+	}
+
 	struct Nav {
 		double north{}, east{}, vn{}, ve{}, down{}, vd{}, ad{}; // local NED, SI
 		bool xy{}, z{};
@@ -145,16 +159,7 @@ public:
 		horizontal.velocity = {nav.ve * 100., nav.vn * 100.};
 
 		if (xy && (fabs(pitch) > 0. || fabs(roll) > 0.)) {
-			// PX4 positive pitch: forward. MAX yaw is measured from East toward North.
-			const matrix::Vector2<double> body{pitch, -roll};
-			horizontal.command = HorizontalControl::Command::Velocity;
-			// M32: radial limit from velocity error in 0..50 stick units,
-			// before clipping the diagonal goal. Keep the 1 m/s pilot envelope.
-			constexpr double speed = 100.; // cm/s
-			const matrix::Vector2<double> intent = matrix::Dcm2<double>(yaw) * body;
-			const double error = 50. * (intent - horizontal.velocity / speed).norm();
-			horizontal.roll_limit = fmax(.05, fmin(50., error) * atan2(600. / 50., 980.665));
-			horizontal.goal = intent * (speed / fmax(1., body.norm()));
+			velocityIntent(horizontal, yaw, pitch, roll);
 
 		} else if (xy) {
 			// MAX XYLock brakes on entry. Once captured, repeated

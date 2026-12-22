@@ -91,7 +91,9 @@ divide by inertia and apply the MAX differential unit conversion. Schedule
 its thrust derivative around a bounded hover operating point updated from
 the existing vertical ESO only with live interior allocations in free flight.
 This does not estimate inertia or CG. No velocity envelope increase: M32
-stick error operates in the selected 1 m/s envelope. Angular R/P prediction
+velocity demand is scaled to the selected 1 m/s envelope. Convert both
+measured and requested cm/s to the original 30 cm/s per error unit before
+computing the radial tilt limit. The native 15 m/s scale is not commanded. Angular R/P prediction
 and inverse dynamics use motor lag. Yaw retains the reference single tick.
 The vertical model is unchanged apart from unknown allocation handling.
 
