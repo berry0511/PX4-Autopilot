@@ -128,6 +128,17 @@ bool DShot::updateOutputs(float *outputs, unsigned num_outputs, unsigned num_con
 		return false;
 	}
 
+#if defined(CONFIG_ARCH_BOARD_MICOAIR_H743_V2) && defined(CONFIG_MODULES_KTY_CONTROL)
+	// A STOP-only wake can cross the arming edge before the motor callback.
+	// Do not start from cached mixer values. Once the first update arrives,
+	// leave the original armed backup behavior unchanged.
+	if (_next_disarmed_stop && _mixing_output.hasBackupSchedule() && _mixing_output.armed().armed
+	    && !num_control_groups_updated && !_mixing_output.armed().in_esc_calibration_mode) {
+		return false;
+	}
+
+#endif
+
 	uint16_t hw_outputs[MAX_ACTUATORS] = {};
 
 	for (unsigned i = 0; i < num_outputs; i++) {

@@ -42,8 +42,10 @@ with an operator profile.
 
 With one-way DShot300 and no serial telemetry, the callback-driven DShot
 driver refreshes STOP every 20 ms while disarmed. Early allocator callbacks
-do not add frames. This lets AM32 see more than 30 zero inputs in its first
-second even if ESC power arrives after boot. It does not set the armed rate.
+do not add frames. This targets the AM32 reference firmware's check for
+more than 30 zero inputs in the first second. A STOP wake crossing the
+arming edge cannot start the motors from cached values before the first
+motor callback update. Armed output then uses normal PX4 scheduling.
 Actuator tests, ESC calibration and commands bypass this pacing. Verify
 actual signal timing at the ESC; actuator_outputs in ULog is downsampled.
 
