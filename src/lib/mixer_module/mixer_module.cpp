@@ -95,6 +95,10 @@ MixingOutput::MixingOutput(const char *param_prefix, uint8_t max_num_outputs, Ou
 	}
 
 	updateParams();
+#if defined(CONFIG_MODULES_KTY_CONTROL)
+	// Same airframe lifetime as CA geometry and the KTY motor model.
+	_startup_thrust_factor = _param_thr_mdl_fac.get();
+#endif
 
 	_outputs_pub.advertise();
 }
@@ -267,7 +271,11 @@ bool MixingOutput::updateSubscriptions(bool allow_wq_switch)
 
 	cleanupFunctions();
 
+#if defined(CONFIG_MODULES_KTY_CONTROL)
+	const FunctionProviderBase::Context context{_interface, _startup_thrust_factor};
+#else
 	const FunctionProviderBase::Context context{_interface, _param_thr_mdl_fac.reference()};
+#endif
 	int provider_indexes[MAX_ACTUATORS] {};
 	int next_provider = 0;
 	int subscription_callback_provider_index = INT_MAX;
@@ -446,7 +454,11 @@ bool MixingOutput::update()
 	}
 
 	// check for actuator test
+#if defined(CONFIG_MODULES_KTY_CONTROL)
+	_actuator_test.update(_max_num_outputs, _startup_thrust_factor);
+#else
 	_actuator_test.update(_max_num_outputs, _param_thr_mdl_fac.get());
+#endif
 
 	// get output values
 	float outputs[MAX_ACTUATORS];

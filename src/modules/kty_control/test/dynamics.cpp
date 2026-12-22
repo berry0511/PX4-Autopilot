@@ -20,13 +20,35 @@ int main()
 	assert(fabs(compensated.slope(.73) - 1.) < 1.e-9);
 
 	kty::NativeAllocation::FeedbackWindow window{};
-	window.sent.push({100, .8});
+	window.sent.push({100, .8, {.8, .9, 1.1}});
 	window.sent.push({200, .9});
 	assert(window.accept(100, 201) && fabs(window.scale - .8) < 1.e-9);
+	assert(fabs(window.response(2) - 1.1) < 1.e-9);
 	assert(!window.accept(100, 202) && !window.accept(200, 200));
 	assert(window.accept(200, 202) && fabs(window.scale - .9) < 1.e-9);
+	assert(fabs(window.response(2) - 1.) < 1.e-9);
 	window.reset();
 	assert(!window.accept(200, 204));
+
+	// A constant bias must not be identified as torque gain. Corrupt,
+	// unexcited, inverted or incoherent responses must not adapt.
+	for (int scenario = 0; scenario < 6; ++scenario) {
+		Loop::Response fit{};
+		double gyro{};
+		for (unsigned k = 0; k < 5 * Time::control_hz; ++k) {
+			const double wave = sin(20. * k / Time::control_hz);
+			const double x = scenario == 1 ? .001 : wave;
+			const double y = scenario == 2 ? -x : scenario == 3 ? cos(20. * k / Time::control_hz)
+					 : scenario == 4 ? 3. * x : scenario == 5 ? 1.8 * x : 1.25 * x;
+			gyro += (y + .15) / Time::control_hz;
+			fit.observe(gyro, x, 1.);
+		}
+		const double expected = scenario == 0 ? 1.25 : scenario == 5 ? 1.5 : 1.;
+		assert(fabs(fit.ratio - expected) < .01);
+		double prior = fit.ratio;
+		fit.observe(gyro, NAN, 1.);
+		assert(!fit.count && !fit.tick && fabs(fit.ratio - prior) < 1.e-9);
+	}
 
 	Loop loop;
 	loop.setDynamics(model);

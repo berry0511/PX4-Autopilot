@@ -36,11 +36,75 @@ public:
 		}
 	};
 
+	// Identify only the incremental response relative to the airframe model.
+	// Fit differences over 20 ms against integrated allocated authority;
+	// a free intercept removes steady load. No injected excitation.
+	struct Response {
+		double power{}, integral{}, start{}, sx{}, sy{}, xx{}, xy{}, yy{};
+		double ratio{1.}, target{1.};
+		unsigned tick{}, count{};
+
+		void freeze()
+		{
+			const double last = ratio;
+			*this = {};
+			ratio = target = last;
+		}
+
+		void observe(double gyro, double drive, double alpha)
+		{
+			constexpr double dt = 1. / Timing::control_hz;
+			constexpr unsigned block = Timing::control_hz / 50;
+			if (!std::isfinite(gyro) || !std::isfinite(drive) || !(alpha > 0. && alpha <= 1.)) {
+				freeze();
+				return;
+			}
+
+			ratio += dt * (target - ratio);
+			power += alpha * (drive - power);
+			if (tick++ < block) {
+				start = gyro;
+				return;
+			}
+
+			integral += power * dt;
+			if (tick < 2 * block) { return; }
+
+			const double change = gyro - start;
+			sx += integral;
+			sy += change;
+			xx += integral * integral;
+			xy += integral * change;
+			yy += change * change;
+			integral = 0.;
+			start = gyro;
+			tick = block;
+			if (++count < 25) { return; }
+
+			const double a = xx - sx * sx / count;
+			const double b = yy - sy * sy / count;
+			const double c = xy - sx * sy / count;
+
+			// Reject weak (< .002 rad/s rms per block), incoherent or
+			// implausible fits. Limit the correction, not the pilot input.
+			if (a > count * 4.e-6 && b > 0. && c > 0. && c * c > .9 * a * b
+			    && c > .5 * a && c < 2. * a) {
+				target = fmin(1.5, fmax(.67, c / a));
+			} else {
+				target = ratio;
+			}
+
+			count = 0;
+			sx = sy = xx = xy = yy = 0.;
+		}
+	};
+
 	struct Applied {
 		matrix::Vector3d realized{};
 		double collective{};
 		uint64_t sample{};
 		double scale{};
+		matrix::Vector3d response{1., 1., 1.};
 		bool interior{}, missing{};
 	};
 
@@ -78,6 +142,7 @@ public:
 		double throttle{};
 		uint64_t allocation_time{};
 		double scale{1.};
+		matrix::Vector3d response{1., 1., 1.};
 	};
 
 	struct Trace : Command {
@@ -129,6 +194,8 @@ public:
 		_last = 0;
 		_scale = _model.slope(.5);
 		_operating_point = .5;
+		_fit_sample = 0;
+		for (auto &fit : _response) { fit = {}; }
 		_hover = 0.;
 		_phase = 0;
 		_angle_mode = angle_mode;
@@ -153,7 +220,12 @@ public:
 
 	// Do not step the observers through a gap or reuse an old command.
 	// The next complete bin re-establishes the fixed-rate time base.
-	void discardCommand() { _command = {}; _held = {}; }
+	void discardCommand()
+	{
+		_command = {};
+		_held = {};
+		freezeFit();
+	}
 
 	void reanchor()
 	{
@@ -203,6 +275,12 @@ public:
 	}
 
 private:
+	void freezeFit()
+	{
+		_fit_sample = 0;
+		for (auto &fit : _response) { fit.freeze(); }
+	}
+
 	bool advance(const Sample &s, Target target, const AngleTarget *angles, Trace &out, const HeightControl::Input *height = nullptr,
 			 const HorizontalControl::Input *horizontal = nullptr)
 	{
@@ -272,16 +350,36 @@ private:
 		// stick or requested power. No learning on the ground, in a gap,
 		// on a clipped/old allocation or outside the vertical ESO domain.
 #ifdef KTY_PX4_ALLOCATION
+		constexpr uint64_t control_period = Timing::period_us * Timing::control_divisor;
 		if (_model.physical && airborne && s.free_flight && !s.stopped && !missing && !s.observer_only
-		    && _held.interior && _held.sample && s.time_us > _held.sample
-		    && s.time_us - _held.sample <= Timing::period_us * Timing::control_divisor
+		    && _held.interior && _held.collective > 0. && _held.collective <= 100.
+		    && _held.sample && s.time_us > _held.sample && s.time_us - _held.sample <= control_period + Timing::period_us
 		    && s.cosine > .9 && frame.vertical.hover > 10. && frame.vertical.hover < 95.) {
 			_operating_point += (1. / Timing::observer_hz) * (frame.vertical.hover * .01 - _operating_point);
+
+			// One observation per actual CA reply, not per scheduler callback.
+			if (_held.sample != _fit_sample) {
+				if (_held.sample != _fit_sample + control_period) { freezeFit(); }
+				_fit_sample = _held.sample;
+				const double slope = _model.slope(_held.collective * .01);
+				const double alpha = -expm1(-1. / (Timing::control_hz * _model.tau));
+				for (int i = 0; i < 3; ++i) {
+					_response[i].observe(s.gyro(i), _held.realized(i) * _model.gain(i) * slope, alpha);
+				}
+			}
+		} else if (!missing || !airborne || !s.free_flight || s.observer_only
+			   || s.time_us >= _fit_sample + 2 * control_period) {
+			// At the divider phase a reply can still arrive before its
+			// deadline. No prediction or learning from the missing tick.
+			freezeFit();
 		}
 
 #endif
 		_scale = target.gain_scale * _model.slope(_operating_point);
-		frame.effectiveness = _model.gain * _scale;
+		const matrix::Vector3d ratio{_response[0].ratio, _response[1].ratio, _response[2].ratio};
+		Dynamics effective = _model;
+		effective.gain = _model.gain.emult(ratio);
+		frame.effectiveness = effective.gain * _scale;
 
 		if (controlDue()) {
 			if (horizontal && !_horizontal.advance(*horizontal, airborne, angles->yaw, _tracker.yawRate(), _horizontal_output)) {
@@ -289,7 +387,9 @@ private:
 			}
 
 			if (height) {
-				if (!_height.advance(*height, frame.vertical, s.cosine, airborne, _held.collective, _height_output)) {
+				const double previous = missing ? _command.throttle : _held.collective;
+
+				if (!_height.advance(*height, frame.vertical, s.cosine, airborne, previous, _height_output, !missing)) {
 					return invalidate();
 				}
 
@@ -327,7 +427,7 @@ private:
 			}
 
 			if (!s.observer_only && !s.stopped) {
-				auto request = demand(target, frame.axes, _filtered, _scale, _model);
+				auto request = demand(target, frame.axes, _filtered, _scale, effective);
 
 #ifdef KTY_PX4_ALLOCATION
 				if (ground_idle) { request.zero(); }
@@ -338,7 +438,7 @@ private:
 				}
 
 #endif
-				_command = {request, ground_idle ? 0. : fmin(100., target.throttle), s.time_us, _scale};
+				_command = {request, ground_idle ? 0. : fmin(100., target.throttle), s.time_us, _scale, ratio};
 			}
 
 			if (s.stopped || (ground_idle && !s.observer_only)) {
@@ -362,13 +462,13 @@ private:
 			_hover = frame.vertical.hover;
 		}
 
-		double applied_scale = _scale;
+		matrix::Vector3d applied_scale = ratio * _scale;
 #ifdef KTY_PX4_ALLOCATION
-		if (_held.scale > 0.) { applied_scale = _held.scale; }
+		if (_held.scale > 0.) { applied_scale = _held.response * _held.scale; }
 #endif
 
 		for (int i = 0; i < 3; ++i) {
-			if (!_axes[i].feedback(_held.realized(i), applied_scale, !missing)) {
+			if (!_axes[i].feedback(_held.realized(i), applied_scale(i), !missing)) {
 				return invalidate();
 			}
 		}
@@ -430,6 +530,8 @@ private:
 	bool _height_mode{};
 	AngleTracker _tracker{};
 	AngleTracker::Output _tracking{};
+	Response _response[3]{};
+	uint64_t _fit_sample{};
 	Dynamics _model{};
 	double _operating_point{.5};
 	bool _angle_mode{};

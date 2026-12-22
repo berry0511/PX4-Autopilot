@@ -45,7 +45,7 @@ public:
 	}
 
 	bool advance(const Input &in, const VerticalObserver::Estimate &eso, double cosine, bool airborne,
-		     double previous, Output &out)
+		     double previous, Output &out, bool known = true)
 	{
 		out = {};
 
@@ -134,7 +134,7 @@ public:
 			out.trajectory = _ref;
 
 			if (takeoff || (velocity && _speed > 0.)) {
-				out.throttle = ramp(in.minimum, previous);
+				out.throttle = ramp(in.minimum, previous, known);
 
 			} else {
 				out.throttle = in.idle;
@@ -188,7 +188,7 @@ public:
 		// Upward Offboard tracks on the ground before the common launch ramp.
 		if (!airborne) {
 			_seeded = true;
-			out.throttle = ramp(in.minimum, previous);
+			out.throttle = ramp(in.minimum, previous, known);
 			return true;
 		}
 
@@ -237,10 +237,12 @@ public:
 	}
 
 private:
-	double ramp(double minimum, double previous)
+	double ramp(double minimum, double previous, bool known)
 	{
 		_error = _rate = _second = 0.;
-		return fmin(100., fmax(minimum, previous + dt * 20.));
+		// A missing allocation is not a measured zero. Hold only the
+		// current ramp request; never integrate through the outage.
+		return known ? fmin(100., fmax(minimum, previous + dt * 20.)) : previous;
 	}
 
 	static constexpr double dt = Timing::control_dt;

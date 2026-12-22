@@ -102,3 +102,23 @@ motor frames, missing feedback ticks, current and peak held age us, pending
 configuration. A missing CA reply is not a stop, a new arming gate or a
 measured zero. Freeze gain learning and omit stale torque prediction.
 No guarantee of motor stop on a full upstream outage.
+
+Static profile changes require a complete restart, not a single-module
+restart. KTY builds read the allocator geometry/method and slew configuration,
+the thrust curve and the controller profile at startup. Stored changes do
+not discard current allocation reports. Airmode updates remain live. Do not
+change motor mapping or profile during operation. Data[51] reports a stored
+matrix/model difference, not approval to fly.
+
+Data[52..54] are command-stamped per-axis residual gain multipliers. This
+KTY adaptation supplements MAX, not a claim of recovering another MAX routine.
+PX4 ARX/RLS estimates dynamic coefficients recursively; here the motor model
+is specified and we need a finite, resettable slope with a free intercept,
+excitation and correlation checks. Use 25 x 20 ms rate increments against
+integrated, lagged allocated input. A bounded, one-second blend updates
+only on distinct valid allocation samples. No excitation commands are sent.
+Use the scale and multipliers from the original demand for ESO feedback.
+First consumption may be one observer tick late; reuse lasts less than a
+control interval from first receipt and duplicates cannot refresh it.
+No torque measurement, fallback actuator command or stability guarantee
+during sustained loss of actuator_motors. Keep this build off aircraft.

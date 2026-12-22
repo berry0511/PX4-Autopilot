@@ -22,16 +22,22 @@ public:
 	// The allocator may finish after a newer demand was sent. Match the
 	// exact sample, not the nearest older entry (a skipped tick was not sent).
 	struct FeedbackWindow {
-		struct Stamp { uint64_t time_us{}; double scale{1.}; };
+		struct Stamp {
+			uint64_t time_us{};
+			double scale{1.};
+			matrix::Vector3d response{1., 1., 1.};
+		};
 		TimestampedRingBuffer<Stamp, 4> sent;
 		uint64_t received{};
 		double scale{};
+		matrix::Vector3d response{1., 1., 1.};
 
 		void reset()
 		{
 			sent.reset();
 			received = 0;
 			scale = 0.;
+			response = {1., 1., 1.};
 		}
 
 		bool accept(uint64_t stamp, uint64_t observer_time)
@@ -44,6 +50,7 @@ public:
 				if (sent[idx].time_us == stamp) {
 					received = stamp;
 					scale = sent[idx].scale;
+					response = sent[idx].response;
 					return true;
 				}
 
@@ -146,7 +153,7 @@ public:
 		// The torque publication schedules the allocator.
 		if (!_thrust.publish(thrust) || !_torque.publish(torque)) { return false; }
 
-		_window.sent.push({trace.allocation_time, trace.scale});
+		_window.sent.push({trace.allocation_time, trace.scale, trace.response});
 		return true;
 	}
 
@@ -179,15 +186,9 @@ public:
 		d[50] = float(_held_max);
 	}
 
-	void feedback(QuadRateLoop::Sample &sample, bool mismatch)
+	void feedback(QuadRateLoop::Sample &sample)
 	{
 		sample.dynamics = _model;
-
-		if (mismatch) {
-			sample.applied = {};
-			sample.applied.missing = true;
-			return;
-		}
 
 		actuator_motors_s motors{};
 
@@ -211,6 +212,7 @@ public:
 			}
 
 			_applied.scale = _window.scale;
+			_applied.response = _window.response;
 			_applied.interior = interior;
 			_applied.sample = motors.timestamp_sample;
 			_age = sample.time_us - motors.timestamp_sample;
@@ -230,7 +232,11 @@ public:
 
 		// Only predict through the expected control hold, including
 		// the divider tick. Unknown force is not a stop or a revoke.
-		if (!_window.sent.empty() && (!_held_age || _held_age > Timing::period_us * Timing::control_divisor)) {
+		// A transport shift of one observer tick can still produce a
+		// complete ordered stream. Never extend a hold on duplicate receipt.
+		constexpr uint64_t tick = Timing::period_us;
+		constexpr uint64_t span = tick * Timing::control_divisor;
+		if (!_window.sent.empty() && (!_held_age || _age > 2 * tick || _held_age >= _age + span)) {
 			sample.applied = {};
 			sample.applied.missing = true;
 			++_expired;

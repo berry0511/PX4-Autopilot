@@ -116,12 +116,9 @@ public:
 		_scale = gain_scale;
 		// No allocation measurement: correct from gyro, do not repeatedly
 		// inject a stale torque or infer that the motor stopped.
+		_rate += _dt * (_power + _disturbance);
 		if (valid_input) {
-			_rate += _dt * (_power + _disturbance);
 			_power += _alpha * (_gain * gain_scale * realized - _power);
-		} else {
-			_rate += _dt * _disturbance;
-			_power = 0.;
 		}
 		_pending = false;
 
