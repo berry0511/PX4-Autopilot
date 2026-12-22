@@ -32,6 +32,11 @@ Timing.hpp derives numerical steps, filters and control spacing from each build.
 Gazebo SITL/HITL: 250 Hz IMU and control (4 ms). H743 native/SIH: 800 Hz observer grid
 (1.25 ms), 400 Hz control. Physical board rates must be measured separately.
 KTY publishes vehicle_thrust_setpoint then vehicle_torque_setpoint in FRD.
+While disarmed under PX4 allocation, the same publisher sends zero pairs at
+the control cadence without requiring RC or navigation. These carry no sensor
+sample ID and never enter flight feedback. The timer cannot run flight steps.
+Offboard handover, calibration, inhibition and arming suppress these periodic
+pairs. Use kty_control status to check the disarmed counters separately.
 PX4 control_allocator alone generates actuator_motors. The stock mixer, DShot
 and Gazebo ESC retain PX4 arming, test, idle, timeout and failsafe behavior.
 A zero setpoint is not disarming. Do not assume loss of a setpoint stops

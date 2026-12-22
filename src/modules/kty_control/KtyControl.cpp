@@ -71,6 +71,7 @@ public:
 		PX4_INFO("rejected tuples %u, timing %u", _rejected.load(), _timing.load());
 		PX4_INFO("vertical intent publish failures %u", _intent_errors.load());
 		PX4_INFO("setpoint pairs %u, output clears %u", _frames.load(), _clears.load());
+		PX4_INFO("disarmed zero pairs %u, failures %u, target %u Hz", _zeros.load(), _zero_errors.load(), kty::Timing::control_hz);
 		return PX4_OK;
 	}
 
@@ -151,6 +152,41 @@ private:
 		_modes.discardCommand();
 		_native.clear(now);
 		publishVerticalIntent(now, NAN);
+	}
+
+	// Keep the native torque -> allocator -> mixer callbacks alive even
+	// before navigation or RC is available. Never run a flight step on a timer.
+	void disarmedOutput(uint64_t now)
+	{
+		if (_running || _driving) {
+			_next_zero = 0;
+			return;
+		}
+
+		if (now < _next_zero) { return; }
+
+		Status v{};
+		vehicle_control_mode_s mode{};
+		actuator_armed_s a{};
+
+		if (!_vehicle.copy(&v) || v.arming_state != Status::ARMING_STATE_DISARMED
+		    || v.accepts_offboard_setpoints || v.nav_state == Status::NAVIGATION_STATE_OFFBOARD
+		    || !_control_mode.copy(&mode) || mode.flag_armed || mode.flag_control_offboard_enabled
+		    || !mode.flag_control_allocation_enabled || !_armed.copy(&a) || a.armed
+		    || a.kill || a.lockdown || a.termination || a.in_esc_calibration_mode) {
+			_next_zero = 0;
+			return;
+		}
+
+		if (_native.publishZero(now)) {
+			_zeros.fetch_add(1);
+		} else {
+			_zero_errors.fetch_add(1);
+		}
+
+		// Keep phase across early callbacks; skip missed slots rather than burst.
+		constexpr uint64_t period = kty::Timing::period_us * kty::Timing::control_divisor;
+		_next_zero = (_next_zero && now - _next_zero < period ? _next_zero : now) + period;
 	}
 
 	void output(unsigned code, uint64_t now)
@@ -386,7 +422,9 @@ private:
 			_debug.publish(d);
 		}
 
-		ScheduleAt(_log + 1000000);
+		disarmedOutput(hrt_absolute_time());
+		const uint64_t diagnostic = _log + 1000000;
+		ScheduleAt(_next_zero && _next_zero < diagnostic ? _next_zero : diagnostic);
 		if (_history.updated()) { ScheduleNow(); }
 	}
 
@@ -612,6 +650,8 @@ private:
 	uint64_t _intent_stamp{};
 	float _intent_down{};
 	px4::atomic<unsigned> _frames{0}, _clears{0};
+	px4::atomic<unsigned> _zeros{0}, _zero_errors{0};
+	uint64_t _next_zero{};
 	uint64_t _sent{};
 	bool _driving{};
 	kty::ImuGrid _grid{};

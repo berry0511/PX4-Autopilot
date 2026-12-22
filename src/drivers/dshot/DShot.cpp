@@ -128,17 +128,6 @@ bool DShot::updateOutputs(float *outputs, unsigned num_outputs, unsigned num_con
 		return false;
 	}
 
-#if defined(CONFIG_ARCH_BOARD_MICOAIR_H743_V2) && defined(CONFIG_MODULES_KTY_CONTROL)
-	// A STOP-only wake can cross the arming edge before the motor callback.
-	// Do not start from cached mixer values. Once the first update arrives,
-	// leave the original armed backup behavior unchanged.
-	if (_next_disarmed_stop && _mixing_output.hasBackupSchedule() && _mixing_output.armed().armed
-	    && !num_control_groups_updated && !_mixing_output.armed().in_esc_calibration_mode) {
-		return false;
-	}
-
-#endif
-
 	uint16_t hw_outputs[MAX_ACTUATORS] = {};
 
 	for (unsigned i = 0; i < num_outputs; i++) {
@@ -157,37 +146,20 @@ bool DShot::updateOutputs(float *outputs, unsigned num_outputs, unsigned num_con
 
 	_armed_prev = armed;
 
-	if (!armed && _telemetry.telemetryResponseFinished() &&
-	    _current_command.finished() && _telemetry.commandResponseFinished()) {
-		select_next_command();
-	}
-
-#if defined(CONFIG_ARCH_BOARD_MICOAIR_H743_V2) && defined(CONFIG_MODULES_KTY_CONTROL)
-	// AM32 needs >30 zero inputs at its first 1 s check. Keep STOP at 50 Hz
-	// even when the allocator wakes us every 50 ms. Never replay an output.
-	if (!armed && !_mixing_output.armed().armed && !_mixing_output.armed().in_esc_calibration_mode
-	    && !_mixing_output.isActuatorTestRunning() && _current_command.finished() && !_dshot_programming_active
-	    && _dshot_frequency == DSHOT300 && !_bdshot_output_mask && !_serial_telemetry_enabled
-	    && _mixing_output.hasBackupSchedule()) {
-		const hrt_abstime now = hrt_absolute_time();
-
-		if (now < _next_disarmed_stop) {
-			// An early callback replaced our deadline with the mixer's backup.
-			ScheduleAt(_next_disarmed_stop);
-			return false;
+	if (!armed) {
+		// Select next command to send (if any)
+		if (_telemetry.telemetryResponseFinished() &&
+		    _current_command.finished() && _telemetry.commandResponseFinished()) {
+			select_next_command();
 		}
 
-		_next_disarmed_stop = now + 20_ms;
-		ScheduleAt(_next_disarmed_stop);
+		// Send command if available
+		if (!_current_command.finished()) {
+			update_motor_commands(num_outputs);
 
-	} else {
-		_next_disarmed_stop = 0;
-	}
-
-#endif
-
-	if (!armed && !_current_command.finished()) {
-		update_motor_commands(num_outputs);
+		} else {
+			update_motor_outputs(hw_outputs, num_outputs);
+		}
 
 	} else {
 		update_motor_outputs(hw_outputs, num_outputs);

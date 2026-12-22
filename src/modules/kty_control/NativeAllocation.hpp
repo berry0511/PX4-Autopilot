@@ -157,15 +157,20 @@ public:
 		return true;
 	}
 
+	// No IMU sample, no entry in the flight feedback window. The allocator
+	// wakes on torque, so zero the collective first, as for live commands.
+	bool publishZero(uint64_t now)
+	{
+		vehicle_thrust_setpoint_s thrust{};
+		vehicle_torque_setpoint_s torque{};
+		thrust.timestamp = torque.timestamp = now;
+		const bool thrust_ok = _thrust.publish(thrust);
+		return _torque.publish(torque) && thrust_ok;
+	}
+
 	void clear(uint64_t now)
 	{
-		if (!_window.sent.empty()) {
-			vehicle_thrust_setpoint_s thrust{};
-			vehicle_torque_setpoint_s torque{};
-			thrust.timestamp = torque.timestamp = now;
-			_thrust.publish(thrust);
-			_torque.publish(torque);
-		}
+		if (!_window.sent.empty()) { publishZero(now); }
 
 		_window.reset();
 		_applied = {};
