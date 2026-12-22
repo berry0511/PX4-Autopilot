@@ -1,6 +1,7 @@
 """Gazebo Harmonic X500 measurements <-> PX4 HIL over a single USB CDC link."""
 import math
-import queue
+from collections import deque
+from threading import Condition
 import random
 import signal
 import struct
@@ -113,6 +114,7 @@ class Link:
         self.requested = 0
         self.last_kty = self.armed_since = self.diag_stamp = 0
         self.diag = None
+        self.ever_armed = False
 
     @property
     def confirmed(self):
@@ -134,6 +136,7 @@ class Link:
                 raise RuntimeError("not a PX4 HIL board")
             if not self.confirmed and msg.base_mode & ARMED:
                 raise RuntimeError("disarm before connecting")
+            self.ever_armed |= bool(msg.base_mode & ARMED)
             self.system, self.last_heartbeat = source, now
             if not msg.base_mode & ARMED:
                 self.armed_since = 0
@@ -150,7 +153,12 @@ class Link:
             if integer(msg) != EXPECTED[msg.param_id]:
                 raise RuntimeError("not X500 HITL: " + msg.param_id)
             self.pending.pop(msg.param_id, None)
-        elif self.confirmed and kind == "HIL_ACTUATOR_CONTROLS":
+        elif kind == "HIL_ACTUATOR_CONTROLS":
+            self.ever_armed |= bool(msg.mode & ARMED)
+            if not self.confirmed:
+                if self.ever_armed:
+                    raise RuntimeError("disarm before connecting")
+                return
             if msg.time_usec <= self.last_stamp:
                 return
             self.last_stamp = msg.time_usec
@@ -178,21 +186,99 @@ class Link:
                 self.receive(msg, now)
 
 
+class SensorInbox:
+    """Bounded callback queue. No handshake history and no stale replay to USB."""
+    def __init__(self):
+        self.cv = Condition()
+        self.items = deque()
+        self.start = None
+        self.last_imu = None
+        self.resyncing = False
+        self.lost = self.dropped = self.resyncs = self.peak = 0
+
+    def enable(self):
+        with self.cv:
+            self.start = time.monotonic()
+
+    def put(self, kind, msg):
+        arrival = time.monotonic()
+        with self.cv:
+            if self.start is None or arrival < self.start:
+                return
+            if len(self.items) >= 32:
+                self.lost += 1
+                return
+            self.items.append((kind, msg, arrival))
+            self.peak = max(self.peak, len(self.items))
+            self.cv.notify()
+
+    def pump(self, link, sensors):
+        # Service a burst before polling the same serial descriptor again.
+        # Keep each pass bounded and never hold the callback lock during I/O.
+        for i in range(8):
+            with self.cv:
+                if not self.items and not i:
+                    self.cv.wait(.001)
+                if not self.items:
+                    return
+                kind, msg, arrival = self.items[0]
+                now = time.monotonic()
+                age = now - arrival
+                # A stopped process can receive a burst from Transport whose
+                # callbacks all appear new. Compare intervals, not clock origins.
+                slip = 0.
+                if kind == "imu":
+                    stamp = timestamp(msg)
+                    if self.last_imu:
+                        prev_stamp, prev_arrival = self.last_imu
+                        elapsed = arrival - prev_arrival
+                        slip = elapsed - (stamp - prev_stamp) * 1e-6
+                        if self.resyncing and elapsed >= .002 and stamp > prev_stamp:
+                            self.resyncing = False
+                            slip = 0.
+                    self.last_imu = stamp, arrival
+                if self.resyncing and not link.ever_armed and not self.lost and age <= .008:
+                    self.items.popleft()
+                    self.dropped += 1
+                    continue
+                if not self.lost and age <= .008 and abs(slip) <= .008 and not self.resyncing:
+                    self.items.popleft()
+                    fault = None
+                else:
+                    count = len(self.items) + self.lost
+                    fault = f"sensor backlog: {count} samples, oldest={age*1000:.1f}ms, overflow={self.lost}, slip={slip*1000:.1f}ms"
+                    if (link.ever_armed or link.armed_since or link.active or not link.confirmed
+                            or not 0 <= now - link.last_heartbeat <= 1.5):
+                        raise RuntimeError(fault)
+                    # Disarmed startup only. Drop the entire old generation, including
+                    # callbacks that are still waiting for this lock.
+                    # Resume only after a new, spaced IMU pair, not an
+                    # immediate replay of the next queued packet.
+                    self.resyncing = True
+                    self.last_imu = None
+                    self.items.clear()
+                    self.lost = 0
+                    self.start = now
+                    self.dropped += count
+                    self.resyncs += 1
+            if fault:
+                sensors.mag = sensors.baro = None
+                if self.resyncs == 1:
+                    print("Disarmed resync; discarded", fault)
+                return
+            sensors.accept(kind, msg, arrival)
+
+
 def run(port, world, model):
     node = gz.Node()
     pub = node.advertise(f"/{model}/command/motor_speed", Actuators)
     link = Link(port, lambda values: pub.publish(Actuators(velocity=values)))
     sensors = Sensors(link.codec)
-    inbox = queue.Queue(maxsize=32)
-    overflow = False
+    inbox = SensorInbox()
 
     def subscribe(kind, cls, topic):
         def callback(msg):
-            nonlocal overflow
-            try:
-                inbox.put_nowait((kind, msg, time.monotonic()))
-            except queue.Full:
-                overflow = True
+            inbox.put(kind, msg)
         prefix = f"/world/{world}/model/{model}/link/base_link/sensor/"
         if not node.subscribe(cls, prefix + topic, callback):
             raise RuntimeError("subscription failed: " + topic)
@@ -214,24 +300,18 @@ def run(port, world, model):
             elif not ready:
                 ready = now
                 print("HITL 1001 confirmed. KTY running; waiting for X500 measurements, not flight readiness.")
-            if overflow:
-                raise RuntimeError("sensor backlog")
-            try:
-                kind, msg, arrival = inbox.get(timeout=.001)
-            except queue.Empty:
-                pass
-            else:
-                if ready and arrival >= ready:
-                    if time.monotonic() - arrival > .008:
-                        raise RuntimeError("stale sensor backlog")
-                    sensors.accept(kind, msg, arrival)
-            if ready and now - ready > 8:
+                inbox.enable()
+            inbox.pump(link, sensors)
+            now = time.monotonic()
+            if ready and (link.ever_armed or now - ready > 8):
                 for key, age in (("imu", .1), ("baro", .5), ("mag", .5), ("gps", 1.)):
                     if now - sensors.fresh.get(key, 0.) > age:
                         raise RuntimeError("missing Gazebo measurement: " + key)
             if now - report > 2:
                 print(f"IMU {sensors.sent/(now-report):.1f} Hz, HIL outputs {link.motor_count/(now-report):.1f} Hz",
+                      f"queue_peak={inbox.peak} resyncs={inbox.resyncs} dropped={inbox.dropped}",
                       "waiting:" + ",".join(link.pending))
+                inbox.peak = 0
                 if link.diag:
                     d = link.diag
                     print(f"KTY status={d[0]:g} ESO={d[1]:g} dt_us={d[2]:g} timing_errors={d[10]:g} "

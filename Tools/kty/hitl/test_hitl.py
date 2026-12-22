@@ -4,6 +4,7 @@ import select
 import struct
 import time
 from contextlib import ExitStack
+from unittest.mock import patch
 
 import bridge as b
 
@@ -14,6 +15,72 @@ def expect_error(action):
     except RuntimeError:
         return
     raise AssertionError("expected rejection")
+
+
+def test_backlog(link):
+    box = b.SensorInbox()
+    forwarded = []
+
+    class Sink:
+        mag = baro = 1
+
+        def accept(self, kind, msg, arrival):
+            forwarded.append(msg)
+
+    def imu(millis):
+        sample = b.IMU()
+        sample.header.stamp.nsec = millis * 1000000
+        return sample
+
+    sink = Sink()
+    with patch.object(b.time, "monotonic", return_value=1.04) as clock:
+        for i in range(100):
+            box.put("imu", imu(i))
+        assert not box.items and not box.lost
+        box.enable()
+        for i in range(50):
+            box.put("imu", imu(i))
+        box.pump(link, sink)
+        assert not forwarded and box.resyncs == 1 and box.dropped == 50
+        assert sink.mag is None and sink.baro is None
+        box.put("mag", 50)
+        clock.return_value = 1.049
+        box.pump(link, sink)
+        assert not forwarded and box.resyncs == 2 and box.dropped == 51
+        box.put("imu", imu(48))
+        box.pump(link, sink)
+        clock.return_value = 1.053
+        box.put("imu", imu(52))
+        box.pump(link, sink)
+        assert len(forwarded) == 1 and b.timestamp(forwarded.pop()) == 52000
+        clock.return_value = 1.153
+        box.put("imu", imu(56))
+        box.pump(link, sink)
+        assert not forwarded and box.resyncs == 3
+        for i in range(60, 100, 4):
+            box.put("imu", imu(i))
+            box.pump(link, sink)
+        assert not forwarded
+        clock.return_value = 1.157
+        box.put("imu", imu(100))
+        box.pump(link, sink)
+        assert b.timestamp(forwarded.pop()) == 100000
+        for i in range(51, 55):
+            box.put("mag", i)
+        box.pump(link, sink)
+        assert forwarded == list(range(51, 55))
+        box.put("imu", imu(104))
+        clock.return_value = 2.6
+        expect_error(lambda: box.pump(link, sink))  # no recent disarmed heartbeat
+        clock.return_value = 1.167
+        link.ever_armed = True
+        expect_error(lambda: box.pump(link, sink))
+        for i in range(50):
+            box.put("imu", imu(i))
+        expect_error(lambda: box.pump(link, sink))
+        assert forwarded == list(range(51, 55))
+        link.ever_armed = False
+    print("PASS backlog: handshake isolation, 50-frame overflow, stale discard, fresh restart, armed/stale-link stop")
 
 
 def test():
@@ -54,9 +121,14 @@ def test():
         remote.debug_float_array_send(1, b"KTY_HITL", 743, [0.]*21+[1.]+[0.]*36)
         tick(1.03)
         assert link.confirmed
+        test_backlog(link)
+        remote.hil_actuator_controls_send(9, [0.]*16, b.HIL | b.ARMED, 0)
+        tick(1.04)
+        assert link.ever_armed and not link.armed_since
         heartbeat(b.HIL | b.ARMED)
         expect_error(lambda: link.tick(2.01))
         heartbeat(b.HIL)
+        assert link.ever_armed
         for i, (mode, u, expected) in enumerate([
             (b.HIL, .5, [0]*4), (b.ARMED, .5, [0]*4),
             (b.ARMED | b.HIL, float("nan"), [0]*4),

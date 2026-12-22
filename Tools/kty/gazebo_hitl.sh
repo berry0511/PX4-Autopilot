@@ -35,6 +35,12 @@ export GZ_SIM_RESOURCE_PATH="$PX4_GZ_MODELS:$PX4_GZ_WORLDS:${GZ_SIM_RESOURCE_PAT
 export GZ_SIM_SERVER_CONFIG_PATH="$PWD/src/modules/simulation/gz_bridge/server.config"
 export GZ_SIM_SYSTEM_PLUGIN_PATH="$PWD/build/px4_sitl_kty/src/modules/simulation/gz_plugins:${GZ_SIM_SYSTEM_PLUGIN_PATH:-}"
 [[ -f $PX4_GZ_MODELS/x500/model.sdf && -f $PX4_GZ_WORLDS/default.sdf && -r $GZ_SIM_SERVER_CONFIG_PATH ]]
+# The bare X500 has no camera. Omit only the optional video plugin in this
+# launcher, without changing the stock server configuration or any SITL run.
+cfg=$(mktemp "$out/server.XXXXXX")
+sed '/filename="libGstCameraSystem.so"/d' "$GZ_SIM_SERVER_CONFIG_PATH" > "$cfg"
+export GZ_SIM_SERVER_CONFIG_PATH="$out/x500-server.config"
+mv "$cfg" "$GZ_SIM_SERVER_CONFIG_PATH"
 if [[ $device == --check ]]; then
     exec /usr/bin/python3 "$host/test_hitl.py"
 fi
