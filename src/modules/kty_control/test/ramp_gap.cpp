@@ -5,8 +5,41 @@
 using Loop = kty::QuadRateLoop;
 using Time = kty::Timing;
 
+static void reject()
+{
+	Loop loop;
+	assert(loop.reset(true, true));
+	Loop::Sample s{};
+	Loop::Trace out{};
+	Loop::AngleTarget target{};
+	kty::HeightControl::Input h{};
+	h.command = kty::HeightControl::Command::Velocity;
+	h.goal = 100.;
+	s.cosine = target.gain_scale = 1.;
+	double published = 0.;
+	for (unsigned i = 1; i <= 7 * Time::control_divisor; ++i) {
+		s.time_us = 1000000 + i * Time::period_us;
+		s.applied.missing = i > 5 * Time::control_divisor && i <= 6 * Time::control_divisor;
+		s.applied.collective = s.applied.missing ? 0. : published;
+		assert(loop.stepAngles(s, target, out, &h));
+		if (i % Time::control_divisor) {
+			if (s.applied.missing) { assert(!out.allocation_time); }
+			continue;
+		}
+		assert(out.allocation_time == s.time_us);
+		assert(fabs(out.throttle - published - (s.applied.missing ? 0. : 20. / Time::control_hz)) < 1.e-6);
+		if (i == 5 * Time::control_divisor) {
+			loop.rejectCandidate(published);
+		} else {
+			published = out.throttle;
+		}
+	}
+	printf("PASS %u Hz rejected step then missing allocation holds published thrust only\n", Time::control_hz);
+}
+
 int main()
 {
+	reject();
 	Loop loop;
 	assert(loop.reset(true, true));
 	Loop::Sample sample{};

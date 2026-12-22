@@ -45,15 +45,27 @@ and fresh endpoints. Duration alone is not delivery age. Timing discontinuities
 re-anchor the grid without synthesizing missing bins or reusing old commands.
 Keep the raw pair and publication age limits at two observer periods.
 Allow one extra period only for the oldest fully covered history bin.
-Reserve 200 us within the publication window for computation; this is a
+Reserve 250 us within the publication window for computation; this is a
 scheduling budget, not a measured worst case. A late control slot waits for
 the next fresh bin, advances at most once and never bursts to catch up.
 While processing input, if the last published sample is three control periods
-plus the age limit behind, revoke via the timing fault path. This is NOT a
-watchdog on missing callbacks. Debug 743 indices 55/56 count observer-only
-bins and output timestamp rejections. Real scheduling needs bench validation.
-There is no separate KTY arm handshake, RC whitelist, 10 ms output timer or
-arm-cycle lockout. The current PX4 state and the current calculation determine
+plus the age limit behind, revoke via the timing fault path. Already queued
+tuples and superseded bins still update observers, not the throttle ramp.
+Commit the newest eligible result per tuple before processing later arrivals.
+Only in a continuing pilot ALT/POS ground climb, a single over-age result
+may be discarded without clearing the last publication. Recheck the stick
+and source. Never resend, restamp, or bank its increment. Repeated expiry,
+withdrawal or authority loss still clears. During this specific skip a
+clear-only wake enforces the same progress bound even without new IMU
+callbacks (subject to scheduler latency). No general outage watchdog.
+
+Debug 743 indices 55/56 count observer-only bins and timestamp rejections.
+If the first arm-session fault is 12, [26] is 1 pre-arm, 2 future or 3 old;
+[57] is candidate age in us (-1 future). Except on HITL [21/22] are history
+stamp to read and bin entry to commit check in us for this fault. Status
+peaks are wall time including preemption, not CPU time. Real scheduling
+and stack high-water marks still require bench validation.
+There is no separate KTY arm handshake, RC whitelist or arm-cycle lockout. The current PX4 state and the current calculation determine
 publication. A rejected input is not a disarm request. A subsequent valid input
 can produce a new setpoint in the same PX4 arming interval.
 For KTY simulated board outputs the normalized range includes idle: stop=0,

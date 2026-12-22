@@ -72,10 +72,19 @@ public:
 		PX4_INFO("vertical intent publish failures %u", _intent_errors.load());
 		PX4_INFO("setpoint pairs %u, output clears %u", _frames.load(), _clears.load());
 		PX4_INFO("disarmed zero pairs %u, failures %u, target %u Hz", _zeros.load(), _zero_errors.load(), kty::Timing::control_hz);
+		PX4_INFO("peak us: gyro to history %u, history to read %u, live bin to commit %u",
+			 _sensor_peak.load(), _read_peak.load(), _compute_peak.load());
+		PX4_INFO("peak batch %u, skipped isolated ramp deadlines %u", _batch_peak.load(), _skipped.load());
 		return PX4_OK;
 	}
 
 private:
+	static void peak(px4::atomic<unsigned> &counter, uint64_t value)
+	{
+		// Single writer on INS2, concurrent status readers.
+		if (value > counter.load() && value <= UINT32_MAX) { counter.store(unsigned(value)); }
+	}
+
 	using Modes = kty::PilotModes;
 	using Guidance = Modes::Guidance;
 	using Status = vehicle_status_s;
@@ -147,6 +156,8 @@ private:
 		}
 
 		_driving = false;
+		_ramp_sequence = false;
+		_skipped_once = false;
 		// An observer-only tick must never resurrect a rejected demand.
 		_trace.allocation_time = 0;
 		_modes.discardCommand();
@@ -189,6 +200,27 @@ private:
 		_next_zero = (_next_zero && now - _next_zero < period ? _next_zero : now) + period;
 	}
 
+	bool climbStillRequested()
+	{
+		manual_control_setpoint_s m{};
+		return _manual.copy(&m) && m.valid && m.data_source == _source
+		       && m.timestamp_sample >= _pilot_stamp && m.timestamp_sample <= hrt_absolute_time()
+		       && fabsf(m.roll) <= 1.f && fabsf(m.pitch) <= 1.f && fabsf(m.yaw) <= 1.f
+		       && double(m.throttle) > Modes::neutral && m.throttle <= 1.f;
+	}
+
+	// Reuse the existing progress bound even if no history arrives after
+	// the isolated miss. A timer can only clear, never run a flight step.
+	bool skipElapsed(uint64_t now) const
+	{
+		return now >= _sent + kty::ImuGrid::progress_limit;
+	}
+
+	void expireSkip(uint64_t now)
+	{
+		if (_skipped_once && skipElapsed(now)) { stop(now); }
+	}
+
 	void output(unsigned code, uint64_t now)
 	{
 		Status v{};
@@ -203,15 +235,44 @@ private:
 		// command; never re-send an old one or compare its age to a new one.
 		const auto sample = _trace.allocation_time;
 
+		if (_skipped_once && (!_ramp_sequence || !climbStillRequested() || skipElapsed(hrt_absolute_time()))) {
+			stop(now);
+			return;
+		}
+
 		if (!sample || sample <= _sent || _h.historical) { return; }
 
 		if (_mode == Modes::Mode::Stabilized) { publishVerticalIntent(now, NAN); }
 
 		now = hrt_absolute_time();
 
-		if (sample < _arm_time || sample > now || now - sample > kty::ImuGrid::max_age) {
+		const bool expired = sample >= _arm_time && sample <= now && now - sample > kty::ImuGrid::max_age;
+		const uint64_t compute = now - _candidate_start;
+		peak(_compute_peak, compute);
+
+		if (sample < _arm_time || sample > now || expired) {
 			++_commit_expired;
-			recordFailure(12, false);
+			if (!_first_failure) {
+				_failure_age = sample <= now ? float(now - sample) : -1.f;
+				_failure_compute = float(compute);
+				_failure_read = float(_read_delay);
+				recordFailure(12, false);
+				_failure_kind = sample < _arm_time ? 1u : (sample > now ? 2u : 3u);
+			}
+
+			// No publication, no fresh timestamp, no rollback of the divider.
+			// Only a continuing ground climb may miss one commit. Stop on
+			// the next miss or any loss of the original ramp context.
+			if (expired && _driving && _ramp_sequence && !_skipped_once && !_trace.flight.airborne
+			    && _sent_throttle > 0. && _trace.throttle >= _sent_throttle
+			    && climbStillRequested() && !skipElapsed(hrt_absolute_time())) {
+				_modes.rejectCandidate(_sent_throttle);
+				_trace.allocation_time = 0;
+				_skipped_once = true;
+				_skipped.fetch_add(1);
+				return;
+			}
+
 			stop(now);
 			return;
 		}
@@ -223,6 +284,9 @@ private:
 		}
 
 		_sent = sample;
+		_sent_throttle = _trace.throttle;
+		_skipped_once = false;
+		_ramp_sequence = _climb && !_trace.flight.airborne;
 		_driving = true;
 		_frames.fetch_add(1);
 		reportFlight(hrt_absolute_time(), sample);
@@ -242,7 +306,8 @@ private:
 
 	void clear()
 	{
-		_trace = {};
+		_ramp_sequence = false;
+		_trace.reset();
 		_grid.clear();
 		_position_entry = 0;
 		_active = false;
@@ -308,17 +373,24 @@ private:
 			}
 		}
 
-		unsigned code = 0;
-		bool consumed = false;
+		expireSkip(hrt_absolute_time());
+
+		// Only packets already queued at dequeue supersede this input.
+		// Arrivals during computation must not starve timely commits.
 		// Coalesced callbacks can leave the oldest entry permanently behind.
 		// Consume only actual pairs. Never extend their freshness window.
 		for (unsigned i = 0; i < kty_control_history_s::ORB_QUEUE_LENGTH && _history.update(&_h); ++i) {
+			_queued = _history.updated();
+			const auto read = hrt_absolute_time();
+			_read_delay = read >= _h.timestamp ? read - _h.timestamp : 0;
+			peak(_read_peak, _read_delay);
+			peak(_batch_peak, i + 1);
 			const auto generation = _history.get_last_generation();
 			const bool gap = _have_generation && generation != _generation + 1u;
 			_generation = generation;
 			_have_generation = true;
-			consumed = true;
-			code = gap ? 8 : process();
+			const unsigned code = gap ? 8 : process();
+			_status.store(code);
 
 			if (code) {
 				if (_running) { recordFailure(code, gap); }
@@ -353,13 +425,10 @@ private:
 				} else if (code == 2) {
 					++_pair_rejects;
 				}
+			} else {
+				// Recheck authority and send before another observer can age the candidate.
+				output(code, hrt_absolute_time());
 			}
-		}
-
-
-		if (consumed) {
-			_status.store(code);
-			output(code, hrt_absolute_time());
 		}
 
 		// HITL performs its handshake before the first sensor sample.
@@ -377,6 +446,10 @@ private:
 			d.data[22] = 2.f; // virtual motor range protocol
 #else
 			memcpy(d.name, "KTY_ESO", 8);
+			if (_first_failure == 12) {
+				d.data[21] = _failure_read;
+				d.data[22] = _failure_compute;
+			}
 #endif
 			d.data[23] = _running ? 1.f : 0.f;
 			d.data[24] = _driving ? 1.f : 0.f;
@@ -385,6 +458,7 @@ private:
 			d.data[51] = float(_pending_model);
 			d.data[55] = float(_history_bins);
 			d.data[56] = float(_commit_expired);
+			if (_first_failure == 12) { d.data[57] = _failure_age; }
 			for (int i = 0; i < 3; ++i) { d.data[52 + i] = float(_trace.response(i)); }
 			for (int i = 0; i < 3; ++i) { d.data[44 + i] = float(_trace.effectiveness(i)); }
 
@@ -434,7 +508,11 @@ private:
 
 		disarmedOutput(hrt_absolute_time());
 		const uint64_t diagnostic = _log + 1000000;
-		ScheduleAt(_next_zero && _next_zero < diagnostic ? _next_zero : diagnostic);
+		uint64_t next = _next_zero && _next_zero < diagnostic ? _next_zero : diagnostic;
+		if (_skipped_once && _sent + kty::ImuGrid::progress_limit < next) {
+			next = _sent + kty::ImuGrid::progress_limit;
+		}
+		ScheduleAt(next);
 		if (_history.updated()) { ScheduleNow(); }
 	}
 
@@ -482,6 +560,8 @@ private:
 
 		if (!v.timestamp || v.timestamp > now || !_configured) { return 3; }
 
+		peak(_sensor_peak, _h.timestamp - stamp);
+		if (_nav_state != v.nav_state) { _ramp_sequence = false; }
 		_nav_state = v.nav_state;
 		const auto previous_mode = _mode;
 		const auto previous_guidance = _guidance;
@@ -577,7 +657,13 @@ private:
 
 		// A batch can straddle a mode switch on an observer-only tick.
 		// Invalidate both copies, even if this tuple produces no new bin.
+		_climb = _running && _guidance == Guidance::Pilot && _mode != Modes::Mode::Stabilized
+			 && pilot.throttle > Modes::neutral;
+		if (!_climb || _source != m.data_source) { _ramp_sequence = false; }
+		_source = m.data_source;
+		_pilot_stamp = m.timestamp_sample;
 		if (_mode != previous_mode || _guidance != previous_guidance) {
+			_ramp_sequence = false;
 			_trace.allocation_time = 0;
 			_modes.discardCommand();
 		}
@@ -619,8 +705,10 @@ private:
 		const double yaw = 2. * atan2(aligned(3), aligned(0));
 		kty::QuadRateLoop::Sample s{};
 		s.time_us = bin.end;
-		s.late_bin = bin.history_only || kty::ImuGrid::observerOnly(bin.end, hrt_absolute_time());
-		s.observer_only = s.late_bin || _h.historical;
+		const auto entered = hrt_absolute_time();
+		s.late_bin = _queued || _h.historical || bin.superseded || bin.history_only
+			     || kty::ImuGrid::observerOnly(bin.end, entered);
+		s.observer_only = s.late_bin;
 		if (s.observer_only) { ++_history_bins; }
 		s.stopped = !_running || bin.end < _arm_time;
 		s.tilt = matrix::Quatd{matrix::Euler<double>{0., 0., -yaw}} * aligned;
@@ -634,12 +722,19 @@ private:
 		_native.feedback(s);
 		if (!_modes.step(_mode, pilot, bin.pose.nav, s, yaw, _trace, _position_entry, _guidance, double(_height) * 100., _finish_takeoff)) { return false; }
 
+		if (_trace.allocation_time == bin.end) { _candidate_start = entered; }
 		_count.fetch_add(1);
 		_active = true;
 		return true;
 	}
 
-	bool _running{};
+	bool _running{}, _queued{}, _climb{}, _ramp_sequence{}, _skipped_once{};
+	double _sent_throttle{};
+	uint8_t _source{};
+	uint64_t _pilot_stamp{};
+	uint64_t _candidate_start{}, _read_delay{};
+	float _failure_read{}, _failure_compute{}, _failure_age{};
+	px4::atomic<unsigned> _sensor_peak{0}, _read_peak{0}, _compute_peak{0}, _batch_peak{0}, _skipped{0};
 	Guidance _guidance{};
 	float _height{};
 	unsigned _first_failure{}, _failure_kind{};

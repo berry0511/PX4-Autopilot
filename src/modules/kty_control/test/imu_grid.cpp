@@ -86,6 +86,7 @@ static void check_latency(bool nearest, unsigned latency)
 		const unsigned before = count;
 		const auto code = grid.push(imu, a, pose, now, [&](const Grid::Bin &bin) {
 			assert(bin.end <= std::min(g, a));
+			assert(bin.superseded == (std::min(g, a) - bin.end >= Grid::period));
 			assert(bin.history_only == (now - bin.end > Grid::max_age));
 			assert(now - bin.end <= Grid::max_age + Grid::period);
 			if (bin.history_only) { ++historical; }

@@ -23,6 +23,7 @@ public:
 		matrix::Vector3d angle{}, velocity{};
 		Pose pose{};
 		bool history_only{};
+		bool superseded{}; // a newer complete bin is already covered
 	};
 
 	enum class Fault { Input, Continuity, Coverage, Deadline };
@@ -31,7 +32,7 @@ public:
 
 	// Reserve execution time *inside* the hard publication deadline. Not
 	// a guarantee: output() independently checks the clock after computing.
-	static constexpr unsigned commit_budget = 200;
+	static constexpr unsigned commit_budget = 250;
 	static_assert(commit_budget < max_age, "positive control window");
 	static bool observerOnly(uint64_t end, uint64_t now)
 	{
@@ -41,11 +42,11 @@ public:
 	// Bound consecutive skipped slots by the last actual publication,
 	// never an internal candidate. Route outages through timing reanchor,
 	// not an algorithm error that would reset the flight phase.
+	static constexpr uint64_t progress_limit = 3 * period * Timing::control_divisor + max_age;
 	unsigned checkProgress(uint64_t now, uint64_t sent)
 	{
-		constexpr uint64_t span = period * Timing::control_divisor;
 
-		if (sent && now >= sent && now - sent >= 3 * span + max_age) {
+		if (sent && now >= sent && now - sent >= progress_limit) {
 			_fault = Fault::Deadline;
 			return fail(8);
 		}
@@ -117,6 +118,7 @@ public:
 
 			if (bin.end != _start + period) { return fail(8); }
 
+			bin.superseded = i + 1 < due;
 			bin.history_only = now - bin.end > max_age;
 
 			if (!consume(bin)) { return fail(7); }

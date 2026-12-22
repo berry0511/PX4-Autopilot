@@ -47,6 +47,7 @@ public:
 	};
 
 	void discardCommand() { _loop.discardCommand(); _allocation_down = NAN; }
+	void rejectCandidate(double published) { _loop.rejectCandidate(published); _allocation_down = NAN; }
 	void reanchor() { _loop.reanchor(); _allocation_down = NAN; }
 
 	void clear() { _started = false; _guidance = Guidance::Pilot; _landing = false; _allocation_down = NAN; }
@@ -73,7 +74,7 @@ public:
 		const auto previous_z = trace.height.mode;
 		const bool z = mode != Mode::Stabilized;
 		const bool xy = mode == Mode::Position;
-		trace = {};
+		trace.reset();
 
 		if ((z && !nav.z) || (xy && (!nav.xy || !std::isfinite(nav.ve) || !std::isfinite(nav.vn)))
 		    || mode > Mode::Position ||

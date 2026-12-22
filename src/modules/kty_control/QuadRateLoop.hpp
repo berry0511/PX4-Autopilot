@@ -155,6 +155,13 @@ public:
 	};
 
 	struct Trace : Command {
+		void reset()
+		{
+			// Keep a full default Trace off the INS2 stack.
+			static const Trace empty{};
+			*this = empty;
+		}
+
 		FlightState::Flags flight{};
 		matrix::Vector3d effectiveness{};
 		HorizontalControl::Output horizontal{};
@@ -236,6 +243,14 @@ public:
 		freezeFit();
 	}
 
+	// A rejected candidate was never applied. The next missing-feedback
+	// step may hold only the last published scalar; never its timestamp.
+	void rejectCandidate(double published)
+	{
+		discardCommand();
+		_command.throttle = published;
+	}
+
 	void reanchor()
 	{
 		_last = 0;
@@ -293,7 +308,7 @@ private:
 	bool advance(const Sample &s, Target target, const AngleTarget *angles, Trace &out, const HeightControl::Input *height = nullptr,
 			 const HorizontalControl::Input *horizontal = nullptr)
 	{
-		out = {};
+		out.reset();
 
 		if (_horizontal_mode != (horizontal != nullptr) || (horizontal && !horizontal->valid())
 		    || _height_mode != (height != nullptr) || (height && !height->valid())
@@ -336,7 +351,7 @@ private:
 			target.pre_yaw = _flight.flags().pre_yaw;
 		}
 
-		Trace frame{};
+		Trace &frame = out;
 		matrix::Vector3d acceleration{};
 
 		for (int i = 0; i < 3; ++i) {
@@ -496,7 +511,6 @@ private:
 		frame.allocation = _held;
 		static_cast<Command &>(frame) = _command;
 		frame.filtered_acceleration = _filtered;
-		out = frame;
 		// A missed deadline never banks work: at most one step on the
 		// next fresh bin, followed by a full control interval.
 		if (!(s.late_bin && s.observer_only && !s.stopped && controlDue())) {

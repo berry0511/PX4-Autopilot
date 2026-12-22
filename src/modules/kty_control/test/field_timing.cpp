@@ -47,7 +47,7 @@ static void climb(Modes::Mode mode, unsigned delay, unsigned cost)
 			s.applied.collective = applied;
 			s.applied.sample = sent;
 			s.applied.missing = sent && s.time_us - sent > 2 * Grid::period;
-			s.late_bin = bin.history_only || Grid::observerOnly(bin.end, now);
+			s.late_bin = bin.superseded || bin.history_only || Grid::observerOnly(bin.end, now);
 		s.observer_only = s.late_bin;
 			const auto saved = out.allocation_time;
 			const bool ok = modes.step(mode, {0., 0., 0., 1.}, bin.pose.nav, s, 0., out);
@@ -115,7 +115,7 @@ int main()
 		center(mode, 1.);
 		center(mode, -1.);
 		for (unsigned delay : {300u, 800u, 950u}) {
-			for (unsigned cost : {50u, 100u, 200u}) { climb(mode, delay, cost); }
+			for (unsigned cost : {50u, 100u, 200u, 228u, 250u}) { climb(mode, delay, cost); }
 		}
 	}
 
