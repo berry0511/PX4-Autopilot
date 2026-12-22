@@ -8,7 +8,7 @@ namespace kty
 class PilotModes
 {
 public:
-	enum class Guidance { Pilot, Takeoff, Hold, Land, Cancel };
+	enum class Guidance { Pilot, Takeoff, Hold, Land, Cancel, VerticalHold, Descend };
 	enum class Mode { Stabilized, Altitude, Position };
 	struct Pilot {
 		double roll{}, pitch{}, yaw{}, throttle{}; // normalized, centered
@@ -159,10 +159,23 @@ public:
 		// detector or integrator. Latch changes only on a control tick.
 		const bool due = _loop.controlDue() && !s.observer_only && !s.stopped;
 
-		if (guidance != Guidance::Pilot) {
+		if (guidance == Guidance::VerticalHold || guidance == Guidance::Descend) {
+			if (mode != Mode::Altitude) { return false; }
+
+			// No horizontal measurement, no earth-frame target. Keep the
+			// existing attitude and Z loops, using the actual vertical state.
+			t.angles.zero();
+			t.yaw_command = AngleTracker::YawCommand::Lock;
+			_moving = false;
+			if (due) { _landing = false; }
+			height.command = HeightControl::Command::Velocity;
+			height.goal = guidance == Guidance::Descend ? DirectLand::velocity(height.position - height.home) : 0.;
+
+		} else if (guidance != Guidance::Pilot) {
 			if (!xy) { return false; }
 
-			const bool entering = _guidance == Guidance::Pilot;
+			const bool entering = _guidance == Guidance::Pilot || _guidance == Guidance::VerticalHold
+					      || _guidance == Guidance::Descend;
 			if (entering) { _yaw_goal = yaw; }
 
 			t.angles = {0., 0., _yaw_goal};
@@ -171,7 +184,7 @@ public:
 			horizontal.command = HorizontalControl::Command::Continue;
 			_moving = false;
 
-			if (guidance == Guidance::Cancel && !_landing && !_loop.airborne()) {
+			if ((guidance == Guidance::Cancel || guidance == Guidance::Land) && !_landing && !_loop.airborne()) {
 				horizontal.command = HorizontalControl::Command::Lock;
 				height.command = HeightControl::Command::Velocity;
 				height.goal = DirectLand::velocity(height.position - height.home);
@@ -188,7 +201,8 @@ public:
 				in.home = height.home;
 				if (due && !_land.guide(in).apply(horizontal, height, t)) { return false; }
 
-			} else if (entering && guidance == Guidance::Takeoff && !_loop.airborne()) {
+			} else if (_guidance == Guidance::Pilot && guidance == Guidance::Takeoff && !_loop.airborne()) {
+				// Returning from vertical-only guidance is not a new takeoff.
 				height.command = HeightControl::Command::Takeoff;
 				height.goal = height_cm;
 
@@ -214,7 +228,10 @@ public:
 
 		if (trace.allocation_time == s.time_us) {
 #ifdef KTY_PX4_ALLOCATION
-			if (guidance == Guidance::Cancel && !_landing) {
+			const bool ramp_cancel = (guidance == Guidance::Cancel || guidance == Guidance::Land) && !_landing;
+			const bool vertical_ground = (guidance == Guidance::VerticalHold || guidance == Guidance::Descend)
+						     && !trace.flight.airborne;
+			if (ramp_cancel || vertical_ground) {
 				DirectLand::resolveRampCancel(trace);
 				_loop.retainResolvedCommand(trace);
 			}

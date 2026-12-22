@@ -40,21 +40,22 @@ struct NavigationOutput {
 	bool heading_aided{};
 	bool had_xy{}, had_z{}, had_vxy{}, had_vz{}, interrupted{};
 
-	// KTY SITL instrumentation cap, not a MAX timeout or control authority.
+	// Timestamp of the actual aiding measurement, not the scan that
+	// consumed it. A cached report cannot extend propagation indefinitely.
 	uint64_t last_heading_aid{};
 
-	bool headingAvailable(uint64_t sample, bool selected, float health)
+	static bool currentAid(uint64_t sample, uint64_t now, uint64_t mag, float health)
 	{
-		if (!(health > 0.f) || !std::isfinite(health) || sample < last_heading_aid) {
-			last_heading_aid = 0;
-			return false;
-		}
+		return mag && mag <= sample && sample <= now && now - mag <= 250000
+		       && std::isfinite(health) && health > 0.f;
+	}
 
-		if (selected) {
-			last_heading_aid = sample;
-		}
-
-		return last_heading_aid && sample - last_heading_aid <= 15000000ULL;
+	// The existing propagation horizon bounds earth-referenced navigation,
+	// not body rates, tilt or vertical control. It is not a MAX gain.
+	static bool horizontalReference(uint64_t sample, uint64_t last_aid, float health)
+	{
+		return last_aid && last_aid <= sample && sample - last_aid <= 15000000ULL
+		       && std::isfinite(health) && health > 0.f;
 	}
 
 	// Receiver accuracy plus disagreement, not a covariance. Board inputs
@@ -124,10 +125,24 @@ struct NavigationOutput {
 	}
 
 	void update(uint64_t now, uint64_t sample, uint64_t session, const matrix::Quatd &q,
-		    const InertialPrediction &state, const NavigationErrors &nav, bool heading,
+		    const InertialPrediction &state, const NavigationErrors &nav, uint64_t mag, float health,
 		    const vehicle_imu_s *paired = nullptr, bool historical = false, uint64_t accel_end = 0)
 	{
-		if (!heading || !q.isAllFinite() || !state.position.isAllFinite() || !state.velocity.isAllFinite()) {
+		if (interrupted || epoch != session || sample < last_heading_aid) {
+			last_heading_aid = 0;
+		}
+
+		heading_aided = currentAid(sample, now, mag, health) && mag >= session && mag >= last_heading_aid && !historical;
+
+		if (heading_aided) {
+			last_heading_aid = mag;
+		}
+
+		const bool referenced = horizontalReference(sample, last_heading_aid, health);
+
+		if (!last_heading_aid || (!vehicle_enabled && !referenced)
+		    || !q.isAllFinite() || fabs(q.norm_squared() - 1.) > 1.e-6
+		    || !state.position.isAllFinite() || !state.velocity.isAllFinite()) {
 			interrupted = true;
 			return;
 		}
@@ -166,7 +181,7 @@ struct NavigationOutput {
 			reference = sample;
 		}
 
-		const bool horizontal = nav.xy.index >= 0 && reference;
+		const bool horizontal = referenced && nav.xy.index >= 0 && reference;
 		const bool vertical = nav.z.index >= 0 && (relative_height || nav.vertical_origin);
 		const bool xy = horizontal && nav.gains.xy_s > 0.f;
 		const bool z = vertical && nav.gains.z_s > 0.f;
@@ -268,7 +283,7 @@ struct NavigationOutput {
 		l.v_z_valid = vz;
 		l.heading = static_cast<float>(matrix::Euler<double>(q).psi());
 		l.heading_var = l.tilt_var = l.unaided_heading = NAN;
-		l.heading_good_for_control = heading_aided;
+		l.heading_good_for_control = vehicle_enabled && heading_aided;
 		l.dist_bottom = l.dist_bottom_var = NAN;
 		l.vxy_max = l.vz_max = l.hagl_min = l.hagl_max_z = l.hagl_max_xy = NAN;
 		l.eph = l.epv = l.evh = l.evv = g.eph = g.epv = NAN;

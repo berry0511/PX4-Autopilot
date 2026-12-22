@@ -401,7 +401,8 @@ private:
 
 		const bool automatic = v.nav_state == Status::NAVIGATION_STATE_AUTO_TAKEOFF
 				       || v.nav_state == Status::NAVIGATION_STATE_AUTO_LOITER
-				       || v.nav_state == Status::NAVIGATION_STATE_AUTO_LAND;
+				       || v.nav_state == Status::NAVIGATION_STATE_AUTO_LAND
+				       || v.nav_state == Status::NAVIGATION_STATE_DESCEND;
 		const bool have_input = automatic || (_manual.copy(&m) && m.valid
 					&& fabsf(m.roll) <= 1.f && fabsf(m.pitch) <= 1.f && fabsf(m.yaw) <= 1.f
 					&& fabsf(m.throttle) <= 1.f);
@@ -413,7 +414,9 @@ private:
 		    || !_h.accel_end || _h.accel_end > imu.timestamp || imu.timestamp > _h.timestamp
 		    || !imu.gyro_device_id || !imu.accel_device_id) { return 2; }
 
-		if (imu.delta_angle_clipping || imu.delta_velocity_clipping || !l.heading_good_for_control) { return 9; }
+		// Heading aid is not attitude validity. Use the current quaternion
+		// and the axes required by the PX4 mode, even between heading fixes.
+		if (imu.delta_angle_clipping || imu.delta_velocity_clipping) { return 9; }
 
 		if (!v.timestamp || v.timestamp > now || !_configured) { return 3; }
 
@@ -446,10 +449,24 @@ private:
 			_mode = Modes::Mode::Position;
 			_guidance = Guidance::Land;
 			break;
+		case Status::NAVIGATION_STATE_DESCEND:
+			_mode = Modes::Mode::Altitude;
+			_guidance = Guidance::Descend;
+			break;
 		case vehicle_status_s::NAVIGATION_STATE_STAB: _mode = Modes::Mode::Stabilized; break;
 		case vehicle_status_s::NAVIGATION_STATE_ALTCTL: _mode = Modes::Mode::Altitude; break;
 		case vehicle_status_s::NAVIGATION_STATE_POSCTL: _mode = Modes::Mode::Position; break;
 		default: return 5;
+		}
+
+		// Commander and navigation arrive independently. While the horizontal
+		// reference is invalid, do not use a stale earth-frame target or
+		// cut vertical thrust waiting for Commander. No change of nav_state.
+		const bool vertical_only = previous_guidance == Guidance::VerticalHold || previous_guidance == Guidance::Descend;
+		if (_mode == Modes::Mode::Position && (!l.xy_valid || !l.v_xy_valid)
+		    && (!l.heading_good_for_control || vertical_only)) {
+			_mode = Modes::Mode::Altitude;
+			_guidance = _guidance == Guidance::Land ? Guidance::Descend : Guidance::VerticalHold;
 		}
 
 		if (_reset != a.quat_reset_counter
@@ -484,14 +501,16 @@ private:
 
 		Modes::Pilot pilot{m.roll, m.pitch, m.yaw, m.throttle};
 
-		if (_guidance == Guidance::Takeoff && _running && v.armed_time) {
+		if (v.nav_state == Status::NAVIGATION_STATE_AUTO_TAKEOFF && _running && v.armed_time) {
 			kty_takeoff_cancel_s request{};
 			if (_cancel_sub.update(&request) && request.armed_time == v.armed_time
 			    && request.timestamp >= v.armed_time && request.timestamp <= hrt_absolute_time()) {
 				_cancelled_arm = v.armed_time;
 				PX4_INFO("takeoff cancelled before lift");
 			}
-			if (_cancelled_arm == v.armed_time) { _guidance = Guidance::Cancel; }
+			if (_cancelled_arm == v.armed_time) {
+				_guidance = _mode == Modes::Mode::Position ? Guidance::Cancel : Guidance::Descend;
+			}
 		}
 
 		// A batch can straddle a mode switch on an observer-only tick.

@@ -62,3 +62,12 @@ older than the observer tick, once per publication window. This is not an output
 The projection still reflects the latest received motor sample, not a
 guarantee that every publication was delivered. See test/native_allocation.cpp
 for host-side batch, delay and geometry checks.
+
+Heading aid is not a motor permission. With current tilt and navigation the
+same loops consume propagated attitude when magnetic correction is absent.
+Once heading loss invalidates horizontal navigation, exclude XY targets
+until position and velocity recover. Keep level attitude and zero vertical
+speed through the Commander handover; LAND/DESCEND retain the descent
+intent. This does not request a mode change. It requires valid attitude,
+height, vertical speed and acceleration; no blind descent on invalid Z.
+IMU clipping remains a separate invalid-input fault, not a heading event.

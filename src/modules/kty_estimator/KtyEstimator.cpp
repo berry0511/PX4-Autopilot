@@ -1444,35 +1444,23 @@ private:
 				}
 				observePrediction(sample, dt, group);
 			}
+
+			if (_output) {
+				const uint64_t now = hrt_absolute_time();
+				const int id = _frames.selection.selected;
+				const uint64_t mag = _frames.magnetic_seeded && id >= 0 && id < 3
+						     ? _fields.slots[id].sample.timestamp_sample : 0;
 #if defined(CONFIG_ARCH_BOARD_MICOAIR_H743_V2)
-			if (_output) {
-				const auto now = hrt_absolute_time();
-				const int selected = _frames.selection.selected;
-				const auto mag = selected >= 0 && selected < 3 ? _fields.slots[selected].sample.timestamp_sample : 0;
-				const bool heading = tilt_valid && _frames.magnetic_seeded && mag && now >= mag && now - mag <= 250000
-						     && _frames.health > 0.f && now >= sample && now - sample <= kty::Timing::pair_age_us;
-				_output->heading_aided = heading;
-				_output->update(now, sample, _epoch, _frames.attitude(_alignment * integral),
-						_prediction, *_errors, heading, &imu, false, _accel_end);
-			}
-#elif defined(CONFIG_ARCH_BOARD_PX4_SITL)
-
-			if (_output) {
-				// Only a completed heading scan can renew the diagnostic propagation window.
-				const bool heading = _output->headingAvailable(sample, tilt_valid && _frames.selection.selected >= 0,
-						     _frames.health);
-				const auto now = hrt_absolute_time();
-
-				// Require a current magnetic sample for control, not just propagated heading.
-				const auto mag_stamp = _fields.slots[0].sample.timestamp_sample;
-				_output->heading_aided = _output->vehicle_enabled && heading && _frames.magnetic_seeded
-						       && _frames.selection.selected == 0 && mag_stamp && now - mag_stamp <= 250000;
-				const bool historical = buffered() && (_backlog || _imu.updated() || now - sample > kty::Timing::pair_age_us);
-				_output->update(now, sample, _epoch, _frames.attitude(_alignment * integral),
-						_prediction, *_errors, heading, buffered() ? &imu : nullptr, historical, sample);
-			}
-
+				const uint64_t accel_end = _accel_end;
+				const bool backlog = _imu.updated();
+#else
+				const uint64_t accel_end = sample;
+				const bool backlog = _backlog || _imu.updated();
 #endif
+				const bool historical = buffered() && (backlog || sample > now || now - sample > kty::Timing::pair_age_us);
+				_output->update(now, sample, _epoch, _frames.attitude(_alignment * integral),
+						_prediction, *_errors, mag, _frames.health, buffered() ? &imu : nullptr, historical, accel_end);
+			}
 		}
 
 #if defined(CONFIG_ARCH_BOARD_PX4_SITL)

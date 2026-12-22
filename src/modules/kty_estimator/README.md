@@ -392,3 +392,14 @@ new vehicle_global_position publications when velocity or heading is unusable.
 A previously queued global report can still be paired with a newer local
 report by PX4. The native MAVLink position messages cannot transmit these
 individual validity flags; zero on the wire is not proof of zero motion.
+
+### Product heading continuity (all KTY targets)
+A fresh, selected, seeded, positive-health magnetic source is required for
+initial acquisition. The public heading flag reports current aid, not just
+a propagated quaternion. No historical tuple or repeated timestamp renews
+aid age. After acquisition, heading dropout alone does not reset attitude
+or Z. The existing 15 s propagation ceiling (KTY, not MAX) bounds horizontal
+navigation from the last accepted magnetic measurement; loss of positive
+heading health also invalidates XY. PX4 consumes horizontal validity flags,
+not an invented arming condition. Startup, resets and invalid attitude never
+synthesize an estimate. Magnetic tracker cache is distinct from current aid.

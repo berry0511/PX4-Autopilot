@@ -107,9 +107,18 @@ def test():
             assert select.select([port], [], [], 1)[0]
             link.tick(t)
 
-        def read():
-            assert select.select([master], [], [], 1)[0]
-            return remote.parse_buffer(os.read(master, 4096))
+        def read(count=1):
+            # A PTY is a byte stream. Exercise fragmented MAVLink frames
+            # without extending the overall timeout for a missing message.
+            deadline = time.monotonic() + 1.
+            messages = []
+            while len(messages) < count:
+                remaining = deadline - time.monotonic()
+                assert remaining > 0 and select.select([master], [], [], remaining)[0]
+                chunk = os.read(master, 13)
+                assert chunk
+                messages.extend(remote.parse_buffer(chunk) or [])
+            return messages
 
         def heartbeat(mode):
             remote.heartbeat_send(2, b.mav.MAV_AUTOPILOT_PX4, mode, 0, 3)
@@ -171,7 +180,7 @@ def test():
             sensors.accept(kind, msg, time.monotonic())
         imu.header.stamp.nsec = 4000000
         sensors.accept("imu", imu, time.monotonic())
-        full, pos, short = read()
+        full, pos, short = read(3)
         assert full.get_type() == "HIL_SENSOR" and full.fields_updated == 0x1bff
         assert abs(full.zacc + 9.81) < 1e-5 and full.ygyro == -.125
         assert (full.xmag, full.ymag, full.zmag, full.abs_pressure) == (-.25, -.125, .5, 1013.25)
