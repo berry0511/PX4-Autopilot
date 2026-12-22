@@ -38,6 +38,15 @@ Use the PX4 logger_topics.txt format. Startup seeds a missing profile but never
 replaces an existing one. Merge logger_topics.txt entries by hand on a system
 with an operator profile.
 
+### H743-v2 KTY: disarmed DShot300
+
+With one-way DShot300 and no serial telemetry, the callback-driven DShot
+driver refreshes STOP every 20 ms while disarmed. Early allocator callbacks
+do not add frames. This lets AM32 see more than 30 zero inputs in its first
+second even if ESC power arrives after boot. It does not set the armed rate.
+Actuator tests, ESC calibration and commands bypass this pacing. Verify
+actual signal timing at the ESC; actuator_outputs in ULog is downsampled.
+
 ## H743-v2 SIH (bench only; not a Gazebo client)
 
 Build `make micoair_h743-v2_kty_sih`. The independent overlay selects

@@ -164,6 +164,8 @@ public:
 	void setMaxTopicUpdateRate(unsigned max_topic_update_interval_us);
 
 	const actuator_armed_s &armed() const { return _armed; }
+	/** True when the driver can adjust the backup deadline without replacing a periodic timer. */
+	bool hasBackupSchedule() const { return _has_backup_schedule; }
 	bool isActuatorTestRunning() const { return _actuator_test.inTestMode(); }
 
 	void setAllFailsafeValues(uint16_t value);

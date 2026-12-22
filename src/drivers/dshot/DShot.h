@@ -171,6 +171,9 @@ private:
 	uint8_t _bdshot_edt_attempts[DSHOT_MAX_MOTORS] = {};
 	hrt_abstime _bdshot_edt_last_request[DSHOT_MAX_MOTORS] = {};
 	bool _armed_prev = false;
+#if defined(CONFIG_ARCH_BOARD_MICOAIR_H743_V2) && defined(CONFIG_MODULES_KTY_CONTROL)
+	hrt_abstime _next_disarmed_stop{0};
+#endif
 
 	uint16_t _settings_requested_mask = 0;
 
