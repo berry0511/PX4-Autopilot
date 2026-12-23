@@ -4,9 +4,7 @@
 
 namespace kty
 {
-// Sampling contract, not a tuning knob. Use one native X500 IMU integral per
-// update; the board integrates asynchronous sensor intervals on its own grid.
-// PX4 supplies real sample times; an absent integral is never synthesized.
+// Periodic ESO and control cadence; sensor integration windows are independent.
 struct Timing {
 #if defined(CONFIG_ARCH_BOARD_PX4_SITL) || defined(KTY_H743_HITL)
 	static constexpr unsigned observer_hz = 250;

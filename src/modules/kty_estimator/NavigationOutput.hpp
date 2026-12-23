@@ -329,6 +329,16 @@ struct NavigationOutput {
 			kty_control_history_s packet{};
 			packet.timestamp = now;
 			packet.imu = *paired;
+			packet.epoch = session;
+			// Boxcar means over the actual calibrated PX4 integration windows.
+			// Project once with the attitude in this very snapshot, not a later read.
+			const auto &imu = *paired;
+			if (!imu.delta_angle_dt || !imu.delta_velocity_dt) { return; }
+			for (int i = 0; i < 3; ++i) {
+				packet.rate_frd[i] = imu.delta_angle[i] * (1.e6f / imu.delta_angle_dt);
+			}
+			const matrix::Vector3d dv{imu.delta_velocity[0], imu.delta_velocity[1], imu.delta_velocity[2]};
+			packet.up_acceleration = float(-q.rotateVector(dv)(2) * (1.e6 / imu.delta_velocity_dt) - 9.80665);
 			packet.accel_end = accel_end;
 			packet.historical = historical;
 			packet.attitude = a;

@@ -1,5 +1,6 @@
 #include <lib/kty/Timing.hpp>
-#include "ImuGrid.hpp"
+#include "PilotModes.hpp"
+#include "ObserverClock.hpp"
 #include <uORB/topics/actuator_armed.h>
 #include <uORB/topics/vehicle_control_mode.h>
 #include "NativeAllocation.hpp"
@@ -43,8 +44,7 @@ public:
 		desc.task_id = task_id_is_work_queue;
 
 		p->_flight_state.advertise();
-		if (!p->_history.registerCallback() || !p->_armed.registerCallback()) {
-			p->_history.unregisterCallback();
+		if (!p->_armed.registerCallback()) {
 			desc.object.store(nullptr);
 			desc.task_id = -1;
 			delete p;
@@ -72,7 +72,7 @@ public:
 		PX4_INFO("vertical intent publish failures %u", _intent_errors.load());
 		PX4_INFO("setpoint pairs %u, output clears %u", _frames.load(), _clears.load());
 		PX4_INFO("disarmed zero pairs %u, failures %u, target %u Hz", _zeros.load(), _zero_errors.load(), kty::Timing::control_hz);
-		PX4_INFO("peak us: gyro to history %u, history to read %u, live bin to commit %u",
+		PX4_INFO("peak us: gyro to history %u, history to read %u, observer to commit %u",
 			 _sensor_peak.load(), _read_peak.load(), _compute_peak.load());
 		PX4_INFO("peak batch %u, skipped isolated ramp deadlines %u", _batch_peak.load(), _skipped.load());
 		return PX4_OK;
@@ -166,7 +166,7 @@ private:
 	}
 
 	// Keep the native torque -> allocator -> mixer callbacks alive even
-	// before navigation or RC is available. Never run a flight step on a timer.
+	// before navigation or RC is available. This does not create a flight sample.
 	void disarmedOutput(uint64_t now)
 	{
 		if (_running || _driving) {
@@ -210,10 +210,10 @@ private:
 	}
 
 	// Reuse the existing progress bound even if no history arrives after
-	// the isolated miss. A timer can only clear, never run a flight step.
+	// the isolated miss. No new sample is needed for this revocation.
 	bool skipElapsed(uint64_t now) const
 	{
-		return now >= _sent + kty::ImuGrid::progress_limit;
+		return now >= _sent + kty::ObserverClock::progress_limit;
 	}
 
 	void expireSkip(uint64_t now)
@@ -233,20 +233,30 @@ private:
 
 		// Only the current result matters. An observer tick may have no new
 		// command; never re-send an old one or compare its age to a new one.
-		const auto sample = _trace.allocation_time;
+		const auto sample = _clock.evidence();
 
 		if (_skipped_once && (!_ramp_sequence || !climbStillRequested() || skipElapsed(hrt_absolute_time()))) {
 			stop(now);
 			return;
 		}
 
-		if (!sample || sample <= _sent || _h.historical) { return; }
+		if (!_advanced || _trace.allocation_time != _clock.tick() || !sample || sample <= _sent || _h.historical) { return; }
+		_attempt = sample;
 
 		if (_mode == Modes::Mode::Stabilized) { publishVerticalIntent(now, NAN); }
 
 		now = hrt_absolute_time();
 
-		const bool expired = sample >= _arm_time && sample <= now && now - sample > kty::ImuGrid::max_age;
+		if (_driving && _clock.progressExpired(now, _sent)) {
+			recordFailure(8, false);
+			_timing.fetch_add(1);
+			++_grid_faults[3];
+			stop(now);
+			_modes.reanchor();
+			_active = false;
+			return;
+		}
+		const bool expired = sample >= _arm_time && sample <= now && now - sample > kty::ObserverClock::max_age;
 		const uint64_t compute = now - _candidate_start;
 		peak(_compute_peak, compute);
 
@@ -277,7 +287,7 @@ private:
 			return;
 		}
 
-		if (!_native.publish(_trace, now)) {
+		if (!_native.publish(_trace, now, sample)) {
 			recordFailure(13, false);
 			stop(now);
 			return;
@@ -308,7 +318,6 @@ private:
 	{
 		_ramp_sequence = false;
 		_trace.reset();
-		_grid.clear();
 		_position_entry = 0;
 		_active = false;
 		_modes.clear();
@@ -321,7 +330,7 @@ private:
 
 		_first_failure = code;
 		_failure_time = hrt_absolute_time();
-		_failure_kind = code == 8 ? (gap ? 5u : 1u + unsigned(_grid.fault())) : 0u;
+		_failure_kind = code == 8 ? (gap ? 5u : 1u + unsigned(_clock.fault())) : 0u;
 		_failure_gyro = _h.imu.timestamp_sample;
 		_failure_accel = _h.accel_end;
 		_failure_gdt = _h.imu.delta_angle_dt;
@@ -331,7 +340,6 @@ private:
 	void Run() override
 	{
 		if (should_exit()) {
-			_history.unregisterCallback();
 			_armed.unregisterCallback();
 			stop(hrt_absolute_time());
 			ScheduleClear();
@@ -364,7 +372,7 @@ private:
 
 		// An arming-state callback can arrive without a new IMU sample.
 		// Never treat a duplicate wake as a missing control command.
-		if (_running && _armed.updated()) {
+		if ((_running || _driving) && _armed.updated()) {
 			Status v{};
 			if (!_vehicle.copy(&v) || !running(v) || v.armed_time != _arm_time) {
 				stop(hrt_absolute_time());
@@ -375,21 +383,12 @@ private:
 
 		expireSkip(hrt_absolute_time());
 
-		// Only packets already queued at dequeue supersede this input.
-		// Arrivals during computation must not starve timely commits.
-		// Coalesced callbacks can leave the oldest entry permanently behind.
-		// Consume only actual pairs. Never extend their freshness window.
-		for (unsigned i = 0; i < kty_control_history_s::ORB_QUEUE_LENGTH && _history.update(&_h); ++i) {
-			_queued = _history.updated();
-			const auto read = hrt_absolute_time();
-			_read_delay = read >= _h.timestamp ? read - _h.timestamp : 0;
-			peak(_read_peak, _read_delay);
-			peak(_batch_peak, i + 1);
-			const auto generation = _history.get_last_generation();
-			const bool gap = _have_generation && generation != _generation + 1u;
-			_generation = generation;
-			_have_generation = true;
-			const unsigned code = gap ? 8 : process();
+		// An arming callback can revoke immediately, but cannot advance the oscillator.
+		const auto wake = hrt_absolute_time();
+		if (_clock.due(wake)) {
+			if (_clock.missed()) { ++_missed; }
+			bool gap = false;
+			const unsigned code = periodic(gap);
 			_status.store(code);
 
 			if (code) {
@@ -400,8 +399,8 @@ private:
 				// Flush now, even if another tuple in this batch is valid.
 				stop(hrt_absolute_time());
 
+				_clock.invalidate();
 				if (code != 7) {
-					_grid.clear();
 					_modes.reanchor();
 					_trace.allocation_time = 0;
 					_active = false;
@@ -416,7 +415,7 @@ private:
 						++_queue_gaps;
 
 					} else {
-						++_grid_faults[unsigned(_grid.fault())];
+						++_grid_faults[unsigned(_clock.fault())];
 					}
 
 				} else if (code == 4) {
@@ -426,7 +425,7 @@ private:
 					++_pair_rejects;
 				}
 			} else {
-				// Recheck authority and send before another observer can age the candidate.
+				// Only an observer advanced on this tick can supply a command.
 				output(code, hrt_absolute_time());
 			}
 		}
@@ -456,6 +455,8 @@ private:
 			d.data[37] = 1.f; // PX4 state, not a private arm session
 			_native.diagnostics(d.data);
 			d.data[51] = float(_pending_model);
+			d.data[15] = float(_holds);
+			d.data[17] = float(_missed);
 			d.data[55] = float(_history_bins);
 			d.data[56] = float(_commit_expired);
 			if (_first_failure == 12) { d.data[57] = _failure_age; }
@@ -479,7 +480,7 @@ private:
 
 			d.data[35] = float(_h.accel_end == _h.imu.timestamp_sample && _h.imu.timestamp_sample != 0);
 			d.data[36] = 1.f; // paired IMU diagnostics present
-			d.data[0] = float(_status.load());
+			d.data[0] = _advanced ? float(_status.load()) : (_status.load() ? float(_status.load()) : 1.f);
 			d.data[1] = float(_count.load());
 			d.data[2] = float(_h.imu.delta_angle_dt);
 			d.data[3] = float(_mode);
@@ -492,9 +493,10 @@ private:
 			d.data[19] = float(_frames.load());
 			d.data[20] = float(_clears.load());
 
-			for (unsigned i = 0; i < 4; ++i) { d.data[15 + i] = float(_grid_faults[i]); }
+			d.data[16] = float(_aged);
+			d.data[18] = float(_grid_faults[3]);
 
-			if (!_status.load() && _active) {
+			if (_advanced && !_status.load() && _active) {
 				for (unsigned i = 0; i < 3; ++i) {
 					d.data[4 + i] = float(_trace.axes[i].disturbance);
 				}
@@ -507,13 +509,51 @@ private:
 		}
 
 		disarmedOutput(hrt_absolute_time());
-		const uint64_t diagnostic = _log + 1000000;
-		uint64_t next = _next_zero && _next_zero < diagnostic ? _next_zero : diagnostic;
-		if (_skipped_once && _sent + kty::ImuGrid::progress_limit < next) {
-			next = _sent + kty::ImuGrid::progress_limit;
+		uint64_t next = _clock.next();
+		if (_skipped_once && _sent + kty::ObserverClock::progress_limit < next) {
+			next = _sent + kty::ObserverClock::progress_limit;
 		}
 		ScheduleAt(next);
-		if (_history.updated()) { ScheduleNow(); }
+	}
+
+	unsigned periodic(bool &gap)
+	{
+		_advanced = false;
+		bool fresh = false;
+		// Drain a bounded queue to validate each transition; only the newest
+		// snapshot reaches the ESO. Never integrate historical deltas here.
+		for (unsigned i = 0; i < kty_control_history_s::ORB_QUEUE_LENGTH && _history.update(&_h); ++i) {
+			const auto gen = _history.get_last_generation();
+			gap = _have_generation && gen != _generation + 1u;
+			_generation = gen;
+			_have_generation = true;
+			peak(_batch_peak, i + 1);
+			if (gap || !_clock.accept(_h, hrt_absolute_time())) { return 8; }
+			fresh = true;
+		}
+
+		const auto read = hrt_absolute_time();
+		if (_clock.missed() || (_last_step && _clock.tick() != _last_step + kty::Timing::period_us)) {
+			_modes.reanchor(_driving ? _sent_throttle : 0.);
+			_trace.allocation_time = 0;
+			_last_step = 0;
+		}
+		// An empty queue alone is not an input fault. Do not turn an
+		// expired cache into an observer update or a fresh command.
+		if (fresh && _running && _driving && _clock.progressExpired(read, _sent)) { return 8; }
+		if (!_clock.valid(read)) {
+			if (fresh && !_clock.valid(_h.timestamp)) { return 2; }
+			// Waiting for the next phase can age a valid snapshot past the limit.
+			// No ESO correction, no ramp, no new publication. Do not relabel a
+			// cache miss as a raw data gap. The existing progress bound still applies.
+			if (fresh) { ++_aged; }
+			return 0;
+		}
+		_queued = _history.updated();
+		_read_delay = read - _h.timestamp;
+		peak(_read_peak, _read_delay);
+		if (!fresh) { ++_holds; }
+		return process();
 	}
 
 	unsigned process()
@@ -550,9 +590,11 @@ private:
 		const uint64_t now = hrt_absolute_time();
 
 		if (!stamp || stamp != l.timestamp_sample || stamp != imu.timestamp_sample
-		    || stamp > _h.timestamp || _h.timestamp > now || now - stamp > kty::ImuGrid::max_age
+		    || stamp > _h.timestamp || _h.timestamp > now
 		    || !_h.accel_end || _h.accel_end > imu.timestamp || imu.timestamp > _h.timestamp
 		    || !imu.gyro_device_id || !imu.accel_device_id) { return 2; }
+
+		if (!_clock.valid(now)) { ++_aged; return 0; }
 
 		// Heading aid is not attitude validity. Use the current quaternion
 		// and the axes required by the PX4 mode, even between heading fixes.
@@ -611,7 +653,7 @@ private:
 			_guidance = _guidance == Guidance::Land ? Guidance::Descend : Guidance::VerticalHold;
 		}
 
-		if (_reset != a.quat_reset_counter
+		if (_epoch != _h.epoch || _reset != a.quat_reset_counter
 		    || (previous_mode == _mode && _mode == Modes::Mode::Position && _xy != l.xy_reset_counter)
 		    || (previous_mode != Modes::Mode::Stabilized && _mode != Modes::Mode::Stabilized && _z != l.z_reset_counter)
 		    || _gyro != imu.gyro_device_id || _accel != imu.accel_device_id
@@ -619,6 +661,7 @@ private:
 			clear();
 			_gc = imu.gyro_calibration_count;
 			_ac = imu.accel_calibration_count;
+			_epoch = _h.epoch;
 			_reset = a.quat_reset_counter;
 			_gyro = imu.gyro_device_id;
 			_accel = imu.accel_device_id;
@@ -655,8 +698,8 @@ private:
 			}
 		}
 
-		// A batch can straddle a mode switch on an observer-only tick.
-		// Invalidate both copies, even if this tuple produces no new bin.
+		// A mode switch can arrive on an observer-only tick.
+		// Invalidate both commands even when the divider is not due.
 		_climb = _running && _guidance == Guidance::Pilot && _mode != Modes::Mode::Stabilized
 			 && pilot.throttle > Modes::neutral;
 		if (!_climb || _source != m.data_source) { _ramp_sequence = false; }
@@ -675,16 +718,15 @@ private:
 		if (_mode != Modes::Mode::Position) {
 			_position_entry = 0;
 		} else if (_active && previous_mode == Modes::Mode::Altitude) {
-			_position_entry = stamp;
+			_position_entry = _clock.tick();
 		}
 
-		const unsigned result = _grid.push(imu, _h.accel_end, {q, nav}, now, [&](const kty::ImuGrid::Bin &bin) {
-			return observe(bin, pilot);
-		});
-
-		if (result || !_driving || !_running) { return result; }
-
-		return _grid.checkProgress(hrt_absolute_time(), _sent);
+		if (_running && _driving && _clock.progressExpired(now, _sent)) { return 8; }
+		if (!observe(q, nav, pilot)) { return 7; }
+		if (_running && _driving && _clock.progressExpired(hrt_absolute_time(), _sent)) { return 8; }
+		_last_step = _clock.tick();
+		_advanced = true;
+		return 0;
 	}
 
 	// The land detector sends transitions immediately and stable state at
@@ -697,32 +739,31 @@ private:
 		       && !land.in_ground_effect && !land.in_descend;
 	}
 
-	bool observe(const kty::ImuGrid::Bin &bin, const Modes::Pilot &pilot)
+	bool observe(const matrix::Quatd &q, const Modes::Nav &nav, const Modes::Pilot &pilot)
 	{
-		const auto &q = bin.pose.q;
 		const auto aligned = matrix::Quatd{matrix::Euler<double>{0., 0., M_PI / 2.}}
 				     * matrix::Quatd{q(0), q(1), -q(2), -q(3)};
 		const double yaw = 2. * atan2(aligned(3), aligned(0));
 		kty::QuadRateLoop::Sample s{};
-		s.time_us = bin.end;
+		s.time_us = _clock.tick();
 		const auto entered = hrt_absolute_time();
-		s.late_bin = _queued || _h.historical || bin.superseded || bin.history_only
-			     || kty::ImuGrid::observerOnly(bin.end, entered);
+		const auto sample = _clock.evidence();
+		s.late_bin = _queued || _h.historical || !_clock.eligible(entered, _attempt);
 		s.observer_only = s.late_bin;
 		if (s.observer_only) { ++_history_bins; }
-		s.stopped = !_running || bin.end < _arm_time;
+		s.stopped = !_running || sample < _arm_time;
 		s.tilt = matrix::Quatd{matrix::Euler<double>{0., 0., -yaw}} * aligned;
 		s.idle = _guidance == Guidance::Pilot && !s.stopped && Modes::idleStick(_mode == Modes::Mode::Stabilized, pilot.throttle);
 		s.cosine = 1. - 2. * (q(1) * q(1) + q(2) * q(2));
-		s.gyro = matrix::Vector3d{bin.angle(0), -bin.angle(1), -bin.angle(2)} * kty::Timing::observer_hz;
-		const auto &dv = bin.velocity;
-		s.up_acceleration = (-double(kty::Timing::observer_hz) * q.rotateVector(dv)(2) - 9.80665) * 100.;
+		s.gyro = matrix::Vector3d{_h.rate_frd[0], -_h.rate_frd[1], -_h.rate_frd[2]};
+		s.up_acceleration = double(_h.up_acceleration) * 100.;
 		vehicle_land_detected_s land{};
+		s.measurement = _h.imu.timestamp_sample;
 		s.free_flight = _land.copy(&land) && freeToLearn(land, hrt_absolute_time());
-		_native.feedback(s);
-		if (!_modes.step(_mode, pilot, bin.pose.nav, s, yaw, _trace, _position_entry, _guidance, double(_height) * 100., _finish_takeoff)) { return false; }
+		_native.feedback(s, entered);
+		if (!_modes.step(_mode, pilot, nav, s, yaw, _trace, _position_entry, _guidance, double(_height) * 100., _finish_takeoff)) { return false; }
 
-		if (_trace.allocation_time == bin.end) { _candidate_start = entered; }
+		if (_trace.allocation_time == s.time_us) { _candidate_start = entered; }
 		_count.fetch_add(1);
 		_active = true;
 		return true;
@@ -766,13 +807,16 @@ private:
 	uint64_t _sent{};
 	uint32_t _history_bins{}, _commit_expired{};
 	bool _driving{};
-	kty::ImuGrid _grid{};
+	kty::ObserverClock _clock{};
+	uint64_t _last_step{}, _epoch{}, _attempt{};
+	bool _advanced{};
+	uint32_t _holds{}, _missed{}, _aged{};
 	uint64_t _position_entry{};
 	bool _active{}, _have_generation{};
 	uint32_t _generation{};
 	uint8_t _gc{}, _ac{};
 	px4::atomic<unsigned> _rejected{0}, _timing{0};
-	uORB::SubscriptionCallbackWorkItem _history{this, ORB_ID(kty_control_history)};
+	uORB::Subscription _history{ORB_ID(kty_control_history)};
 	uORB::Subscription _vehicle{ORB_ID(vehicle_status)};
 	uORB::Subscription _manual{ORB_ID(manual_control_setpoint)};
 	uORB::Publication<debug_array_s> _debug{ORB_ID(debug_array)};

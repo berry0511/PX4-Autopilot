@@ -30,6 +30,7 @@ static void reject()
 		assert(fabs(out.throttle - published - (s.applied.missing ? 0. : 20. / Time::control_hz)) < 1.e-6);
 		if (i == 5 * Time::control_divisor) {
 			loop.rejectCandidate(published);
+			loop.reanchor(published); // missed periodic wake while the allocator is silent
 		} else {
 			published = out.throttle;
 		}

@@ -29,29 +29,34 @@ In flight DirectLand brakes and commands descent.
 Failsafe modes and repeated takeoffs in one process are not qualified.
 
 Timing.hpp derives numerical steps, filters and control spacing from each build.
-Gazebo SITL/HITL: 250 Hz IMU and control (4 ms). H743 native/SIH: 800 Hz observer grid
+Gazebo SITL/HITL: 250 Hz IMU and control (4 ms). H743 native/SIH: 800 Hz periodic observer
 (1.25 ms), 400 Hz control. Physical board rates must be measured separately.
 KTY publishes vehicle_thrust_setpoint then vehicle_torque_setpoint in FRD.
 While disarmed under PX4 allocation, the same publisher sends zero pairs at
 the control cadence without requiring RC or navigation. These carry no sensor
-sample ID and never enter flight feedback. The timer cannot run flight steps.
+sample ID and never enter flight feedback. Disarmed pairs are never flight steps.
 Offboard handover, calibration, inhibition and arming suppress these periodic
 pairs. Use kty_control status to check the disarmed counters separately.
 PX4 control_allocator alone generates actuator_motors. The stock mixer, DShot
 and Gazebo ESC retain PX4 arming, test, idle, timeout and failsafe behavior.
 A zero setpoint is not disarming. Do not assume loss of a setpoint stops
-motors. Control consumes measured intervals with exact adjacency, bounded grid coverage
-and fresh endpoints. Duration alone is not delivery age. Timing discontinuities
-re-anchor the grid without synthesizing missing bins or reusing old commands.
-Keep the raw pair and publication age limits at two observer periods.
-Allow one extra period only for the oldest fully covered history bin.
-Reserve 250 us within the publication window for computation; this is a
-scheduling budget, not a measured worst case. A late control slot waits for
-the next fresh bin, advances at most once and never bursts to catch up.
-While processing input, if the last published sample is three control periods
-plus the age limit behind, revoke via the timing fault path. Already queued
-tuples and superseded bins still update observers, not the throttle ramp.
-Commit the newest eligible result per tuple before processing later arrivals.
+motors. PX4 absolute HRT deadlines drive INS2, independently
+of IMU callbacks. The estimator publishes calibrated interval means (FRD
+angular velocity and gravity-compensated up acceleration) with both source
+endpoints and the attitude/nav epoch. Drain the history queue to check
+continuity, use only the newest snapshot, never integrate a delta twice.
+A still-valid snapshot can be read again. The earlier of both endpoints
+is the only wire ID, must advance, and must remain within two observer
+periods at final submission. Model ticks never refresh it. Match allocator
+feedback by wire ID and map to the recorded divider tick. Response fitting
+consumes at most one causal gyro endpoint per allocated step. A cached
+reading alone is not an additional learning event.
+Skip missed deadlines; do not catch up. Reanchor after a skipped step
+without banking a command. While processing input, three control periods
+plus the age limit without publication revoke via the timing fault path.
+A snapshot already invalid at production is rejected. A valid snapshot
+aged out waiting for a scheduled read cannot advance ESO or send output.
+Reserve 250 us inside the publication window, not a measured WCET guarantee.
 Only in a continuing pilot ALT/POS ground climb, a single over-age result
 may be discarded without clearing the last publication. Recheck the stick
 and source. Never resend, restamp, or bank its increment. Repeated expiry,
@@ -59,10 +64,12 @@ withdrawal or authority loss still clears. During this specific skip a
 clear-only wake enforces the same progress bound even without new IMU
 callbacks (subject to scheduler latency). No general outage watchdog.
 
-Debug 743 indices 55/56 count observer-only bins and timestamp rejections.
+Debug 743 [15/16/17] count valid cache reads, aged slots and missed
+wake events. [18] counts progress faults. [55/56] count observer-only ticks
+and timestamp rejections. [0]=1 also identifies waiting without a live step.
 If the first arm-session fault is 12, [26] is 1 pre-arm, 2 future or 3 old;
 [57] is candidate age in us (-1 future). Except on HITL [21/22] are history
-stamp to read and bin entry to commit check in us for this fault. Status
+stamp to read and observer entry to commit check in us for this fault. Status
 peaks are wall time including preemption, not CPU time. Real scheduling
 and stack high-water marks still require bench validation.
 There is no separate KTY arm handshake, RC whitelist or arm-cycle lockout. The current PX4 state and the current calculation determine

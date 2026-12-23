@@ -26,16 +26,18 @@ public:
 			uint64_t time_us{};
 			double scale{1.};
 			matrix::Vector3d response{1., 1., 1.};
+			uint64_t tick{}; // model phase, not the actuator sample ID
+			uint64_t published{};
 		};
 		TimestampedRingBuffer<Stamp, 4> sent;
-		uint64_t received{};
+		uint64_t received{}, tick{}, published{};
 		double scale{};
 		matrix::Vector3d response{1., 1., 1.};
 
 		void reset()
 		{
 			sent.reset();
-			received = 0;
+			received = tick = published = 0;
 			scale = 0.;
 			response = {1., 1., 1.};
 		}
@@ -49,6 +51,8 @@ public:
 			for (int i = 0; i < sent.entries(); ++i) {
 				if (sent[idx].time_us == stamp) {
 					received = stamp;
+					tick = sent[idx].tick;
+					published = sent[idx].published;
 					scale = sent[idx].scale;
 					response = sent[idx].response;
 					return true;
@@ -139,12 +143,12 @@ public:
 		return configureDynamics();
 	}
 
-	bool publish(const QuadRateLoop::Command &trace, uint64_t now)
+	bool publish(const QuadRateLoop::Command &trace, uint64_t now, uint64_t sample)
 	{
 		vehicle_torque_setpoint_s torque{};
 		vehicle_thrust_setpoint_s thrust{};
 		torque.timestamp = thrust.timestamp = now;
-		torque.timestamp_sample = thrust.timestamp_sample = trace.allocation_time;
+		torque.timestamp_sample = thrust.timestamp_sample = sample;
 		// FLU -> FRD. MAX uses percentage points over the 90-point active
 		// span; PX4's normalized X roll/pitch basis is 1/sqrt(2).
 		torque.xyz[0] = static_cast<float>(trace.request(0) * rp);
@@ -155,7 +159,7 @@ public:
 		// The torque publication schedules the allocator.
 		if (!_thrust.publish(thrust) || !_torque.publish(torque)) { return false; }
 
-		_window.sent.push({trace.allocation_time, trace.scale, trace.response});
+		_window.sent.push({sample, trace.scale, trace.response, trace.allocation_time, now});
 		return true;
 	}
 
@@ -193,14 +197,14 @@ public:
 		d[50] = float(_held_max);
 	}
 
-	void feedback(QuadRateLoop::Sample &sample)
+	void feedback(QuadRateLoop::Sample &sample, uint64_t now)
 	{
 		sample.dynamics = _model;
 
 		actuator_motors_s motors{};
 
 		if (!_window.sent.empty() && _motors.copy(&motors)
-		    && _window.accept(motors.timestamp_sample, sample.time_us)) {
+		    && _window.accept(motors.timestamp_sample, now)) {
 			ActuatorVector values{};
 			bool interior = true;
 
@@ -221,10 +225,12 @@ public:
 			_applied.scale = _window.scale;
 			_applied.response = _window.response;
 			_applied.interior = interior;
-			_applied.sample = motors.timestamp_sample;
-			_age = sample.time_us - motors.timestamp_sample;
+			_applied.sample = _window.tick;
+			_applied.completed = motors.timestamp >= _window.published && motors.timestamp <= now ? motors.timestamp : 0;
+			_age = now - motors.timestamp_sample;
+			_first_read = now;
 			++_received;
-			if (_age > Timing::period_us) { ++_late; }
+			if (sample.time_us > _window.tick + Timing::period_us) { ++_late; }
 			if (_age > _oldest) { _oldest = _age; }
 
 			setActuatorSetpoint(values);
@@ -234,7 +240,7 @@ public:
 		}
 
 		sample.applied = _applied;
-		_held_age = _applied.sample && _applied.sample <= sample.time_us ? sample.time_us - _applied.sample : 0;
+		_held_age = _applied.sample && _window.received <= now ? now - _window.received : 0;
 		if (_held_age > _held_max) { _held_max = _held_age; }
 
 		// Only predict through the expected control hold, including
@@ -243,7 +249,9 @@ public:
 		// complete ordered stream. Never extend a hold on duplicate receipt.
 		constexpr uint64_t tick = Timing::period_us;
 		constexpr uint64_t span = tick * Timing::control_divisor;
-		if (!_window.sent.empty() && (!_held_age || _age > 2 * tick || _held_age >= _age + span)) {
+		if (!_window.sent.empty() && (!_held_age || !_window.published || _first_read < _window.published
+		    || _first_read - _window.published > 2 * tick || now < _first_read || now - _first_read >= span
+		    || !_applied.sample || _applied.sample >= sample.time_us || sample.time_us - _applied.sample > span + tick)) {
 			sample.applied = {};
 			sample.applied.missing = true;
 			++_expired;
@@ -251,6 +259,7 @@ public:
 	}
 
 private:
+	uint64_t _first_read{};
 	static bool readModel(float (&p)[7])
 	{
 		const char *names[]{"KTY_JXX", "KTY_JYY", "KTY_JZZ", "KTY_MOT_TAU",

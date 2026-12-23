@@ -1,4 +1,7 @@
-# Synchronous historical inputs, never an actuator request.
+# A coherent estimator snapshot. The IMU integrals are metadata for continuity, never replayed.
+uint64 epoch # [us] estimator reset epoch
+float32[3] rate_frd # [rad/s] calibrated angular rate averaged over the gyro window
+float32 up_acceleration # [m/s^2] gravity-compensated, averaged over the accelerometer window
 uint64 timestamp # [us] estimator processing time
 uint64 accel_end # [us] calibrated acceleration endpoint
 bool historical # never actuate from a catch-up frame

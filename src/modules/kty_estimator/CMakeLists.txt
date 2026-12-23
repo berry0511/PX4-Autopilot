@@ -12,3 +12,6 @@ px4_add_module(
 if(PX4_BOARD_LABEL STREQUAL "kty_sih")
 	target_compile_definitions(modules__kty_estimator PRIVATE KTY_H743_SIH)
 endif()
+
+# Keep IEEE checks and FP semantics; optimize only these control-path translation units.
+target_compile_options(modules__kty_estimator PRIVATE -O3)

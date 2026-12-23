@@ -59,9 +59,8 @@ public:
 			ratio = target = last;
 		}
 
-		void observe(double gyro, double drive, double alpha)
+		void observe(double gyro, double drive, double alpha, double dt = 1. / Timing::control_hz)
 		{
-			constexpr double dt = 1. / Timing::control_hz;
 			constexpr unsigned block = Timing::control_hz / 50;
 			if (!std::isfinite(gyro) || !std::isfinite(drive) || !(alpha > 0. && alpha <= 1.)) {
 				freeze();
@@ -111,6 +110,7 @@ public:
 		matrix::Vector3d realized{};
 		double collective{};
 		uint64_t sample{};
+		uint64_t completed{}; // actual allocator publication, not an ESC measurement
 		double scale{};
 		matrix::Vector3d response{1., 1., 1.};
 		bool interior{}, missing{};
@@ -119,7 +119,8 @@ public:
 	struct Sample {
 		Applied applied{};
 		Dynamics dynamics{};
-		uint64_t time_us{};
+		uint64_t time_us{}; // periodic model tick
+		uint64_t measurement{}; // real gyro endpoint; zero in synchronous unit models
 		matrix::Vector3d gyro{};
 		matrix::Quatd tilt{}; // yaw removed, forward rotation for acceleration filtering
 		double up_acceleration{}, cosine{};
@@ -210,7 +211,7 @@ public:
 		_last = 0;
 		_scale = _model.slope(.5);
 		_operating_point = .5;
-		_fit_sample = 0;
+		_fit_sample = _fit_gyro = 0;
 		for (auto &fit : _response) { fit = {}; }
 		_hover = 0.;
 		_phase = 0;
@@ -251,11 +252,12 @@ public:
 		_command.throttle = published;
 	}
 
-	void reanchor()
+	void reanchor(double published = 0.)
 	{
 		_last = 0;
 		_phase = 0;
 		discardCommand();
+		_command.throttle = published;
 	}
 
 	// The pilot changes outer loops, not the IMU epoch.
@@ -301,7 +303,7 @@ public:
 private:
 	void freezeFit()
 	{
-		_fit_sample = 0;
+		_fit_sample = _fit_gyro = 0;
 		for (auto &fit : _response) { fit.freeze(); }
 	}
 
@@ -375,26 +377,29 @@ private:
 		// on a clipped/old allocation or outside the vertical ESO domain.
 #ifdef KTY_PX4_ALLOCATION
 		constexpr uint64_t control_period = Timing::period_us * Timing::control_divisor;
-		if (_model.physical && airborne && s.free_flight && !s.stopped && !missing && !s.observer_only
+		const auto gyro_time = s.measurement ? s.measurement : s.time_us;
+		const bool causal = !s.measurement || (_held.completed && _held.completed < gyro_time);
+		if (_model.physical && airborne && s.free_flight && !s.stopped && !missing
 		    && _held.interior && _held.collective > 0. && _held.collective <= 100.
 		    && _held.sample && s.time_us > _held.sample && s.time_us - _held.sample <= control_period + Timing::period_us
 		    && s.cosine > .9 && frame.vertical.hover > 10. && frame.vertical.hover < 95.) {
-			_operating_point += (1. / Timing::observer_hz) * (frame.vertical.hover * .01 - _operating_point);
-
-			// One observation per actual CA reply, not per scheduler callback.
-			if (_held.sample != _fit_sample) {
-				if (_held.sample != _fit_sample + control_period) { freezeFit(); }
+			// A repeated read is neither another measurement nor a validity loss.
+			// Wait for the first causal gyro observation for this allocated command.
+			if (causal && !s.observer_only && gyro_time > _fit_gyro && _held.sample != _fit_sample) {
+				if (_held.sample != _fit_sample + control_period ||
+				    (_fit_gyro && gyro_time - _fit_gyro > 2 * control_period)) { freezeFit(); }
+				const double dt = _fit_gyro ? double(gyro_time - _fit_gyro) * 1.e-6 : Timing::control_dt;
 				_fit_sample = _held.sample;
+				_fit_gyro = gyro_time;
+				_operating_point += dt * (frame.vertical.hover * .01 - _operating_point);
 				const double slope = _model.slope(_held.collective * .01);
-				const double alpha = -expm1(-1. / (Timing::control_hz * _model.tau));
+				const double alpha = -expm1(-dt / _model.tau);
 				for (int i = 0; i < 3; ++i) {
-					_response[i].observe(s.gyro(i), _held.realized(i) * _model.gain(i) * slope, alpha);
+					_response[i].observe(s.gyro(i), _held.realized(i) * _model.gain(i) * slope, alpha, dt);
 				}
 			}
-		} else if (!missing || !airborne || !s.free_flight || s.observer_only
+		} else if (!missing || !airborne || !s.free_flight || s.stopped
 			   || s.time_us >= _fit_sample + 2 * control_period) {
-			// At the divider phase a reply can still arrive before its
-			// deadline. No prediction or learning from the missing tick.
 			freezeFit();
 		}
 
@@ -561,7 +566,7 @@ private:
 	AngleTracker _tracker{};
 	AngleTracker::Output _tracking{};
 	Response _response[3]{};
-	uint64_t _fit_sample{};
+	uint64_t _fit_sample{}, _fit_gyro{};
 	Dynamics _model{};
 	double _operating_point{.5};
 	bool _angle_mode{};

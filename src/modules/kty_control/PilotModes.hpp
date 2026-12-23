@@ -48,7 +48,7 @@ public:
 
 	void discardCommand() { _loop.discardCommand(); _allocation_down = NAN; }
 	void rejectCandidate(double published) { _loop.rejectCandidate(published); _allocation_down = NAN; }
-	void reanchor() { _loop.reanchor(); _allocation_down = NAN; }
+	void reanchor(double published = 0.) { _loop.reanchor(published); _allocation_down = NAN; }
 
 	void clear() { _started = false; _guidance = Guidance::Pilot; _landing = false; _allocation_down = NAN; }
 
