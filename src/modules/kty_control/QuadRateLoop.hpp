@@ -288,6 +288,18 @@ public:
 		_command.throttle = published;
 	}
 
+	void recapture(double up, double speed, const matrix::Vector2<double> &velocity)
+	{
+		_tracker = {};
+		_tracking = {};
+		if (_height_mode) { _height.capture(up, speed); }
+		if (_horizontal_mode) {
+			_horizontal = {};
+			_horizontal.seedVelocity(velocity);
+			_horizontal_output = {};
+		}
+	}
+
 	// The pilot changes outer loops, not the IMU epoch.
 	bool airborne() const { return _flight.flags().airborne; }
 	bool controlDue() const { return _phase + 1 == Timing::control_divisor; }

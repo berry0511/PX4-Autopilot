@@ -242,6 +242,7 @@ private:
 
 		_wind.reset();
 		_hole_pending = false;
+		_resume_sample = 0;
 		_driving = false;
 		_ramp_sequence = false;
 		_skipped_once = false;
@@ -334,7 +335,7 @@ private:
 
 		now = hrt_absolute_time();
 
-		if (_driving && _clock.progressExpired(now, _sent)) {
+		if (_driving && overdue(now)) {
 			recordFailure(8, false);
 			_timing.fetch_add(1);
 			++_grid_faults[3];
@@ -381,6 +382,7 @@ private:
 		}
 
 		_hole_pending = false;
+		_resume_sample = 0;
 		_stall_reported = false;
 		_sent = sample;
 		_sent_throttle = _trace.throttle;
@@ -657,6 +659,34 @@ private:
 		ScheduleAt(next);
 	}
 
+	// Only a genuinely new sample can start reacquisition. Never move _sent
+	// until the allocator actually receives a new setpoint pair.
+	bool reacquire(uint64_t now)
+	{
+		const auto &imu = _h.imu;
+		Status v{};
+		if (!_driving || !_stall_reported || _resume_sample || !_modes.airborne()
+		    || _h.historical || _history.updated() || _h.epoch != _epoch
+		    || _h.attitude.quat_reset_counter != _reset || _h.local.xy_reset_counter != _xy
+		    || _h.local.z_reset_counter != _z || imu.gyro_device_id != _gyro || imu.accel_device_id != _accel
+		    || imu.gyro_calibration_count != _gc || imu.accel_calibration_count != _ac
+		    || !_vehicle.copy(&v) || v.armed_time != _arm_time || !running(v) || v.nav_state != _nav_state
+		    || !v.takeoff_time || v.takeoff_time > _sent) { return false; }
+
+		_clock.invalidate();
+		if (!_clock.accept(_h, now) || !_clock.eligible(now, _attempt) || _clock.evidence() <= _sent) { return false; }
+		_resume_sample = _clock.evidence();
+		_trace.allocation_time = _last_step = 0;
+		_modes.reanchor(_sent_throttle);
+		_wind.reset();
+		return true;
+	}
+
+	bool overdue(uint64_t now)
+	{
+		return _clock.progressExpired(now, _resume_sample ? _resume_sample : _sent);
+	}
+
 	unsigned periodic(bool &gap)
 	{
 		_advanced = false;
@@ -669,8 +699,13 @@ private:
 			_generation = gen;
 			_have_generation = true;
 			peak(_batch_peak, i + 1);
-			if (gap) { return 8; }
 			const auto now = hrt_absolute_time();
+			if (gap) {
+				if (!reacquire(now)) { return 8; }
+				++_queue_gaps;
+				fresh = true;
+				break;
+			}
 			if (!_clock.accept(_h, now)) {
 				if (_clock.fault() != kty::ObserverClock::Fault::Continuity || !_clock.singleHole(_h)
 				    || !_driving || !_modes.airborne() || _hole_pending
@@ -694,7 +729,7 @@ private:
 		}
 		// An empty queue alone is not an input fault. Do not turn an
 		// expired cache into an observer update or a fresh command.
-		if (fresh && _running && _driving && _clock.progressExpired(read, _sent)) { return 8; }
+		if (fresh && _running && _driving && overdue(read)) { return 8; }
 		if (!_clock.valid(read)) {
 			if (fresh && !_clock.valid(_h.timestamp)) { return 2; }
 			// Waiting for the next phase can age a valid snapshot past the limit.
@@ -868,6 +903,10 @@ private:
 			_modes.discardCommand();
 		}
 
+		if (_resume_sample && _resume_sample == _clock.evidence() && _running && !automatic) {
+			_modes.recapture(nav);
+		}
+
 		if (!_running) { pilot = {0., 0., 0., _mode == Modes::Mode::Stabilized ? -1. : 0.}; }
 
 		// Date the Altitude -> Position upgrade to its first accepted
@@ -878,9 +917,9 @@ private:
 			_position_entry = _clock.tick();
 		}
 
-		if (_running && _driving && _clock.progressExpired(now, _sent)) { return 8; }
+		if (_running && _driving && overdue(now)) { return 8; }
 		if (!observe(q, nav, pilot)) { return 7; }
-		if (_running && _driving && _clock.progressExpired(hrt_absolute_time(), _sent)) { return 8; }
+		if (_running && _driving && overdue(hrt_absolute_time())) { return 8; }
 		_last_step = _clock.tick();
 		_advanced = true;
 		return 0;
@@ -980,7 +1019,7 @@ private:
 	px4::atomic<unsigned> _frames{0}, _clears{0};
 	px4::atomic<unsigned> _zeros{0}, _zero_errors{0};
 	uint64_t _next_zero{};
-	uint64_t _sent{};
+	uint64_t _sent{}, _resume_sample{};
 	uint32_t _history_bins{}, _commit_expired{};
 	bool _driving{};
 	kty::ObserverClock _clock{};
