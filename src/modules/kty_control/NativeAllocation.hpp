@@ -282,6 +282,11 @@ private:
 		int32_t reversible{};
 		if (param_get(param_find("CA_R_REV"), &reversible) != PX4_OK || reversible != 0) { return false; }
 
+		#if defined(CONFIG_DRIVERS_DSHOT)
+		int32_t reverse_mask{}, mode_3d{};
+		if (param_get(param_find("PWM_MAIN_REV"), &reverse_mask) != PX4_OK || reverse_mask != 0
+		    || param_get(param_find("DSHOT_3D_ENABLE"), &mode_3d) != PX4_OK || mode_3d != 0) { return false; }
+#endif
 		const char *names[]{"KTY_JXX", "KTY_JYY", "KTY_JZZ", "KTY_MOT_TAU",
 				    "KTY_MOT_IDLE", "KTY_MOT_QUAD", "THR_MDL_FAC", "KTY_MOT_FULL", "KTY_VREF"};
 		for (unsigned i = 0; i < 9; ++i) {

@@ -3,6 +3,7 @@
 #include "PowerSchedule.hpp"
 #include "Oscillation.hpp"
 #include <systemlib/mavlink_log.h>
+#include <px4_platform_common/px4_work_queue/WorkItemSingleShot.hpp>
 #include <uORB/topics/battery_status.h>
 #include <uORB/topics/vehicle_air_data.h>
 #include <uORB/topics/sensor_baro.h>
@@ -46,6 +47,23 @@ public:
 
 		if (!p) { return PX4_ERROR; }
 
+		// Keep the allocation matrix work on INS2, not the NSH stack.
+		// Do not report startup success for an unsupported power profile.
+		{
+			px4::WorkItemSingleShot init(*p, [](void *arg) {
+				auto &control = *static_cast<KtyControl *>(arg);
+				control._configured = control._native.configure();
+			}, p);
+			init.ScheduleNow();
+			init.wait();
+		}
+
+		if (!p->_configured) {
+			PX4_ERR("check geometry, motor curve, reverse/3D masks and KTY_VREF");
+			delete p;
+			return PX4_ERROR;
+		}
+
 		desc.object.store(p);
 		desc.task_id = task_id_is_work_queue;
 
@@ -79,6 +97,7 @@ public:
 	int print_status() override
 	{
 		PX4_INFO("KTY Quad X; RC attitude/height/position output. ESO samples %u, status %u", unsigned(_count.load()), unsigned(_status.load()));
+		PX4_INFO("profile configured, reference voltage %.2f V (0=off)", double(_native.referenceVoltage()));
 		PX4_INFO("rejected tuples %u, timing %u", _rejected.load(), _timing.load());
 		PX4_INFO("vertical intent publish failures %u", _intent_errors.load());
 		PX4_INFO("setpoint pairs %u, output clears %u", _frames.load(), _clears.load());
@@ -176,7 +195,14 @@ private:
 		    && now - air.timestamp_sample <= 250000) {
 			for (auto &sub : _baros) {
 				sensor_baro_s raw{};
-				if (sub.copy(&raw) && raw.device_id == air.baro_device_id && raw.timestamp_sample
+				if (!sub.copy(&raw) || raw.device_id != air.baro_device_id) { continue; }
+
+				// The native gz pressure bridge reports a synthetic 15 C
+				// until a fresh airspeed temperature is available.
+				constexpr uint32_t gz_pressure_id = 6619404;
+				if (raw.device_id == gz_pressure_id && air.temperature_source != 2) { break; }
+
+				if (raw.timestamp_sample
 				    && raw.timestamp_sample <= now && now - raw.timestamp_sample <= 250000
 				    && raw.temperature >= -60.f && raw.temperature <= 100.f) {
 					temperature = raw.temperature;
@@ -413,10 +439,7 @@ private:
 			// One airframe per startup. Do not discard valid allocation
 			// reports just because the stored next-boot profile changed.
 			if (!_checked) {
-				_configured = _native.configure();
-				if (!_configured) {
-					PX4_ERR("check geometry, CA_R_REV, motor curve and KTY_VREF");
-				} else if (!_native.physicalModel()) {
+				if (!_native.physicalModel()) {
 					PX4_WARN("reference dynamics: no airframe inertia");
 				} else {
 					PX4_INFO("physical dynamics configured");

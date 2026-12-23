@@ -969,7 +969,12 @@ void DShot::update_params()
 
 	// Cache params used in hot path
 	_bdshot_edt_enabled = _param_dshot_bidir_edt.get();
+#if defined(CONFIG_MODULES_KTY_CONTROL)
+	// This airframe rejects 3D mode at startup. Never remap a live zero.
+	_3d_enabled = false;
+#else
 	_3d_enabled = _param_dshot_3d_enable.get();
+#endif
 	_3d_dead_l = _param_dshot_3d_dead_l.get();
 	_3d_dead_h = _param_dshot_3d_dead_h.get();
 	_dshot_min = _param_dshot_min.get();
@@ -1166,7 +1171,7 @@ int DShot::print_status()
 	}
 
 	PX4_INFO("  ESC Type:           %s (%ld)", esc_type_str, _param_dshot_esc_type.get());
-	PX4_INFO("  3D Mode:            %s", _param_dshot_3d_enable.get() ? "Enabled" : "Disabled");
+	PX4_INFO("  3D Mode:            %s", _3d_enabled ? "Enabled" : "Disabled");
 
 	// Per-motor pole counts
 	PX4_INFO("  Motor Poles:");

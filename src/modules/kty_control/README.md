@@ -192,15 +192,17 @@ including a persisted linear override paired with a shortened span.
 The X500 and SIH models retain their specified raw output spans.
 Physical learning uses the derivative including full travel; the zero-inertia
 reference gain is already in the compensated domain. Do not identify inertia
-or pure delay from the fitted multiplier. The yaw observer uses a one-tick
-lag, so the response fit uses the most recent allocated yaw input.
+or pure delay from the fitted multiplier. The yaw observer retains the one-tick
+reference; yaw response fitting models rotor lag just like roll and pitch.
+A one-tick fit is not equivalent and missed a growing physical yaw case.
 
 KTY_VREF is the calibrated **pack** voltage at the base effectiveness, not
 cell count, OCV or boot voltage. Zero explicitly disables voltage scheduling.
 No automatic tuning can recover this physical anchor from bus voltage alone.
 Battery instance 0 must be the propulsion supply. Use selected barometer
 pressure and the same device's fresh sensor temperature, not default air
-temperature. The product of available factors schedules the three axes;
+temperature. The gz pressure adapter has no valid temperature without a
+fresh airspeed temperature source. The product of available factors schedules the three axes;
 neutralize missing terms and slew changes in flight. Missing configured
 voltage or temperature/pressure suspends learning. Device or calibration
 changes drain pending observations. A growth warning freezes residual

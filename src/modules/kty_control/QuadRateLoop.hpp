@@ -436,9 +436,11 @@ private:
 				// Only learn the residual. Do not learn a voltage change twice
 				// or use the environment of a later observer tick.
 				const double slope = data.environment * _model.slope(data.collective * .01);
+				// All physical rotors lag, including differential yaw. The
+				// separate yaw ESO's one-tick reference is not motor dynamics.
 				const double alpha = -expm1(-dt / _model.tau);
 				for (int i = 0; i < 3; ++i) {
-					_response[i].observe(s.gyro(i), data.realized(i) * _model.gain(i) * slope, i == 2 ? 1. : alpha, dt);
+					_response[i].observe(s.gyro(i), data.realized(i) * _model.gain(i) * slope, alpha, dt);
 				}
 			}
 			if (receipt && reply.sample > _fit_sample && !_pending_fit.sample) { _pending_fit = reply; }

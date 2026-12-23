@@ -565,7 +565,14 @@ float MixingOutput::output_limit_calc_single(int i, float value) const
 		return _disarmed_value[i];
 	}
 
+#if defined(CONFIG_MODULES_KTY_CONTROL)
+	// KTY motor profiles are forward-only even if the persisted reverse
+	// mask changes after boot. Preserve reversal for non-motor channels.
+	const bool motor = _function_assignment[i] >= OutputFunction::Motor1 && _function_assignment[i] <= OutputFunction::MotorMax;
+	if (!motor && (_reverse_output_mask & (1 << i))) {
+#else
 	if (_reverse_output_mask & (1 << i)) {
+#endif
 		value = -1.f * value;
 	}
 
