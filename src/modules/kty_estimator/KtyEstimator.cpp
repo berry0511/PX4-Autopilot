@@ -2,7 +2,7 @@
 #include "AidedTilt.hpp"
 #include "MagneticInputs.hpp"
 #include "HeadingNotice.hpp"
-#include <uORB/topics/debug_array.h>
+#include <uORB/topics/kty_mag_status.h>
 #include <uORB/topics/parameter_update.h>
 #include <lib/conversion/rotation.h>
 #include <drivers/drv_sensor.h>
@@ -346,7 +346,7 @@ private:
 	px4::atomic<unsigned> _mag_retries{0};
 	bool _mag_warned{};
 	uORB::Subscription _mag_params{ORB_ID(parameter_update)};
-	uORB::Publication<debug_array_s> _mag_debug{ORB_ID(debug_array)};
+	uORB::Publication<kty_mag_status_s> _mag_debug{ORB_ID(kty_mag_status)};
 	kty::HeadingNotice _notice{};
 	uint64_t _next_notice{}, _next_mag_debug{};
 	int _reported_slot{-2};
@@ -438,31 +438,46 @@ private:
 
 		_reported_slot = selected;
 		_next_mag_debug = now + 500000;
-		debug_array_s d{};
+		kty_mag_status_s d{};
 		d.timestamp = now;
-		d.id = 0x4d47;
-		memcpy(d.name, "KTY_MAG", 8);
-		d.data[0] = float(selected);
-		d.data[1] = _frames.health;
-		d.data[2] = live && l.heading_good_for_control;
-		d.data[3] = live && l.xy_valid && l.v_xy_valid;
-		d.data[4] = _output->last_heading_aid && _output->last_heading_aid <= now ?
-					float(now - _output->last_heading_aid) * .001f : -1.f;
+		d.selected = static_cast<int8_t>(selected);
+		d.health = _frames.health;
+		d.heading_aided = live && l.heading_good_for_control;
+		d.xy_valid = live && l.xy_valid && l.v_xy_valid;
+		d.last_heading_aid = _output->last_heading_aid;
+
+		using Mag = kty_mag_status_s;
 
 		for (int i = 0; i < 3; ++i) {
 			const auto &slot = _fields.slots[i];
 			const auto &m = slot.sample;
 			const auto &v = m.magnetometer_ga;
-			float *out = &d.data[5 + 8 * i];
-			out[0] = float(_fields.ids[i]);
-			out[1] = float(m.device_id);
-			out[2] = m.timestamp_sample && now >= m.timestamp_sample ? float(now - m.timestamp_sample) * .001f : -1.f;
-			out[3] = matrix::Vector3f{v[0], v[1], v[2]}.norm();
-			out[4] = float(slot.tracker.value.norm());
-			out[5] = float(slot.score);
-			out[6] = m.calibration_count;
-			out[7] = (_fields.blocked & (1u << i)) ? 1.f : (!m.timestamp_sample ? 2.f : (!slot.initialized ? 3.f :
-						(selected == i ? 0.f : (slot.score <= .4 ? 4.f : 5.f))));
+			d.requested_id[i] = static_cast<uint32_t>(_fields.ids[i]);
+			d.device_id[i] = m.device_id;
+			d.timestamp_sample[i] = m.timestamp_sample;
+			d.field_ga[i] = matrix::Vector3f{v[0], v[1], v[2]}.norm();
+			d.tracked_ga[i] = float(slot.tracker.value.norm());
+			d.score[i] = float(slot.score);
+			d.calibration_count[i] = m.calibration_count;
+
+			if (_fields.blocked & (1u << i)) {
+				d.reason[i] = Mag::BLOCKED;
+
+			} else if (!m.timestamp_sample) {
+				d.reason[i] = Mag::MISSING;
+
+			} else if (slot.stale) {
+				d.reason[i] = Mag::STALE;
+
+			} else if (!slot.initialized) {
+				d.reason[i] = Mag::INITIALIZING;
+
+			} else if (selected == i) {
+				d.reason[i] = Mag::SELECTED;
+
+			} else {
+				d.reason[i] = slot.score <= .4 ? Mag::LOW_SCORE : Mag::ALTERNATE;
+			}
 		}
 
 		_mag_debug.publish(d);
@@ -517,7 +532,7 @@ private:
 		for (int i = 0; i < 3; ++i) {
 			auto &slot = _fields.slots[i];
 
-			if (!slot.sample.timestamp_sample) {
+			if (!slot.sample.timestamp_sample || slot.stale) {
 				continue;
 			}
 

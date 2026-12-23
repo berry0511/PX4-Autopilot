@@ -3,3 +3,4 @@ sensor_gps 0 1
 kty_gnss_pvt 0 0
 kty_gnss_pvt 0 1
 debug_array 0 0
+kty_mag_status 0 0

@@ -1,0 +1,22 @@
+# Sampled role diagnostics, not a control input
+uint64 timestamp
+uint64 last_heading_aid
+uint64[3] timestamp_sample
+uint32[3] requested_id
+uint32[3] device_id
+float32[3] field_ga
+float32[3] tracked_ga
+float32[3] score
+float32 health
+int8 selected
+bool heading_aided
+bool xy_valid
+uint8[3] calibration_count
+uint8[3] reason
+uint8 SELECTED = 0
+uint8 BLOCKED = 1
+uint8 MISSING = 2
+uint8 INITIALIZING = 3
+uint8 LOW_SCORE = 4
+uint8 ALTERNATE = 5
+uint8 STALE = 6

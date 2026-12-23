@@ -4,6 +4,7 @@ if(NOT CONFIG_MODULES_KTY_ESTIMATOR)
 	return()
 endif()
 set(kty_messages
+	KtyMagStatus.msg
 	KtyImu.msg
 	KtyControlHistory.msg
 	KtyFlightState.msg

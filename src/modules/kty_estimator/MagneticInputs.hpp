@@ -13,7 +13,7 @@ struct MagneticInputs {
 		TrackingDifferentiator tracker{};
 		double last_angle{}, last_strength{.6}, score{-1000.};
 		double low{-10.}, high{10.};
-		bool initialized{};
+		bool initialized{}, stale{};
 
 		void updateScore(double angle, double strength, double dt)
 		{
@@ -200,7 +200,7 @@ struct MagneticInputs {
 	void update(const matrix::Quatd &relative, uint64_t now, double dt, double gain)
 	{
 		for (auto &r : reports) {
-			if (!r.timestamp_sample || r.timestamp_sample > now || now - r.timestamp_sample > 250000ULL) {
+			if (!r.timestamp_sample || r.timestamp_sample > now || now - r.timestamp_sample > 2000000ULL) {
 				r = {};
 			}
 		}
@@ -236,6 +236,14 @@ struct MagneticInputs {
 				match = nullptr;
 			}
 
+			// Freeze short gaps; never score or select an expired sample.
+			// Preserve the original two-second history budget for reacquisition.
+			if (match && now - match->timestamp_sample > 250000) {
+				slots[i].stale = true;
+				continue;
+			}
+
+			slots[i].stale = false;
 			slots[i].update(match, relative, dt, gain);
 		}
 	}

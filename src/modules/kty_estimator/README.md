@@ -446,13 +446,14 @@ or changed external mounting must not be forced into service. Do not change
 mounts/calibration in flight. Verify all orientations, power interference
 and failover on a bench. Never assume dual redundancy from installation.
 
-debug_array name KTY_MAG (id 0x4d47, 2 Hz plus sampled transitions):
-0..4 selected role (-1 none), health, current heading aid, XY+VXY, aid age ms
-(-1 none); each of three roles starts at 5+8*i: requested and actual ID,
-sample age ms, raw calibrated and tracked norm G, score, calibration count,
-status (0 selected, 1 blocked calibration, 2 unavailable including stale,
-3 not initialized, 4 insufficient acquisition score, 5 alternate).
-A snapshot is not a complete event history. Use id 743 for KTY_ESO/HITL:
+kty_mag_status (2 Hz plus sampled transitions) is independent of debug_array.
+Merge "kty_mag_status 0 0" into existing logger profiles; startup does not
+overwrite user profiles. See KtyMagStatus.msg for reasons and timestamps.
+Stale (>250 ms) measurements drop out of scoring; short gaps freeze tracker
+history for up to 2 s, not the authorization to aid heading. The original
+cold-start seed order is unchanged: a bad first field can still block
+startup. A snapshot is not a complete event history.
+Use debug_array id 743 for KTY_ESO/HITL:
 when 25=0 and 26=-1, 27..34 are height mode, reference cm and cm/s,
 controller velocity and acceleration, throttle, guidance and error. First
 fault always takes precedence. Filter the array by ID before differencing.
