@@ -47,6 +47,7 @@ public:
 		matrix::Vector2<double> disturbance{}; // ENU cm/s²
 	};
 
+	bool airborne() const { return _started && _loop.airborne(); }
 	void discardCommand() { _loop.discardCommand(); _allocation_down = NAN; }
 	void rejectCandidate(double published) { _loop.rejectCandidate(published); _allocation_down = NAN; }
 	void reanchor(double published = 0., bool cache_pause = false) { _loop.reanchor(published, cache_pause); _allocation_down = NAN; }

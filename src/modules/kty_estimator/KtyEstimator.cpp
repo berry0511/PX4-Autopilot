@@ -959,6 +959,7 @@ private:
 		}
 
 		vehicle_imu_s imu{};
+		uint64_t accel_stamp{};
 		const auto generation = _imu.get_last_generation();
 
 		bool sequence_gap = false;
@@ -971,6 +972,7 @@ private:
 			}
 
 			imu = packet.imu;
+			accel_stamp = packet.accel_end;
 			sequence_gap = _have_sequence && packet.sequence != _sequence + 1u;
 			_sequence = packet.sequence;
 			_have_sequence = true;
@@ -1034,18 +1036,26 @@ private:
 		// Preserve gyro integration on an isolated acceleration clip only
 		// after alignment. No clipped force reaches tilt, navigation or control.
 		const bool clip = imu.delta_velocity_clipping != 0;
+		const bool quarantine = _clip_tail;
+		_clip_tail = false;
 		if (clip) {
-			if (_restart || queue_gap || calibration || time_gap || _initialization != tilt_aligned
+			if (!_output || imu.delta_velocity_clipping != vehicle_imu_s::CLIPPING_Z
+			    || !accel_stamp || accel_stamp <= imu.delta_velocity_dt || _restart || queue_gap || calibration || time_gap || _initialization != tilt_aligned
 			    || imu.timestamp_sample - _last.timestamp_sample != imu.delta_angle_dt
 			    || (_last_clip && imu.timestamp_sample - _last_clip < 100000)) {
 				_restart = true;
 				perf_count(_invalid);
 				return;
 			}
+			_clip_tail = true;
 			_last_clip = imu.timestamp_sample;
+			_output->clip_gyro_start = _last.timestamp_sample;
+			_output->clip_accel_start = accel_stamp - imu.delta_velocity_dt;
 		}
 
 		if (_restart || queue_gap || calibration || time_gap) {
+			_clip_tail = false;
+			if (_output) { _output->clip_gyro_start = _output->clip_accel_start = 0; }
 			_queue_gap.fetch_add(queue_gap);
 			_cal_change.fetch_add(calibration && _last.timestamp_sample);
 			_time_gap.fetch_add(time_gap);
@@ -1151,7 +1161,8 @@ private:
 		}
 
 #endif
-		if (clip) {
+		// Trapezoid integration shares one boundary sample with the next window.
+		if (clip || quarantine) {
 			_last = imu;
 			perf_count(_invalid);
 			return;
@@ -1181,7 +1192,9 @@ private:
 
 			if (!_restart && _initialization == tilt_aligned) {
 				// AccVel tracks the derivative of specific force, not vehicle velocity.
-				_restart = !_acc_change.update((rotated - _previous_acc) / acc_dt, acc_dt, _gain);
+				const double span = _output && _output->clip_accel_start && accel_stamp > _output->clip_accel_start
+						    ? (accel_stamp - _output->clip_accel_start) * 1.e-6 : acc_dt;
+				_restart = !_acc_change.update((rotated - _previous_acc) / span, acc_dt, _gain);
 
 				if (!_restart) {
 					if (_mid) {
@@ -1854,6 +1867,7 @@ private:
 	float _p{}, _i{}, _limit{}, _gyro_limit{};
 	matrix::Vector3d _bias{}, _previous_acc{};
 	uint64_t _epoch{};
+	bool _clip_tail{};
 	uint64_t _last_clip{};
 	float _gain{}, _mag_gain{};
 	kty::MagneticInputs _fields{};

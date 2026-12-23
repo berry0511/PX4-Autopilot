@@ -26,7 +26,9 @@ public:
 
 		const matrix::Vector3f direction{axis};
 
-		if (!_last || tick != _last + Timing::period_us) {
+		if (tick == _last) { return {_residual.value(0), _residual.value(1)}; }
+
+		if (!_last || tick < _last || tick - _last >= 2 * Timing::period_us) {
 			_direction.reset(direction);
 			_residual = {};
 		}

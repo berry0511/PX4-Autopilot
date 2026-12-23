@@ -35,6 +35,13 @@ static void edges()
 		--p.epoch;
 		++p.accel_end;
 		assert(!stalled.singleHole(p));
+		auto async = pairAt(b + 3 * 1498, b + 3 * 1234, 1498, 1234);
+		assert(!stalled.singleHole(async));
+		async.clip_gyro_start = b;
+		async.clip_accel_start = b;
+		assert(stalled.singleHole(async));
+		--async.clip_accel_start;
+		assert(!stalled.singleHole(async));
 		assert(!stalled.progressExpired(b + C::progress_limit - 1, b));
 		assert(stalled.progressExpired(b + C::progress_limit, b));
 	}

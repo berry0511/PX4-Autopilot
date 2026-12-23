@@ -188,6 +188,12 @@ for motor in 1 2 3 4; do
 	param set "SIM_GZ_EC_MIN${motor}" 150
 	param set "SIM_GZ_EC_MAX${motor}" 1000
 done
+# An external world may be using Harmonic's default NED magnetic field.
+# The KTY bridge requires a fresh world using our ENU plugin contract.
+if [ -n "${PX4_GZ_STANDALONE}" ] || gz topic -l | grep -q '^/world/.*/clock$'; then
+	echo "ERROR [kty] start in a fresh Gazebo partition with the KTY server config"
+	exit 1
+fi
 dataman start
 . px4-rc.gzsim
 

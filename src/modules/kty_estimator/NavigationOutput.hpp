@@ -37,6 +37,7 @@ struct NavigationOutput {
 	vehicle_attitude_s a{};
 	vehicle_odometry_s o{};
 	uint64_t epoch{}, reference{};
+	uint64_t clip_gyro_start{}, clip_accel_start{};
 	bool heading_aided{};
 	bool had_xy{}, had_z{}, had_vxy{}, had_vz{}, interrupted{};
 
@@ -330,6 +331,9 @@ struct NavigationOutput {
 			packet.timestamp = now;
 			packet.imu = *paired;
 			packet.epoch = session;
+			packet.clip_gyro_start = clip_gyro_start;
+			packet.clip_accel_start = clip_accel_start;
+			clip_gyro_start = clip_accel_start = 0;
 			// Boxcar means over the actual calibrated PX4 integration windows.
 			// Project once with the attitude in this very snapshot, not a later read.
 			const auto &imu = *paired;

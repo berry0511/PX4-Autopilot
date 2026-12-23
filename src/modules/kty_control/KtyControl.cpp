@@ -381,6 +381,7 @@ private:
 		}
 
 		_hole_pending = false;
+		_stall_reported = false;
 		_sent = sample;
 		_sent_throttle = _trace.throttle;
 		_skipped_once = false;
@@ -475,17 +476,24 @@ private:
 		expireSkip(hrt_absolute_time());
 
 		// No history is itself a deadline case. The independent timer
-		// must revoke even if the estimator never publishes another tuple.
+		// must detect expiry even if the estimator never publishes another tuple.
 		const auto check = hrt_absolute_time();
-		if (_driving && _clock.progressExpired(check, _sent)) {
+		if (_driving && !_stall_reported && _clock.progressExpired(check, _sent)) {
 			recordFailure(8, false);
 			_timing.fetch_add(1);
 			++_grid_faults[3];
-			stop(check);
-			_clock.invalidate();
-			_modes.reanchor();
-			_active = false;
-			_last_step = 0;
+			_stall_reported = true;
+			if (_modes.airborne()) {
+				// No independent attitude source. Do not invent a new in-air
+				// idle policy here. Native termination/lockdown stays authoritative.
+				mavlink_log_critical(&_warning_log, "KTY: airborne control history stalled");
+			} else {
+				stop(check);
+				_clock.invalidate();
+				_modes.reanchor();
+				_active = false;
+				_last_step = 0;
+			}
 		}
 
 		// An arming callback can revoke immediately, but cannot advance the oscillator.
@@ -643,7 +651,7 @@ private:
 #else
 		uint64_t next = _clock.next();
 #endif
-		if (_driving && _sent + kty::ObserverClock::progress_limit < next) {
+		if (_driving && !_stall_reported && _sent + kty::ObserverClock::progress_limit < next) {
 			next = _sent + kty::ObserverClock::progress_limit;
 		}
 		ScheduleAt(next);
@@ -665,7 +673,7 @@ private:
 			const auto now = hrt_absolute_time();
 			if (!_clock.accept(_h, now)) {
 				if (_clock.fault() != kty::ObserverClock::Fault::Continuity || !_clock.singleHole(_h)
-				    || !_driving || !_trace.flight.airborne || _hole_pending
+				    || !_driving || !_modes.airborne() || _hole_pending
 				    || _clock.progressExpired(now, _sent)) { return 8; }
 
 				_clock.invalidate();
@@ -917,7 +925,7 @@ private:
 		const matrix::Vector3d dv{imu.delta_velocity[0], imu.delta_velocity[1], imu.delta_velocity[2]};
 		const auto specific = q.rotateVector(dv) * (1.e8 / imu.delta_velocity_dt);
 		const auto up = q.rotateVector(matrix::Vector3d{0., 0., -1.});
-		nav.disturbance = _wind.update(s.time_us, !s.stopped && _trace.flight.airborne,
+		nav.disturbance = _wind.update(s.measurement, !s.stopped && _modes.airborne(),
 					      {specific(1), specific(0), -specific(2)}, {up(1), up(0), -up(2)});
 		_native.feedback(s, entered);
 		if (!_modes.step(_mode, pilot, nav, s, yaw, _trace, _position_entry, _guidance, double(_height) * 100., _finish_takeoff)) { return false; }
@@ -977,7 +985,7 @@ private:
 	bool _driving{};
 	kty::ObserverClock _clock{};
 	uint64_t _last_step{}, _epoch{}, _attempt{};
-	bool _advanced{}, _hole_pending{};
+	bool _advanced{}, _hole_pending{}, _stall_reported{};
 	uint32_t _holds{}, _missed{}, _aged{};
 	uint64_t _position_entry{};
 	bool _active{}, _have_generation{};
