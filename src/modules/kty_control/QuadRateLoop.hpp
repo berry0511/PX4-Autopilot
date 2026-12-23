@@ -21,7 +21,7 @@ public:
 	// thrust slope. Scale the forward and inverse paths together.
 	struct Dynamics {
 		matrix::Vector3d gain{5.5, 5.5, 1.};
-		double tau{.07f}, idle{}, quadratic{}, inverse{};
+		double tau{.07f}, idle{}, quadratic{}, inverse{}, full{1.};
 		bool physical{};
 
 		// Principal moments of a real body satisfy all three triangle
@@ -38,9 +38,9 @@ public:
 		{
 			const double b = 1. - inverse;
 			const double derivative = sqrt(b * b + 4. * inverse * collective);
-			const double drive = 2. * collective / (b + derivative);
+			const double drive = full * 2. * collective / (b + derivative);
 			const double motor = idle + (1. - idle) * drive;
-			return (1. - idle) * (1. - quadratic + 2. * quadratic * motor) / derivative;
+			return full * (1. - idle) * (1. - quadratic + 2. * quadratic * motor) / derivative;
 		}
 	};
 
@@ -115,6 +115,7 @@ public:
 		double scale{};
 		matrix::Vector3d response{1., 1., 1.};
 		bool interior{}, missing{};
+		double environment{1.};
 	};
 
 	struct Sample {
@@ -132,6 +133,8 @@ public:
 		bool idle{}; // equal motor minimum, no attitude torque
 		bool observer_only{}; // catch-up bin; keep previously applied command
 		bool late_bin{}; // wait for a fresh bin instead of losing a whole control period
+		double environment{1.};
+		bool environment_unsettled{};
 		bool stopped{}; // actual output inhibited; do not feed fictitious thrust to ESO
 	};
 
@@ -156,6 +159,7 @@ public:
 		uint64_t allocation_time{};
 		double scale{1.};
 		matrix::Vector3d response{1., 1., 1.};
+		double environment{1.};
 	};
 
 	struct Trace : Command {
@@ -401,7 +405,7 @@ private:
 #ifdef KTY_PX4_ALLOCATION
 		constexpr uint64_t control_period = Timing::period_us * Timing::control_divisor;
 		const auto gyro_time = s.measurement ? s.measurement : s.time_us;
-		const bool can_learn = _model.physical && airborne && s.free_flight && !s.stopped
+		const bool can_learn = _model.physical && airborne && s.free_flight && !s.stopped && !s.environment_unsettled
 				       && s.cosine > .9 && frame.vertical.hover > 10. && frame.vertical.hover < 95.;
 		const auto &reply = s.learning ? *s.learning : _held;
 		const bool receipt = (s.learning || !missing) && reply.interior && reply.collective > 0. && reply.collective <= 100.
@@ -429,10 +433,12 @@ private:
 				_fit_sample = data.sample;
 				_fit_gyro = gyro_time;
 				_operating_point += dt * (frame.vertical.hover * .01 - _operating_point);
-				const double slope = _model.slope(data.collective * .01);
+				// Only learn the residual. Do not learn a voltage change twice
+				// or use the environment of a later observer tick.
+				const double slope = data.environment * _model.slope(data.collective * .01);
 				const double alpha = -expm1(-dt / _model.tau);
 				for (int i = 0; i < 3; ++i) {
-					_response[i].observe(s.gyro(i), data.realized(i) * _model.gain(i) * slope, alpha, dt);
+					_response[i].observe(s.gyro(i), data.realized(i) * _model.gain(i) * slope, i == 2 ? 1. : alpha, dt);
 				}
 			}
 			if (receipt && reply.sample > _fit_sample && !_pending_fit.sample) { _pending_fit = reply; }
@@ -508,7 +514,7 @@ private:
 				}
 
 #endif
-				_command = {request, ground_idle ? 0. : fmin(100., target.throttle), s.time_us, _scale, ratio};
+				_command = {request, ground_idle ? 0. : fmin(100., target.throttle), s.time_us, _scale, ratio, target.gain_scale};
 			}
 
 			if (s.stopped || (ground_idle && !s.observer_only)) {

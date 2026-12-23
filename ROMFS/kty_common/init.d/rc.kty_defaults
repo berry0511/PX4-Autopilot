@@ -7,6 +7,10 @@
 
 set VEHICLE_TYPE mc
 
+# Reference inverse in the native active interval: f = 1 - (1 - a) m.
+# Explicit airframe calibration takes precedence over the reference.
+param set-default THR_MDL_FAC 0.24
+
 # MAV_TYPE_QUADROTOR 2
 param set-default MAV_TYPE 2
 

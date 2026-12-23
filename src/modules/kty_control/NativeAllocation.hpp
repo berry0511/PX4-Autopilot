@@ -28,10 +28,11 @@ public:
 			matrix::Vector3d response{1., 1., 1.};
 			uint64_t tick{}; // model phase, not the actuator sample ID
 			uint64_t published{}, previous{};
+			double environment{1.};
 		};
 		TimestampedRingBuffer<Stamp, 4> sent;
 		uint64_t received{}, tick{}, published{}, previous{};
-		double scale{};
+		double scale{}, environment{1.};
 		matrix::Vector3d response{1., 1., 1.};
 
 		void reset()
@@ -39,6 +40,7 @@ public:
 			sent.reset();
 			received = tick = published = previous = 0;
 			scale = 0.;
+			environment = 1.;
 			response = {1., 1., 1.};
 		}
 
@@ -55,6 +57,7 @@ public:
 					published = sent[idx].published;
 					previous = sent[idx].previous;
 					scale = sent[idx].scale;
+				environment = sent[idx].environment;
 					response = sent[idx].response;
 					return true;
 				}
@@ -68,6 +71,7 @@ public:
 
 	NativeAllocation() : ModuleParams(nullptr), _rotors(this) {}
 
+	float referenceVoltage() const { return _parameters[8]; }
 	bool physicalModel() const { return _model.physical; }
 
 	bool changed()
@@ -85,10 +89,10 @@ public:
 			}
 		}
 
-		float p[7]{};
+		float p[9]{};
 		if (!readModel(p)) { return true; }
 
-		for (int i = 0; i < 7; ++i) {
+		for (int i = 0; i < 9; ++i) {
 			if (fabsf(p[i] - _parameters[i]) > 0.f) { return true; }
 		}
 
@@ -161,7 +165,7 @@ public:
 		if (!_thrust.publish(thrust) || !_torque.publish(torque)) { return false; }
 
 		const uint64_t previous = _window.sent.empty() ? 0 : _window.sent[_window.sent.get_newest_index()].tick;
-		_window.sent.push({sample, trace.scale, trace.response, trace.allocation_time, now, previous});
+		_window.sent.push({sample, trace.scale, trace.response, trace.allocation_time, now, previous, trace.environment});
 		return true;
 	}
 
@@ -226,6 +230,7 @@ public:
 			}
 
 			_applied.scale = _window.scale;
+			_applied.environment = _window.environment;
 			_applied.response = _window.response;
 			_applied.interior = interior;
 			_applied.sample = _window.tick;
@@ -271,11 +276,11 @@ public:
 
 private:
 	uint64_t _first_read{};
-	static bool readModel(float (&p)[7])
+	static bool readModel(float (&p)[9])
 	{
 		const char *names[]{"KTY_JXX", "KTY_JYY", "KTY_JZZ", "KTY_MOT_TAU",
-				    "KTY_MOT_IDLE", "KTY_MOT_QUAD", "THR_MDL_FAC"};
-		for (unsigned i = 0; i < 7; ++i) {
+				    "KTY_MOT_IDLE", "KTY_MOT_QUAD", "THR_MDL_FAC", "KTY_MOT_FULL", "KTY_VREF"};
+		for (unsigned i = 0; i < 9; ++i) {
 			if (param_get(param_find(names[i]), &p[i]) != PX4_OK || !std::isfinite(p[i])) { return false; }
 		}
 
@@ -290,6 +295,8 @@ private:
 		if (!readModel(_parameters)) { return false; }
 		const auto &p = _parameters;
 		_model = {};
+		if (!(p[6] >= 0.f && p[6] <= 1.f && p[7] >= .6f && p[7] <= 1.f
+		      && (p[8] == 0.f || (p[8] > 7.f && p[8] <= 100.f)))) { return false; }
 
 		if (fabsf(p[0]) + fabsf(p[1]) + fabsf(p[2]) <= 0.f) { return true; }
 
@@ -302,6 +309,7 @@ private:
 		_model.idle = p[4];
 		_model.quadratic = p[5];
 		_model.inverse = p[6];
+		_model.full = p[7];
 
 		// Native normalized torque -> differential drive -> Nm ->
 		// angular acceleration. FRD/FLU signs cancel on the diagonal.
@@ -324,7 +332,7 @@ private:
 		return true;
 	}
 
-	float _parameters[7]{};
+	float _parameters[9]{};
 	QuadRateLoop::Dynamics _model{};
 	uint64_t _age{}, _oldest{}, _held_age{}, _held_max{};
 	unsigned _expired{};

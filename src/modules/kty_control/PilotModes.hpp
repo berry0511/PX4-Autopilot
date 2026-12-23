@@ -113,7 +113,7 @@ public:
 		}
 
 		QuadRateLoop::AngleTarget t{};
-		t.gain_scale = 1.;
+		t.gain_scale = s.environment;
 		t.yaw = yaw;
 		const double pitch = z ? stick(pilot.pitch) : pilot.pitch;
 		const double roll = z ? stick(pilot.roll) : pilot.roll;

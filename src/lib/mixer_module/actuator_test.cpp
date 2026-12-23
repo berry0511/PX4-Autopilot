@@ -43,7 +43,7 @@ ActuatorTest::ActuatorTest(const OutputFunction function_assignments[MAX_ACTUATO
 	reset();
 }
 
-void ActuatorTest::update(int num_outputs, float thrust_curve)
+void ActuatorTest::update(int num_outputs, float thrust_curve, float motor_full)
 {
 	const hrt_abstime now = hrt_absolute_time();
 
@@ -80,7 +80,7 @@ void ActuatorTest::update(int num_outputs, float thrust_curve)
 						motors.reversible_flags = 0;
 						_actuator_motors_sub.copy(&motors);
 						int motor_idx = actuator_test.function - (int)OutputFunction::Motor1;
-						FunctionMotors::updateValues(motors.reversible_flags >> motor_idx, thrust_curve, &value, 1);
+						FunctionMotors::updateValues(motors.reversible_flags >> motor_idx, thrust_curve, &value, 1, motor_full);
 					}
 
 					// handle servos: add trim

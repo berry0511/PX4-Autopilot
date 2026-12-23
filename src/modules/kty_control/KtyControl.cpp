@@ -1,5 +1,11 @@
 #include <lib/kty/Timing.hpp>
 #include "PilotModes.hpp"
+#include "PowerSchedule.hpp"
+#include "Oscillation.hpp"
+#include <systemlib/mavlink_log.h>
+#include <uORB/topics/battery_status.h>
+#include <uORB/topics/vehicle_air_data.h>
+#include <uORB/topics/sensor_baro.h>
 #include "ObserverClock.hpp"
 #include <uORB/topics/actuator_armed.h>
 #include <uORB/topics/vehicle_control_mode.h>
@@ -153,9 +159,50 @@ private:
 		_intent_down = down;
 	}
 
+	// Low-rate I/O after publication, never on the commit deadline.
+	void updatePower(uint64_t now)
+	{
+		if (now - _power.last < 20000) { return; }
+
+		battery_status_s b{};
+		if (_battery.copy(&b)) {
+			const unsigned source = b.connected && b.id && !b.faults ? (unsigned(b.source) << 8) | b.id : 0;
+			_power.battery(now, b.timestamp, source, _arm_time != 0, b.voltage_v);
+		}
+
+		vehicle_air_data_s air{};
+		float temperature = NAN;
+		if (_air.copy(&air) && air.baro_device_id && air.timestamp_sample && air.timestamp_sample <= now
+		    && now - air.timestamp_sample <= 250000) {
+			for (auto &sub : _baros) {
+				sensor_baro_s raw{};
+				if (sub.copy(&raw) && raw.device_id == air.baro_device_id && raw.timestamp_sample
+				    && raw.timestamp_sample <= now && now - raw.timestamp_sample <= 250000
+				    && raw.temperature >= -60.f && raw.temperature <= 100.f) {
+					temperature = raw.temperature;
+					break;
+				}
+			}
+		}
+
+		const float pressure = air.baro_pressure_pa >= 20000.f && air.baro_pressure_pa <= 120000.f ? air.baro_pressure_pa : NAN;
+		_power.update(now, _arm_time != 0, _native.referenceVoltage(), pressure, temperature);
+	}
+
+	void diagnoseGrowth(uint64_t sample)
+	{
+		for (int i = 0; i < 3; ++i) {
+			if (_growth[i].update(sample, _h.rate_frd[i], float(_trace.request(i))) && !(_warnings & (1u << i))) {
+				_warnings |= 1u << i;
+				mavlink_log_warning(&_warning_log, "KTY: growing %s oscillation", i == 0 ? "roll" : (i == 1 ? "pitch" : "yaw"));
+			}
+		}
+	}
+
 	void stop(uint64_t now)
 	{
 		if (_driving) {
+			for (auto &axis : _growth) { axis = {}; }
 			_clears.fetch_add(1);
 			reportFlight(now, 0);
 		}
@@ -304,6 +351,7 @@ private:
 		_ramp_sequence = _climb && !_trace.flight.airborne;
 		_driving = true;
 		_frames.fetch_add(1);
+		diagnoseGrowth(sample);
 		reportFlight(hrt_absolute_time(), sample);
 #if defined(KTY_SITL_RECEIPTS)
 		kty_control_receipt_s receipt{};
@@ -323,6 +371,7 @@ private:
 	{
 		_ramp_sequence = false;
 		_trace.reset();
+		for (auto &axis : _growth) { axis = {}; }
 		_position_entry = 0;
 		_active = false;
 		_modes.clear();
@@ -449,6 +498,8 @@ private:
 		// Periodic diagnostics must never trigger control or clear outputs.
 		const uint64_t now = hrt_absolute_time();
 
+		updatePower(now);
+
 		if (now - _log >= 1000000) {
 			_log = now;
 			debug_array_s d{};
@@ -469,6 +520,9 @@ private:
 			d.data[24] = _driving ? 1.f : 0.f;
 			d.data[37] = 1.f; // PX4 state, not a private arm session
 			_native.diagnostics(d.data);
+			d.data[57] = float(_warnings | (_power.density_valid ? 8u : 0u)
+					   | (_native.referenceVoltage() > 7.f && _power.valid && _power.volts > 7.f ? 16u : 0u)
+					   | (_power.unsettled ? 32u : 0u));
 			d.data[51] = float(_pending_model);
 			d.data[15] = float(_holds);
 			d.data[17] = float(_missed);
@@ -607,7 +661,7 @@ private:
 			clear();
 			_arm_time = v.armed_time;
 			_sent = 0;
-			if (_arm_time) { _first_failure = 0; }
+			if (_arm_time) { _first_failure = 0; _warnings = 0; }
 		}
 
 		const bool automatic = v.nav_state == Status::NAVIGATION_STATE_AUTO_TAKEOFF
@@ -786,6 +840,8 @@ private:
 		s.tilt = matrix::Quatd{matrix::Euler<double>{0., 0., -yaw}} * aligned;
 		s.idle = _guidance == Guidance::Pilot && !s.stopped && Modes::idleStick(_mode == Modes::Mode::Stabilized, pilot.throttle);
 		s.cosine = 1. - 2. * (q(1) * q(1) + q(2) * q(2));
+		s.environment = _power.factor;
+		s.environment_unsettled = _power.unsettled;
 		s.gyro = matrix::Vector3d{_h.rate_frd[0], -_h.rate_frd[1], -_h.rate_frd[2]};
 		s.up_acceleration = double(_h.up_acceleration) * 100.;
 		vehicle_land_detected_s land{};
@@ -801,6 +857,14 @@ private:
 		return true;
 	}
 
+	kty::PowerSchedule _power{};
+	kty::Oscillation _growth[3]{};
+	unsigned _warnings{};
+	orb_advert_t _warning_log{};
+	uORB::Subscription _battery{ORB_ID(battery_status)};
+	uORB::Subscription _air{ORB_ID(vehicle_air_data)};
+	uORB::Subscription _baros[4]{{ORB_ID(sensor_baro), 0}, {ORB_ID(sensor_baro), 1},
+				       {ORB_ID(sensor_baro), 2}, {ORB_ID(sensor_baro), 3}};
 	bool _running{}, _queued{}, _climb{}, _ramp_sequence{}, _skipped_once{};
 	double _sent_throttle{};
 	uint8_t _source{};

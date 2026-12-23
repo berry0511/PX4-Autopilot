@@ -178,3 +178,36 @@ approved extension, not a claim of MAX equivalence. It can only reduce
 the proportional request, not reverse it. The speed target, measured
 velocity, yaw feedforward, neutral braking law and automatic guidance
 are unchanged. Expect a softer approach to target speed.
+
+### Power and oscillation (A)
+
+Keep control_allocator as sole motor writer, including its native yaw
+desaturation. No extra yaw pre-scaling. FunctionMotors owns the sole inverse,
+including actuator test. Above driver idle the physical endpoint is
+KTY_MOT_FULL times the inverse of the normalized PX4 curve THR_MDL_FAC.
+For reference coefficients a,m use f=1-(1-a)m, full=m. The reference
+defaults .24/.95 are not measured motor specifications. Inspect persisted
+overrides (especially zero); configure both endpoints before startup.
+The X500 and SIH models retain their specified raw output spans.
+Physical learning uses the derivative including full travel; the zero-inertia
+reference gain is already in the compensated domain. Do not identify inertia
+or pure delay from the fitted multiplier. The yaw observer uses a one-tick
+lag, so the response fit uses the most recent allocated yaw input.
+
+KTY_VREF is the calibrated **pack** voltage at the base effectiveness, not
+cell count, OCV or boot voltage. Zero explicitly disables voltage scheduling.
+No automatic tuning can recover this physical anchor from bus voltage alone.
+Battery instance 0 must be the propulsion supply. Use selected barometer
+pressure and the same device's fresh sensor temperature, not default air
+temperature. The product of available factors schedules the three axes;
+neutralize missing terms and slew changes in flight. Missing configured
+voltage or temperature/pressure suspends learning. Never feed the already
+learned residual back as baseline. All physical parameters are reboot-only.
+
+After successful publications only, check same-axis rate and requested
+differential for three growing oscillation periods. Preserve samples across
+liftoff, reset on command loss or control reset. One warning per axis per
+arm, no change to commands, mode or arming. This is not a safety interlock.
+KTY_ESO / KTY_HITL data[57] when data[25] != 12: bits 0..2 latched
+roll/pitch/yaw warnings, 3 density usable, 4 voltage usable and enabled,
+5 learning environment unsettled. Failure 12 retains age in this slot.

@@ -50,7 +50,8 @@ public:
 
 	FunctionMotors(const Context &context) :
 		_topic(&context.work_item, ORB_ID(actuator_motors)),
-		_thrust_factor(context.thrust_factor)
+		_thrust_factor(context.thrust_factor),
+		_motor_full(context.motor_full)
 	{
 		for (int i = 0; i < actuator_motors_s::NUM_CONTROLS; ++i) {
 			_data.control[i] = NAN;
@@ -62,7 +63,7 @@ public:
 	void update() override
 	{
 		if (_topic.update(&_data)) {
-			updateValues(_data.reversible_flags, _thrust_factor, _data.control, actuator_motors_s::NUM_CONTROLS);
+			updateValues(_data.reversible_flags, _thrust_factor, _data.control, actuator_motors_s::NUM_CONTROLS, _motor_full);
 		}
 	}
 
@@ -78,7 +79,7 @@ public:
 
 	bool getLatestSampleTimestamp(hrt_abstime &t) const override { t = _data.timestamp_sample; return t != 0; }
 
-	static inline void updateValues(uint32_t reversible, float thrust_factor, float *values, int num_values)
+	static inline void updateValues(uint32_t reversible, float thrust_factor, float *values, int num_values, float motor_full = 1.f)
 	{
 		if (thrust_factor > FLT_EPSILON && thrust_factor <= 1.f) {
 			// thrust factor
@@ -113,7 +114,8 @@ public:
 
 				} else {
 					// remap from [0, 1] to [-1, 1]
-					values[i] = values[i] * 2.f - 1.f;
+					// Scale above idle exactly once, before the driver's endpoint map.
+					values[i] = values[i] * motor_full * 2.f - 1.f;
 				}
 			}
 		}
@@ -125,4 +127,5 @@ private:
 	uORB::SubscriptionCallbackWorkItem _topic;
 	actuator_motors_s _data{};
 	const float &_thrust_factor;
+	const float _motor_full;
 };

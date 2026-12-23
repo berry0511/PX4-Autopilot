@@ -98,6 +98,12 @@ MixingOutput::MixingOutput(const char *param_prefix, uint8_t max_num_outputs, Ou
 #if defined(CONFIG_MODULES_KTY_CONTROL)
 	// Same airframe lifetime as CA geometry and the KTY motor model.
 	_startup_thrust_factor = _param_thr_mdl_fac.get();
+	if (param_get(param_find("KTY_MOT_FULL"), &_startup_motor_full) != PX4_OK
+	    || !(_startup_motor_full >= .6f && _startup_motor_full <= 1.f)
+	    || !(_startup_thrust_factor >= 0.f && _startup_thrust_factor <= 1.f)) {
+		PX4_ERR("invalid motor curve");
+		_startup_motor_full = NAN;
+	}
 	_fixed_sim_outputs = !strcmp(_param_prefix, "SIM_GZ_EC") || !strcmp(_param_prefix, "HIL_ACT");
 #endif
 
@@ -278,7 +284,7 @@ bool MixingOutput::updateSubscriptions(bool allow_wq_switch)
 	cleanupFunctions();
 
 #if defined(CONFIG_MODULES_KTY_CONTROL)
-	const FunctionProviderBase::Context context{_interface, _startup_thrust_factor};
+	const FunctionProviderBase::Context context{_interface, _startup_thrust_factor, _startup_motor_full};
 #else
 	const FunctionProviderBase::Context context{_interface, _param_thr_mdl_fac.reference()};
 #endif
@@ -461,7 +467,7 @@ bool MixingOutput::update()
 
 	// check for actuator test
 #if defined(CONFIG_MODULES_KTY_CONTROL)
-	_actuator_test.update(_max_num_outputs, _startup_thrust_factor);
+	_actuator_test.update(_max_num_outputs, _startup_thrust_factor, _startup_motor_full);
 #else
 	_actuator_test.update(_max_num_outputs, _param_thr_mdl_fac.get());
 #endif

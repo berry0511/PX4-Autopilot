@@ -56,3 +56,28 @@ parameters:
       max: 1
       decimal: 6
       reboot_required: true
+    KTY_MOT_FULL:
+      description:
+        short: Fraction of active motor travel at maximum thrust
+        long: |-
+          Physical endpoint after the native THR_MDL_FAC inverse, above driver idle.
+          A measured motor curve is needed to identify this endpoint.
+      type: float
+      default: 0.95
+      min: 0.6
+      max: 1
+      decimal: 4
+      reboot_required: true
+    KTY_VREF:
+      description:
+        short: Total pack voltage at calibrated control effectiveness (zero disables)
+        long: |-
+          Use the loaded reference of the propulsion characterization, above 7 V.
+          Cell count and full charge voltage cannot identify this point.
+      type: float
+      default: 0.0
+      min: 0
+      max: 100
+      decimal: 2
+      unit: V
+      reboot_required: true

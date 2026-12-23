@@ -34,3 +34,4 @@ param set CA_R1_SLEW 0
 param set CA_R2_SLEW 0
 param set CA_R3_SLEW 0
 param set THR_MDL_FAC 0
+param set KTY_MOT_FULL 1

@@ -48,6 +48,7 @@ public:
 	struct Context {
 		px4::WorkItem &work_item;
 		const float &thrust_factor;
+		float motor_full{1.f};
 	};
 
 	FunctionProviderBase() = default;
