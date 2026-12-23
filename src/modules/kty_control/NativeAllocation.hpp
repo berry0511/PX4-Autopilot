@@ -1,6 +1,7 @@
 #pragma once
 
 #include "QuadRateLoop.hpp"
+#include <lib/kty/MotorCurve.hpp>
 #include <parameters/param.h>
 #include <lib/ringbuffer/TimestampedRingBuffer.hpp>
 #include <ControlAllocationPseudoInverse.hpp>
@@ -278,6 +279,9 @@ private:
 	uint64_t _first_read{};
 	static bool readModel(float (&p)[9])
 	{
+		int32_t reversible{};
+		if (param_get(param_find("CA_R_REV"), &reversible) != PX4_OK || reversible != 0) { return false; }
+
 		const char *names[]{"KTY_JXX", "KTY_JYY", "KTY_JZZ", "KTY_MOT_TAU",
 				    "KTY_MOT_IDLE", "KTY_MOT_QUAD", "THR_MDL_FAC", "KTY_MOT_FULL", "KTY_VREF"};
 		for (unsigned i = 0; i < 9; ++i) {
@@ -295,7 +299,7 @@ private:
 		if (!readModel(_parameters)) { return false; }
 		const auto &p = _parameters;
 		_model = {};
-		if (!(p[6] >= 0.f && p[6] <= 1.f && p[7] >= .6f && p[7] <= 1.f
+		if (!(validMotorCurve(p[6], p[7])
 		      && (fabsf(p[8]) <= 0.f || (p[8] > 7.f && p[8] <= 100.f)))) { return false; }
 
 		if (fabsf(p[0]) + fabsf(p[1]) + fabsf(p[2]) <= 0.f) { return true; }
@@ -303,7 +307,7 @@ private:
 		if (!QuadRateLoop::Dynamics::validInertia(p[0], p[1], p[2])) { return false; }
 
 		if (!(p[3] >= .004f && p[3] <= .5f && p[4] >= 0.f && p[4] <= .5f
-		      && p[5] >= 0.f && p[5] <= 1.f && p[6] >= 0.f && p[6] <= 1.f)) { return false; }
+		      && p[5] >= 0.f && p[5] <= 1.f)) { return false; }
 
 		_model.tau = p[3];
 		_model.idle = p[4];

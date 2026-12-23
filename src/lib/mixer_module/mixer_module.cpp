@@ -34,6 +34,9 @@
 #include "mixer_module.hpp"
 
 #include <uORB/Publication.hpp>
+#if defined(CONFIG_MODULES_KTY_CONTROL)
+#include <lib/kty/MotorCurve.hpp>
+#endif
 #include <px4_platform_common/log.h>
 
 using namespace time_literals;
@@ -99,8 +102,7 @@ MixingOutput::MixingOutput(const char *param_prefix, uint8_t max_num_outputs, Ou
 	// Same airframe lifetime as CA geometry and the KTY motor model.
 	_startup_thrust_factor = _param_thr_mdl_fac.get();
 	if (param_get(param_find("KTY_MOT_FULL"), &_startup_motor_full) != PX4_OK
-	    || !(_startup_motor_full >= .6f && _startup_motor_full <= 1.f)
-	    || !(_startup_thrust_factor >= 0.f && _startup_thrust_factor <= 1.f)) {
+	    || !kty::validMotorCurve(_startup_thrust_factor, _startup_motor_full)) {
 		PX4_ERR("invalid motor curve");
 		_startup_motor_full = NAN;
 	}

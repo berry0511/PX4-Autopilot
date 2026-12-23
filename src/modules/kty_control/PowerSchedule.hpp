@@ -10,6 +10,19 @@ namespace kty
 struct PowerSchedule {
 	uint64_t stamp{}, last{};
 	unsigned key{};
+	uint32_t barometer{};
+	uint8_t calibration{};
+	uint64_t hold_until{};
+
+	void baroEpoch(uint64_t now, uint32_t device, uint8_t generation)
+	{
+		if (device != barometer || calibration != generation) {
+			barometer = device;
+			calibration = generation;
+			// Drain in-flight receipts and the pending fit across a change.
+			hold_until = now + 50000;
+		}
+	}
 	float volts{}, factor{1.f};
 	bool valid{}, density_valid{}, unsettled{};
 
@@ -57,7 +70,7 @@ struct PowerSchedule {
 		// Bound post-arm transitions (including stale data -> neutral).
 		const float step = now > last ? fminf(.05f, float(now - last) * 1.e-6f) : 0.f;
 		factor = armed ? fminf(factor + step, fmaxf(factor - step, target)) : target;
-		unsettled = (enabled && !voltage_ok) || !density_valid || fabsf(factor - target) > 1.e-5f;
+		unsettled = now < hold_until || (enabled && !voltage_ok) || !density_valid || fabsf(factor - target) > 1.e-5f;
 		last = now;
 	}
 };

@@ -12,6 +12,7 @@
 #endif
 
 using Loop = kty::QuadRateLoop;
+using Time = kty::Timing;
 
 static void batch()
 {
@@ -24,21 +25,22 @@ static void batch()
 		unsigned count{};
 		uint64_t sent{};
 
-		for (unsigned i = 0; i < 66; ++i) {
+		for (unsigned i = 0; i < 33 * Time::control_divisor; ++i) {
 			vehicle_imu_s imu{};
-			imu.timestamp_sample = 1000000 + i * 1250;
-			imu.delta_angle_dt = imu.delta_velocity_dt = 1250;
+			imu.timestamp_sample = 1000000 + i * Time::period_us;
+			imu.delta_angle_dt = imu.delta_velocity_dt = Time::period_us;
 			imu.delta_angle[0] = .0001f;
 			kty::ImuGrid::Pose pose{};
 			pose.q = matrix::Quatd{matrix::Euler<double>{.15, -.1, 0.}};
-			const bool wait = batch_size == 2 && i >= 2 && !(i % 2);
-			const uint64_t now = imu.timestamp_sample + 150 + (wait ? 1250 : 0);
+			// Single-rate publishes each sample; dual-rate coalesces observer pairs.
+			const bool wait = Time::control_divisor == 2 && batch_size == 2 && i >= 2 && !(i % 2);
+			const uint64_t now = imu.timestamp_sample + 150 + (wait ? Time::period_us : (batch_size == 2 ? 100 : 0));
 			const unsigned rc = grid.push(imu, imu.timestamp_sample, pose, now, [&](const kty::ImuGrid::Bin &bin) {
 				Loop::Sample sample{};
 				sample.time_us = bin.end;
 				sample.tilt = bin.pose.q;
 				sample.cosine = sample.tilt.dcm_z()(2);
-				sample.gyro = bin.angle * 800.;
+				sample.gyro = bin.angle * double(Time::observer_hz);
 				const double stick = .12 * sin(.05 * double(i));
 				return modes.step(kty::PilotModes::Mode::Stabilized, {.2, -.1, .4, stick}, {}, sample, 0., trace);
 			});
@@ -92,19 +94,25 @@ static void lifecycle()
 	assert(loop.reset());
 
 	for (int i = 1; i <= 6; ++i) {
-		sample.time_us = 1250 * i;
+		sample.time_us = Time::period_us * i;
 		sample.observer_only = i == 4;
 		sample.stopped = i == 5;
 		target.throttle = i * 10.;
 		assert(loop.step(sample, target, trace));
-		const int tick = i == 1 || i == 5 ? 0 : (i == 6 ? 6 : 2);
-		assert(trace.allocation_time == uint64_t(tick * 1250));
+		const int tick = Time::control_divisor == 1 ? (i == 5 ? 0 : (i == 4 ? 3 : i)) :
+				 (i == 1 || i == 5 ? 0 : (i == 6 ? 6 : 2));
+		assert(trace.allocation_time == uint64_t(tick * Time::period_us));
 		assert(fabs(trace.throttle - tick * 10.) < 1.e-10);
 	}
 
 	assert(loop.reset());
-	sample.time_us += 1250;
-	assert(loop.step(sample, target, trace) && !trace.allocation_time && fabs(trace.throttle) < 1.e-10);
+	sample.time_us += Time::period_us;
+	assert(loop.step(sample, target, trace));
+	if (Time::control_divisor == 1) {
+		assert(trace.allocation_time == sample.time_us && fabs(trace.throttle - target.throttle) < 1.e-10);
+	} else {
+		assert(!trace.allocation_time && fabs(trace.throttle) < 1.e-10);
+	}
 	puts("PASS catch-up, stop, restart and reset");
 }
 

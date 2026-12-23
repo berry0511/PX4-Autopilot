@@ -185,6 +185,7 @@ private:
 			}
 		}
 
+		_power.baroEpoch(now, PX4_ISFINITE(temperature) ? air.baro_device_id : 0, air.calibration_count);
 		const float pressure = air.baro_pressure_pa >= 20000.f && air.baro_pressure_pa <= 120000.f ? air.baro_pressure_pa : NAN;
 		_power.update(now, _arm_time != 0, _native.referenceVoltage(), pressure, temperature);
 	}
@@ -414,7 +415,7 @@ private:
 			if (!_checked) {
 				_configured = _native.configure();
 				if (!_configured) {
-					PX4_ERR("invalid allocation geometry or dynamics");
+					PX4_ERR("check geometry, CA_R_REV, motor curve and KTY_VREF");
 				} else if (!_native.physicalModel()) {
 					PX4_WARN("reference dynamics: no airframe inertia");
 				} else {
@@ -661,7 +662,10 @@ private:
 			clear();
 			_arm_time = v.armed_time;
 			_sent = 0;
-			if (_arm_time) { _first_failure = 0; _warnings = 0; }
+			if (_arm_time) {
+				_first_failure = 0;
+				_warnings = 0;
+			}
 		}
 
 		const bool automatic = v.nav_state == Status::NAVIGATION_STATE_AUTO_TAKEOFF
@@ -841,7 +845,8 @@ private:
 		s.idle = _guidance == Guidance::Pilot && !s.stopped && Modes::idleStick(_mode == Modes::Mode::Stabilized, pilot.throttle);
 		s.cosine = 1. - 2. * (q(1) * q(1) + q(2) * q(2));
 		s.environment = _power.factor;
-		s.environment_unsettled = _power.unsettled;
+		// Freeze the residual, not the controls, once growth is confirmed.
+		s.environment_unsettled = _power.unsettled || _warnings != 0;
 		s.gyro = matrix::Vector3d{_h.rate_frd[0], -_h.rate_frd[1], -_h.rate_frd[2]};
 		s.up_acceleration = double(_h.up_acceleration) * 100.;
 		vehicle_land_detected_s land{};

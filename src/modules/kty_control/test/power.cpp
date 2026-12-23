@@ -1,10 +1,13 @@
 #include "../PowerSchedule.hpp"
+#include <lib/kty/MotorCurve.hpp>
 #include "../Oscillation.hpp"
 #include <cassert>
 #include <cstdio>
 
 int main()
 {
+	static_assert(kty::validMotorCurve(.24f, .95f) && kty::validMotorCurve(0.f, 1.f), "valid profiles");
+	static_assert(!kty::validMotorCurve(0.f, .95f), "incompatible legacy curve");
 	kty::PowerSchedule p{};
 	auto tick = [&](uint64_t t, float v, bool armed, unsigned id, float ref, float temp) {
 		p.battery(t, t, id, armed, v);
@@ -30,6 +33,19 @@ int main()
 	assert(p.unsettled && fabsf(p.factor - 1.f) < .00001f);
 	p.update(2720000, false, 0, 287.26f * 288.15f * .98f, 15);
 	assert(fabsf(p.factor - .8f) < .00001f);
+
+	p.baroEpoch(2800000, 42, 1);
+	tick(2800000, 24, false, 1, 20, 15);
+	assert(p.unsettled);
+	p.baroEpoch(2860000, 42, 1);
+	tick(2860000, 24, false, 1, 20, 15);
+	assert(!p.unsettled);
+	p.baroEpoch(2880000, 42, 2);
+	tick(2880000, 24, false, 1, 20, 15);
+	assert(p.unsettled);
+	p.baroEpoch(2940000, 43, 2);
+	tick(2940000, 24, false, 1, 20, 15);
+	assert(p.unsettled);
 
 	for (unsigned scenario = 0; scenario < 6; ++scenario) {
 		kty::Oscillation track{};

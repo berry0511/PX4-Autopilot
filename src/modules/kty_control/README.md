@@ -187,7 +187,8 @@ including actuator test. Above driver idle the physical endpoint is
 KTY_MOT_FULL times the inverse of the normalized PX4 curve THR_MDL_FAC.
 For reference coefficients a,m use f=1-(1-a)m, full=m. The reference
 defaults .24/.95 are not measured motor specifications. Inspect persisted
-overrides (especially zero); configure both endpoints before startup.
+overrides before startup. Reject reversible motors and f + m < 1,
+including a persisted linear override paired with a shortened span.
 The X500 and SIH models retain their specified raw output spans.
 Physical learning uses the derivative including full travel; the zero-inertia
 reference gain is already in the compensated domain. Do not identify inertia
@@ -201,7 +202,9 @@ Battery instance 0 must be the propulsion supply. Use selected barometer
 pressure and the same device's fresh sensor temperature, not default air
 temperature. The product of available factors schedules the three axes;
 neutralize missing terms and slew changes in flight. Missing configured
-voltage or temperature/pressure suspends learning. Never feed the already
+voltage or temperature/pressure suspends learning. Device or calibration
+changes drain pending observations. A growth warning freezes residual
+learning until the next arm; it never commands an output or a mode. Never feed the already
 learned residual back as baseline. All physical parameters are reboot-only.
 
 After successful publications only, check same-axis rate and requested
