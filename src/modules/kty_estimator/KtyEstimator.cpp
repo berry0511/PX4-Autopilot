@@ -1010,7 +1010,9 @@ private:
 		// The next integrator window shares the clipped endpoint even
 		// when this sample causes a full epoch restart.
 		const bool rejected_tail = _reject_tail;
-		_reject_tail = imu.delta_angle_clipping || imu.delta_velocity_clipping;
+		const matrix::Vector3f velocity{imu.delta_velocity};
+		const bool bad_force = imu.delta_velocity_clipping || !velocity.isAllFinite();
+		_reject_tail = imu.delta_angle_clipping || bad_force;
 		_reselect = imu.gyro_device_id != _ids.gyro_device_id || imu.accel_device_id != _ids.accel_device_id;
 		const matrix::Vector3f delta{imu.delta_angle};
 		const auto received = hrt_absolute_time();
@@ -1020,7 +1022,7 @@ private:
 		    || received - imu.timestamp_sample > max_age_us || !imu.delta_angle_dt || imu.delta_angle_dt > max_age_us
 		    || !imu.delta_velocity_dt || imu.delta_velocity_dt > max_age_us
 		    || imu.delta_angle_clipping
-		    || !delta.isAllFinite() || !matrix::Vector3f{imu.delta_velocity}.isAllFinite()) {
+		    || !delta.isAllFinite()) {
 			_restart = true;
 			perf_count(_invalid);
 			return;
@@ -1028,8 +1030,6 @@ private:
 
 		const double acc_dt = imu.delta_velocity_dt * 1.e-6;
 		const double gyro_dt = imu.delta_angle_dt * 1.e-6;
-		const matrix::Vector3d acceleration = matrix::Vector3d{imu.delta_velocity[0], imu.delta_velocity[1],
-						     imu.delta_velocity[2]} / acc_dt;
 		const matrix::Vector3d gyro = matrix::Vector3d{delta(0), delta(1), delta(2)} / gyro_dt;
 
 		const bool queue_gap = sequence_gap || _imu.get_last_generation() != generation + 1u;
@@ -1037,14 +1037,28 @@ private:
 					 || imu.accel_calibration_count != _last.accel_calibration_count;
 		const bool time_gap = _last.timestamp_sample && imu.timestamp_sample - _last.timestamp_sample > 2ULL * imu.delta_angle_dt;
 
-		// Preserve gyro integration on an isolated acceleration clip only
-		// after alignment. No clipped force reaches tilt, navigation or control.
-		const bool clip = imu.delta_velocity_clipping != 0;
+		// One unusable force integral need not invalidate a continuous gyro.
+		// This is not an attitude fallback: publish nothing for either window.
+		// A second fault, invalid timing or a sensor change remains a hard fault.
 		const bool quarantine = _clip_tail;
 		_clip_tail = false;
-		if (clip) {
-			if (!_output || imu.delta_velocity_clipping != vehicle_imu_s::CLIPPING_Z
-			    || !accel_stamp || accel_stamp <= imu.delta_velocity_dt || _restart || queue_gap || calibration || time_gap || _initialization != tilt_aligned
+		if (_restart) { _clip_accel_end = 0; }
+		const bool recovering = !quarantine && _clip_accel_end != 0;
+		constexpr unsigned axes = vehicle_imu_s::CLIPPING_X | vehicle_imu_s::CLIPPING_Y | vehicle_imu_s::CLIPPING_Z;
+		if (_clip_accel_end && (queue_gap || calibration || time_gap
+					|| imu.timestamp_sample - _last.timestamp_sample != imu.delta_angle_dt
+					|| accel_stamp <= imu.delta_velocity_dt || accel_stamp - imu.delta_velocity_dt != _clip_accel_end)) {
+			_clip_accel_end = 0;
+			_restart = true;
+			perf_count(_invalid);
+			return;
+		}
+
+		if (bad_force) {
+			if (!_output || !buffered() || (imu.delta_velocity_clipping & ~axes)
+			    || !accel_stamp || accel_stamp <= imu.delta_velocity_dt
+			    || !_previous_acc_end || accel_stamp - imu.delta_velocity_dt != _previous_acc_end
+			    || _restart || queue_gap || calibration || time_gap || _initialization != tilt_aligned
 			    || imu.timestamp_sample - _last.timestamp_sample != imu.delta_angle_dt
 			    || (_last_clip && imu.timestamp_sample - _last_clip < 100000)) {
 				_restart = true;
@@ -1060,7 +1074,7 @@ private:
 
 		if (_restart || queue_gap || calibration || time_gap) {
 			_clip_tail = false;
-			_previous_acc_end = 0;
+			_previous_acc_end = _clip_accel_end = 0;
 			if (_output) { _output->clip_gyro_start = _output->clip_accel_start = 0; }
 			_queue_gap.fetch_add(queue_gap);
 			_cal_change.fetch_add(calibration && _last.timestamp_sample);
@@ -1145,7 +1159,6 @@ private:
 
 		// At this stage the acceleration frame is gyro-relative, not earth-aligned.
 		const matrix::Quatd relative{_q(0), _q(1), _q(2), _q(3)};
-		const matrix::Vector3d rotated = relative.rotateVector(acceleration);
 
 		if (!_restart) {
 #if defined(CONFIG_ARCH_BOARD_PX4_SITL)
@@ -1168,11 +1181,17 @@ private:
 
 #endif
 		// Trapezoid integration shares one boundary sample with the next window.
-		if (clip || quarantine) {
+		if (bad_force || quarantine) {
+			_clip_accel_end = accel_stamp;
+			// Keep the rate tracker on the same validated gyro as the quaternion.
+			_restart = _restart || !_gyro.update(gyro, gyro_dt, _gain);
 			_last = imu;
 			perf_count(_invalid);
 			return;
 		}
+
+		const matrix::Vector3d acceleration = matrix::Vector3d{velocity} / acc_dt;
+		const matrix::Vector3d rotated = relative.rotateVector(acceleration);
 
 		if (_initialization == 0) {
 			_acc.value = rotated;
@@ -1211,6 +1230,12 @@ private:
 					updateTilt(imu, acc_dt, acceleration);
 				}
 			}
+		}
+
+		if (recovering) {
+			// A late or unpublished first recovery must not authorize any later gap.
+			_clip_accel_end = 0;
+			if (_output) { _output->clip_gyro_start = _output->clip_accel_start = 0; }
 		}
 
 		_previous_acc_end = accel_stamp;
@@ -1875,7 +1900,7 @@ private:
 	float _p{}, _i{}, _limit{}, _gyro_limit{};
 	matrix::Vector3d _bias{}, _previous_acc{};
 	uint64_t _epoch{};
-	uint64_t _previous_acc_end{};
+	uint64_t _previous_acc_end{}, _clip_accel_end{};
 	bool _clip_tail{}, _reject_tail{};
 	uint64_t _last_clip{};
 	float _gain{}, _mag_gain{};
