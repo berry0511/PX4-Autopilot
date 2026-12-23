@@ -142,7 +142,8 @@ Check stored values before migration. Invalid lag rejects configuration.
 Three zero inertias select the reference baseline (5.5, 5.5, 1), not a
 learning disable. Both profiles use the same bounded three-axis residual
 estimator on fresh, interior, ordered allocation receipts in eligible free
-flight. Reference gain uses unit slope; changing the output curve does
+flight. Normalize integrated drive and gyro change by the same elapsed
+block duration so sampling jitter alone cannot qualify a constant input. Reference gain uses unit slope; changing the output curve does
 not add a second inverse in this path. The reference fit is a KTY extension,
 not a claim of MAX inertia identification. It requires excitation and a
 settled environment, does not inject motion, and cannot guarantee stability

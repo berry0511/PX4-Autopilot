@@ -50,7 +50,7 @@ public:
 	// Fit differences over 20 ms against integrated allocated authority;
 	// a free intercept removes steady load. No injected excitation.
 	struct Response {
-		double power{}, integral{}, start{}, sx{}, sy{}, xx{}, xy{}, yy{};
+		double power{}, integral{}, duration{}, start{}, sx{}, sy{}, xx{}, xy{}, yy{};
 		double ratio{1.}, target{1.};
 		unsigned tick{}, count{};
 
@@ -64,7 +64,8 @@ public:
 		void observe(double gyro, double drive, double alpha, double dt = 1. / Timing::control_hz)
 		{
 			constexpr unsigned block = Timing::control_hz / 50;
-			if (!std::isfinite(gyro) || !std::isfinite(drive) || !(alpha > 0. && alpha <= 1.)) {
+			if (!std::isfinite(gyro) || !std::isfinite(drive)
+			    || !(dt > 0. && std::isfinite(dt)) || !(alpha > 0. && alpha <= 1.)) {
 				freeze();
 				return;
 			}
@@ -77,15 +78,21 @@ public:
 			}
 
 			integral += power * dt;
+			duration += dt;
 			if (tick < 2 * block) { return; }
 
-			const double change = gyro - start;
-			sx += integral;
+			// A constant drive and disturbance must not look correlated
+			// merely because the gyro intervals vary. Express both
+			// increments per nominal 20 ms for the excitation threshold.
+			const double scale = .02 / duration;
+			const double input = integral * scale;
+			const double change = (gyro - start) * scale;
+			sx += input;
 			sy += change;
-			xx += integral * integral;
-			xy += integral * change;
+			xx += input * input;
+			xy += input * change;
 			yy += change * change;
-			integral = 0.;
+			duration = integral = 0.;
 			start = gyro;
 			tick = block;
 			if (++count < 25) { return; }

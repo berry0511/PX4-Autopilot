@@ -43,6 +43,43 @@ int main()
 	}
 	puts("PASS reference: roll/pitch/vertical share motor lag, yaw retains one tick");
 
+	// Compare height inversion on both sides of an XY assistance change.
+	for (double lag : {.04, .07}) {
+		Loop control;
+		Dynamics cfg{};
+		cfg.tau = lag;
+		control.setDynamics(cfg);
+		assert(control.reset(true, true));
+		Loop::Sample s{};
+		s.cosine = 1.;
+		s.applied.collective = 40.;
+		Loop::AngleTarget goal{};
+		goal.gain_scale = 1.;
+		Loop::Trace tr{};
+		kty::HeightControl ref{}, other{};
+		kty::HeightControl::Input h{};
+		kty::HorizontalControl::Input xy{};
+		h.command = kty::HeightControl::Command::Velocity;
+		h.goal = 30.;
+		bool different[2]{};
+		for (unsigned i = 0; i < 100; ++i) {
+			const bool position = i >= 50;
+			if (i == 50) { control.assist(true, true, 0., 0., {}); }
+			s.airborne = i >= 2;
+			for (unsigned k = 0; k < Time::control_divisor; ++k) {
+				s.time_us += Time::period_us;
+				assert(control.stepAngles(s, goal, tr, &h, position ? &xy : nullptr));
+			}
+			kty::HeightControl::Output expected{}, wrong{};
+			assert(ref.advance(h, tr.vertical, 1., s.airborne, 40., lag, expected));
+			assert(other.advance(h, tr.vertical, 1., s.airborne, 40., .07, wrong));
+			assert(fabs(tr.height.throttle - expected.throttle) < 1.e-9);
+			different[position] |= fabs(wrong.throttle - expected.throttle) > 1.e-5;
+		}
+		assert(lag > .06 || (different[0] && different[1]));
+	}
+	puts("PASS height inverse uses selected lag before and after XY assistance");
+
 	using Modes = kty::PilotModes;
 	kty::HorizontalControl::Input stick{};
 	Modes::velocityIntent(stick, M_PI_2, Modes::stick(.29), 0.);
@@ -132,6 +169,29 @@ int main()
 		fit.observe(gyro, NAN, 1.);
 		assert(!fit.count && !fit.tick && fabs(fit.ratio - prior) < 1.e-9);
 	}
+
+	// Alternating 18/22 ms blocks must not turn a steady disturbance
+	// into apparent excitation. Real changes must still identify gain.
+	for (bool varying : {false, true}) {
+		Loop::Response fit{};
+		double rate{};
+		constexpr unsigned block = Time::control_hz / 50;
+		for (unsigned k = 0; k < 6 * Time::control_hz; ++k) {
+			const double dt = (k / block % 2 ? .018 : .022) / block;
+			const double drive = varying ? sin(17. * k / Time::control_hz) : 1.5;
+			rate += (drive * (varying ? 1.15 : 1.) + .45) * dt;
+			fit.observe(rate, drive, 1., dt);
+		}
+		assert(fabs(fit.ratio - (varying ? 1.15 : 1.)) < .002);
+		const double held = fit.ratio;
+		fit.observe(rate, 1., 1., 0.);
+		assert(!fit.tick && !fit.count && !fit.duration && fit.target == held);
+		for (unsigned k = 0; k < Time::control_hz; ++k) {
+			fit.observe(rate + 10., 0., 1.);
+			assert(fit.ratio == held);
+		}
+	}
+	puts("PASS jitter: constant input rejected, coherent drive learned, gap holds non-unit ratio");
 
 	Loop loop;
 	loop.setDynamics(model);

@@ -10,7 +10,7 @@ using L = kty::QuadRateLoop;
 using C = kty::ObserverClock;
 using T = kty::Timing;
 static void run(int delay, int phase, bool loss, bool drive, bool schedule = false,
-		int axis = 0, bool reference = false, bool blocked = false)
+		int axis = 0, bool reference = false, bool blocked = false, bool interrupt = false)
 {
 	constexpr uint64_t b = 1000000;
 	L loop;
@@ -30,6 +30,7 @@ static void run(int delay, int phase, bool loss, bool drive, bool schedule = fal
 	double rate = 0., power = 0., ratio = 1.;
 
 	bool pause = false;
+	double held{};
 	for (uint64_t t = b + phase; t < b + phase + 6000000; t += C::period) {
 		assert(c.due(t));
 		while (true) {
@@ -60,7 +61,8 @@ static void run(int delay, int phase, bool loss, bool drive, bool schedule = fal
 		L::Sample s{};
 		s.time_us = t;
 		s.cosine = 1.;
-		s.environment_unsettled = blocked;
+		const uint64_t elapsed = t - b;
+		s.environment_unsettled = blocked || (interrupt && elapsed >= 3000000 && elapsed < 4000000);
 		s.airborne = s.free_flight = true;
 		s.measurement = b + (n - 1) * (T::observer_hz == 800 ? 1498 : 4000);
 		s.accel_end = prev;
@@ -75,7 +77,7 @@ static void run(int delay, int phase, bool loss, bool drive, bool schedule = fal
 			double dt = observed ? (s.measurement - gyro) * 1e-6 : T::control_dt;
 			if (dt > 0 && dt < .012) {
 				power += (-expm1(-dt / cfg.tau)) * (effective.environment * effective.realized(axis) * cfg.gain(axis) - power);
-				rate += power * dt * 1.15;
+				rate += power * dt * (interrupt && elapsed >= 3000000 ? .85 : 1.15);
 			}
 			observed = effective.sample;
 			gyro = s.measurement;
@@ -87,6 +89,10 @@ static void run(int delay, int phase, bool loss, bool drive, bool schedule = fal
 		assert(loop.step(s, target, out));
 		if (out.allocation_time == t) {
 			ratio = out.response(axis);
+			if (interrupt && elapsed >= 3000000 && elapsed < 4450000) {
+				if (held == 0.) { held = ratio; }
+				assert(held > 1.08 && fabs(held - ratio) < 1.e-9);
+			}
 			for (int i = 0; i < 3; ++i) {
 				if (i != axis) { assert(fabs(out.response(i) - 1.) < 1.e-9); }
 			}
@@ -102,7 +108,9 @@ static void run(int delay, int phase, bool loss, bool drive, bool schedule = fal
 			sent = c.evidence();
 		}
 	}
-	if (loss || !drive || blocked)
+	if (interrupt)
+		assert(held > 1.08 && ratio > .85 && ratio < .97);
+	else if (loss || !drive || blocked)
 		assert(fabs(ratio - 1.) < 1e-8);
 	else
 		assert(ratio > 1.1 && ratio < 1.2);
@@ -129,6 +137,7 @@ int main()
 		run(300, 100, true, true, false, i, true);
 		run(300, 100, false, false, false, i, true);
 		run(300, 100, false, true, false, i, true, true);
+		run(300, 100, false, true, false, i, true, false, true);
 	}
 	puts("PASS reference: independent axes, stamped environment, loss, excitation, freeze and reset");
 	printf("PASS %u Hz: %u synthetic phase/delay combinations, absent and unexcited feedback\n", T::observer_hz,
