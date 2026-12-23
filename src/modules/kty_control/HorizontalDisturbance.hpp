@@ -28,7 +28,10 @@ public:
 
 		if (tick == _last) { return {_residual.value(0), _residual.value(1)}; }
 
-		if (!_last || tick < _last || tick - _last >= 2 * Timing::period_us) {
+		const bool continuous = _last && tick > _last && tick - _last < 2 * Timing::period_us;
+		const double dt = continuous ? (tick - _last) * 1.e-6 : 1. / Timing::observer_hz;
+
+		if (!continuous) {
 			_direction.reset(direction);
 			_residual = {};
 		}
@@ -38,7 +41,7 @@ public:
 		const double scale = force(2) / fmax(.3, u(2));
 		const matrix::Vector3d external{force(0) - scale * u(0), force(1) - scale * u(1), 0.};
 
-		if (!_residual.update(external, 1. / Timing::observer_hz, 2.)) {
+		if (!_residual.update(external, dt, 2.)) {
 			reset();
 			return {};
 		}

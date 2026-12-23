@@ -190,12 +190,14 @@ for motor in 1 2 3 4; do
 done
 # An external world may be using Harmonic's default NED magnetic field.
 # The KTY bridge requires a fresh world using our ENU plugin contract.
-if [ -n "${PX4_GZ_STANDALONE}" ] || gz topic -l | grep -q '^/world/.*/clock$'; then
+if [ -n "${PX4_GZ_STANDALONE}" ]; then
 	echo "ERROR [kty] start in a fresh Gazebo partition with the KTY server config"
 	exit 1
 fi
 dataman start
+kty_require_enu_mag=1
 . px4-rc.gzsim
+unset kty_require_enu_mag
 
 load_mon start
 

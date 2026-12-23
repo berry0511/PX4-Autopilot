@@ -1007,12 +1007,16 @@ private:
 			return;
 		}
 
+		// The next integrator window shares the clipped endpoint even
+		// when this sample causes a full epoch restart.
+		const bool rejected_tail = _reject_tail;
+		_reject_tail = imu.delta_angle_clipping || imu.delta_velocity_clipping;
 		_reselect = imu.gyro_device_id != _ids.gyro_device_id || imu.accel_device_id != _ids.accel_device_id;
 		const matrix::Vector3f delta{imu.delta_angle};
 		const auto received = hrt_absolute_time();
 		constexpr uint32_t max_age_us = 100000; // Input diagnostics only.
 
-		if (_reselect || imu.timestamp_sample <= _last.timestamp_sample || imu.timestamp_sample > received
+		if (rejected_tail || _reselect || imu.timestamp_sample <= _last.timestamp_sample || imu.timestamp_sample > received
 		    || received - imu.timestamp_sample > max_age_us || !imu.delta_angle_dt || imu.delta_angle_dt > max_age_us
 		    || !imu.delta_velocity_dt || imu.delta_velocity_dt > max_age_us
 		    || imu.delta_angle_clipping
@@ -1047,6 +1051,7 @@ private:
 				perf_count(_invalid);
 				return;
 			}
+			_reject_tail = false;
 			_clip_tail = true;
 			_last_clip = imu.timestamp_sample;
 			_output->clip_gyro_start = _last.timestamp_sample;
@@ -1055,6 +1060,7 @@ private:
 
 		if (_restart || queue_gap || calibration || time_gap) {
 			_clip_tail = false;
+			_previous_acc_end = 0;
 			if (_output) { _output->clip_gyro_start = _output->clip_accel_start = 0; }
 			_queue_gap.fetch_add(queue_gap);
 			_cal_change.fetch_add(calibration && _last.timestamp_sample);
@@ -1192,8 +1198,9 @@ private:
 
 			if (!_restart && _initialization == tilt_aligned) {
 				// AccVel tracks the derivative of specific force, not vehicle velocity.
-				const double span = _output && _output->clip_accel_start && accel_stamp > _output->clip_accel_start
-						    ? (accel_stamp - _output->clip_accel_start) * 1.e-6 : acc_dt;
+				// Acceleration history advances even when public output is skipped.
+				const double span = _previous_acc_end && accel_stamp > _previous_acc_end
+						    ? (accel_stamp - _previous_acc_end) * 1.e-6 : acc_dt;
 				_restart = !_acc_change.update((rotated - _previous_acc) / span, acc_dt, _gain);
 
 				if (!_restart) {
@@ -1206,6 +1213,7 @@ private:
 			}
 		}
 
+		_previous_acc_end = accel_stamp;
 		_previous_acc = rotated;
 		_last = imu;
 		perf_count(_restart ? _invalid : _accepted);
@@ -1867,7 +1875,8 @@ private:
 	float _p{}, _i{}, _limit{}, _gyro_limit{};
 	matrix::Vector3d _bias{}, _previous_acc{};
 	uint64_t _epoch{};
-	bool _clip_tail{};
+	uint64_t _previous_acc_end{};
+	bool _clip_tail{}, _reject_tail{};
 	uint64_t _last_clip{};
 	float _gain{}, _mag_gain{};
 	kty::MagneticInputs _fields{};
