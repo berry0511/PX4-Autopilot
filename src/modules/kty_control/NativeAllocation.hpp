@@ -27,17 +27,17 @@ public:
 			double scale{1.};
 			matrix::Vector3d response{1., 1., 1.};
 			uint64_t tick{}; // model phase, not the actuator sample ID
-			uint64_t published{};
+			uint64_t published{}, previous{};
 		};
 		TimestampedRingBuffer<Stamp, 4> sent;
-		uint64_t received{}, tick{}, published{};
+		uint64_t received{}, tick{}, published{}, previous{};
 		double scale{};
 		matrix::Vector3d response{1., 1., 1.};
 
 		void reset()
 		{
 			sent.reset();
-			received = tick = published = 0;
+			received = tick = published = previous = 0;
 			scale = 0.;
 			response = {1., 1., 1.};
 		}
@@ -53,6 +53,7 @@ public:
 					received = stamp;
 					tick = sent[idx].tick;
 					published = sent[idx].published;
+					previous = sent[idx].previous;
 					scale = sent[idx].scale;
 					response = sent[idx].response;
 					return true;
@@ -159,7 +160,8 @@ public:
 		// The torque publication schedules the allocator.
 		if (!_thrust.publish(thrust) || !_torque.publish(torque)) { return false; }
 
-		_window.sent.push({sample, trace.scale, trace.response, trace.allocation_time, now});
+		const uint64_t previous = _window.sent.empty() ? 0 : _window.sent[_window.sent.get_newest_index()].tick;
+		_window.sent.push({sample, trace.scale, trace.response, trace.allocation_time, now, previous});
 		return true;
 	}
 
@@ -200,6 +202,7 @@ public:
 	void feedback(QuadRateLoop::Sample &sample, uint64_t now)
 	{
 		sample.dynamics = _model;
+		sample.learning = nullptr;
 
 		actuator_motors_s motors{};
 
@@ -226,6 +229,7 @@ public:
 			_applied.response = _window.response;
 			_applied.interior = interior;
 			_applied.sample = _window.tick;
+			_applied.previous = _window.previous;
 			_applied.completed = motors.timestamp >= _window.published && motors.timestamp <= now ? motors.timestamp : 0;
 			_age = now - motors.timestamp_sample;
 			_first_read = now;
@@ -249,6 +253,13 @@ public:
 		// complete ordered stream. Never extend a hold on duplicate receipt.
 		constexpr uint64_t tick = Timing::period_us;
 		constexpr uint64_t span = tick * Timing::control_divisor;
+		// Learning may pair a timely result with a later gyro observation.
+		// No relaxation of the drive/ESO/flight detection horizon below.
+		if (_applied.sample && _window.published && _applied.completed >= _window.published
+		    && _applied.completed - _window.published <= 2 * tick && sample.time_us > _applied.sample
+		    && sample.time_us - _applied.sample <= 2 * span) {
+			sample.learning = &_applied;
+		}
 		if (!_window.sent.empty() && (!_held_age || !_window.published || _first_read < _window.published
 		    || _first_read - _window.published > 2 * tick || now < _first_read || now - _first_read >= span
 		    || !_applied.sample || _applied.sample >= sample.time_us || sample.time_us - _applied.sample > span + tick)) {

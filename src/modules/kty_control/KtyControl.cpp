@@ -44,7 +44,12 @@ public:
 		desc.task_id = task_id_is_work_queue;
 
 		p->_flight_state.advertise();
-		if (!p->_armed.registerCallback()) {
+		if (!p->_armed.registerCallback()
+#ifdef CONFIG_ARCH_BOARD_PX4_SITL
+		    || !p->_history.registerCallback()
+#endif
+		   ) {
+			p->_armed.unregisterCallback();
 			desc.object.store(nullptr);
 			desc.task_id = -1;
 			delete p;
@@ -341,6 +346,9 @@ private:
 	{
 		if (should_exit()) {
 			_armed.unregisterCallback();
+#ifdef CONFIG_ARCH_BOARD_PX4_SITL
+			_history.unregisterCallback();
+#endif
 			stop(hrt_absolute_time());
 			ScheduleClear();
 			exit_and_cleanup(desc);
@@ -385,7 +393,14 @@ private:
 
 		// An arming callback can revoke immediately, but cannot advance the oscillator.
 		const auto wake = hrt_absolute_time();
-		if (_clock.due(wake)) {
+		// In Gazebo lockstep a sensor delivery is the native 4 ms clock
+		// edge. Do not consume it on a pre-sensor timer/arming wake.
+#ifdef CONFIG_ARCH_BOARD_PX4_SITL
+		const bool edge = _history.updated();
+#else
+		constexpr bool edge = true;
+#endif
+		if (edge && _clock.due(wake)) {
 			if (_clock.missed()) { ++_missed; }
 			bool gap = false;
 			const unsigned code = periodic(gap);
@@ -509,7 +524,12 @@ private:
 		}
 
 		disarmedOutput(hrt_absolute_time());
+#ifdef CONFIG_ARCH_BOARD_PX4_SITL
+		// Retain an independent wake for clear-only and disarmed duties.
+		uint64_t next = wake + kty::ObserverClock::period;
+#else
 		uint64_t next = _clock.next();
+#endif
 		if (_skipped_once && _sent + kty::ObserverClock::progress_limit < next) {
 			next = _sent + kty::ObserverClock::progress_limit;
 		}
@@ -534,7 +554,7 @@ private:
 
 		const auto read = hrt_absolute_time();
 		if (_clock.missed() || (_last_step && _clock.tick() != _last_step + kty::Timing::period_us)) {
-			_modes.reanchor(_driving ? _sent_throttle : 0.);
+			_modes.reanchor(_driving ? _sent_throttle : 0., _driving && !_clock.missed());
 			_trace.allocation_time = 0;
 			_last_step = 0;
 		}
@@ -759,7 +779,8 @@ private:
 		s.up_acceleration = double(_h.up_acceleration) * 100.;
 		vehicle_land_detected_s land{};
 		s.measurement = _h.imu.timestamp_sample;
-		s.free_flight = _land.copy(&land) && freeToLearn(land, hrt_absolute_time());
+		s.accel_end = _h.accel_end;
+		s.free_flight = !_queued && !_h.historical && _land.copy(&land) && freeToLearn(land, hrt_absolute_time());
 		_native.feedback(s, entered);
 		if (!_modes.step(_mode, pilot, nav, s, yaw, _trace, _position_entry, _guidance, double(_height) * 100., _finish_takeoff)) { return false; }
 
@@ -816,7 +837,11 @@ private:
 	uint32_t _generation{};
 	uint8_t _gc{}, _ac{};
 	px4::atomic<unsigned> _rejected{0}, _timing{0};
+#ifdef CONFIG_ARCH_BOARD_PX4_SITL
+	uORB::SubscriptionCallbackWorkItem _history{this, ORB_ID(kty_control_history)};
+#else
 	uORB::Subscription _history{ORB_ID(kty_control_history)};
+#endif
 	uORB::Subscription _vehicle{ORB_ID(vehicle_status)};
 	uORB::Subscription _manual{ORB_ID(manual_control_setpoint)};
 	uORB::Publication<debug_array_s> _debug{ORB_ID(debug_array)};

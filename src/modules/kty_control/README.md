@@ -8,7 +8,7 @@ land detector and PX4 control allocator have started.
 All four targets build KtyControl.cpp. The estimator supplies KtyControlHistory;
 only the last current tuple may actuate. PilotModes selects guidance from
 Commander (Stabilized, Altitude, Position, Takeoff, Hold or Land), never from
-the build label. Both pilot and automatic commands share ImuGrid,
+the build label. Both pilot and automatic commands share ObserverClock,
 one QuadRateLoop, MAX state reporting and NativeAllocation. Do not use an
 automatic-only flight to qualify the manual input path.
 H743-v2 uses the receiver and Commander.
@@ -41,7 +41,9 @@ PX4 control_allocator alone generates actuator_motors. The stock mixer, DShot
 and Gazebo ESC retain PX4 arming, test, idle, timeout and failsafe behavior.
 A zero setpoint is not disarming. Do not assume loss of a setpoint stops
 motors. PX4 absolute HRT deadlines drive INS2, independently
-of IMU callbacks. The estimator publishes calibrated interval means (FRD
+of IMU callbacks on hardware. Gazebo instead supplies the native 4 ms
+lockstep clock via snapshot arrival; a timer alone cannot consume a virtual
+sensor step. The estimator publishes calibrated interval means (FRD
 angular velocity and gravity-compensated up acceleration) with both source
 endpoints and the attitude/nav epoch. Drain the history queue to check
 continuity, use only the newest snapshot, never integrate a delta twice.
@@ -50,7 +52,10 @@ is the only wire ID, must advance, and must remain within two observer
 periods at final submission. Model ticks never refresh it. Match allocator
 feedback by wire ID and map to the recorded divider tick. Response fitting
 consumes at most one causal gyro endpoint per allocated step. A cached
-reading alone is not an additional learning event.
+reading alone is not an additional learning event. A single pending reply
+may wait up to two control periods for a later gyro endpoint, without
+extending drive prediction. A missing allocation breaks adjacency. Vertical
+gain updates require a new acceleration endpoint after the preceding drive.
 Skip missed deadlines; do not catch up. Reanchor after a skipped step
 without banking a command. While processing input, three control periods
 plus the age limit without publication revoke via the timing fault path.

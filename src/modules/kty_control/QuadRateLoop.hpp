@@ -110,6 +110,7 @@ public:
 		matrix::Vector3d realized{};
 		double collective{};
 		uint64_t sample{};
+		uint64_t previous{}; // preceding successfully published model step
 		uint64_t completed{}; // actual allocator publication, not an ESC measurement
 		double scale{};
 		matrix::Vector3d response{1., 1., 1.};
@@ -118,8 +119,10 @@ public:
 
 	struct Sample {
 		Applied applied{};
+		const Applied *learning{}; // valid only for this step; never drives prediction
 		Dynamics dynamics{};
 		uint64_t time_us{}; // periodic model tick
+		uint64_t accel_end{};
 		uint64_t measurement{}; // real gyro endpoint; zero in synchronous unit models
 		matrix::Vector3d gyro{};
 		matrix::Quatd tilt{}; // yaw removed, forward rotation for acceleration filtering
@@ -208,10 +211,14 @@ public:
 		_delay.zero();
 		_filtered.zero();
 		_command = {};
+		_last_accel = _drive_completion = 0;
 		_last = 0;
 		_scale = _model.slope(.5);
 		_operating_point = .5;
 		_fit_sample = _fit_gyro = 0;
+#ifdef KTY_PX4_ALLOCATION
+		_pending_fit = {};
+#endif
 		for (auto &fit : _response) { fit = {}; }
 		_hover = 0.;
 		_phase = 0;
@@ -252,11 +259,19 @@ public:
 		_command.throttle = published;
 	}
 
-	void reanchor(double published = 0.)
+	void reanchor(double published = 0., bool cache_pause = false)
 	{
 		_last = 0;
-		_phase = 0;
-		discardCommand();
+		_drive_completion = 0;
+		if (!cache_pause) {
+			_phase = 0;
+			discardCommand();
+		} else {
+			// No new gyro available for a scheduled read. Preserve divider and
+			// fit only provisionally: require adjacent real replies on resume.
+			_command = {};
+			_held = {};
+		}
 		_command.throttle = published;
 	}
 
@@ -304,6 +319,9 @@ private:
 	void freezeFit()
 	{
 		_fit_sample = _fit_gyro = 0;
+#ifdef KTY_PX4_ALLOCATION
+		_pending_fit = {};
+#endif
 		for (auto &fit : _response) { fit.freeze(); }
 	}
 
@@ -368,7 +386,12 @@ private:
 			acceleration(i) = frame.axes[i].acceleration;
 		}
 
-		if (!_vertical.correct(s.up_acceleration, frame.vertical, !missing)) {
+		// Correct the gain only against the drive predicted on the PREVIOUS
+		// tick. Current actuator feedback is consumed by phase two below.
+		const bool new_accel = s.accel_end > _last_accel;
+		const bool causal_drive = new_accel && _drive_completion && _drive_completion < s.accel_end;
+		if (new_accel) { _last_accel = s.accel_end; }
+		if (!_vertical.correct(s.up_acceleration, frame.vertical, !missing && (!s.measurement || causal_drive))) {
 			return invalidate();
 		}
 
@@ -378,29 +401,44 @@ private:
 #ifdef KTY_PX4_ALLOCATION
 		constexpr uint64_t control_period = Timing::period_us * Timing::control_divisor;
 		const auto gyro_time = s.measurement ? s.measurement : s.time_us;
-		const bool causal = !s.measurement || (_held.completed && _held.completed < gyro_time);
-		if (_model.physical && airborne && s.free_flight && !s.stopped && !missing
-		    && _held.interior && _held.collective > 0. && _held.collective <= 100.
-		    && _held.sample && s.time_us > _held.sample && s.time_us - _held.sample <= control_period + Timing::period_us
-		    && s.cosine > .9 && frame.vertical.hover > 10. && frame.vertical.hover < 95.) {
-			// A repeated read is neither another measurement nor a validity loss.
-			// Wait for the first causal gyro observation for this allocated command.
-			if (causal && !s.observer_only && gyro_time > _fit_gyro && _held.sample != _fit_sample) {
-				if (_held.sample != _fit_sample + control_period ||
-				    (_fit_gyro && gyro_time - _fit_gyro > 2 * control_period)) { freezeFit(); }
+		const bool can_learn = _model.physical && airborne && s.free_flight && !s.stopped
+				       && s.cosine > .9 && frame.vertical.hover > 10. && frame.vertical.hover < 95.;
+		const auto &reply = s.learning ? *s.learning : _held;
+		const bool receipt = (s.learning || !missing) && reply.interior && reply.collective > 0. && reply.collective <= 100.
+				     && reply.sample && s.time_us > reply.sample
+				     && s.time_us - reply.sample <= 2 * control_period
+				     && (!s.measurement || reply.completed);
+		if (!can_learn || ((s.learning || !missing) && !receipt)) {
+			freezeFit();
+		} else {
+			// A real reply can precede the first gyro measurement reflecting it.
+			// Retain one bounded learning pair only. This is NOT a drive prediction.
+			if (_pending_fit.sample && s.time_us - _pending_fit.sample > 2 * control_period) { freezeFit(); }
+			if (!_pending_fit.sample && receipt && reply.sample != _fit_sample) { _pending_fit = reply; }
+			if (_pending_fit.sample && gyro_time > _fit_gyro
+			    && (!s.measurement || _pending_fit.completed < gyro_time)) {
+				const Applied data = _pending_fit;
+				_pending_fit = {};
+				// A skipped timer slot isn't a dropped allocation. A missing
+				// reply, reversed ID or excessive elapsed time breaks the fit.
+				const bool adjacent = s.measurement ? data.previous == _fit_sample :
+						      data.sample == _fit_sample + control_period;
+				if (!adjacent || data.sample <= _fit_sample ||
+				    (_fit_gyro && gyro_time - _fit_gyro > 3 * control_period)) { freezeFit(); }
 				const double dt = _fit_gyro ? double(gyro_time - _fit_gyro) * 1.e-6 : Timing::control_dt;
-				_fit_sample = _held.sample;
+				_fit_sample = data.sample;
 				_fit_gyro = gyro_time;
 				_operating_point += dt * (frame.vertical.hover * .01 - _operating_point);
-				const double slope = _model.slope(_held.collective * .01);
+				const double slope = _model.slope(data.collective * .01);
 				const double alpha = -expm1(-dt / _model.tau);
 				for (int i = 0; i < 3; ++i) {
-					_response[i].observe(s.gyro(i), _held.realized(i) * _model.gain(i) * slope, alpha, dt);
+					_response[i].observe(s.gyro(i), data.realized(i) * _model.gain(i) * slope, alpha, dt);
 				}
 			}
-		} else if (!missing || !airborne || !s.free_flight || s.stopped
-			   || s.time_us >= _fit_sample + 2 * control_period) {
-			freezeFit();
+			if (receipt && reply.sample > _fit_sample && !_pending_fit.sample) { _pending_fit = reply; }
+			if (!receipt && missing && _fit_sample && s.time_us - _fit_sample >= 3 * control_period + Timing::period_us) {
+				freezeFit();
+			}
 		}
 
 #endif
@@ -505,6 +543,9 @@ private:
 			}
 		}
 
+#ifdef KTY_PX4_ALLOCATION
+		_drive_completion = missing ? 0 : _held.completed;
+#endif
 		if (!_vertical.feedback(_held.collective, s.cosine, !missing)) {
 			return invalidate();
 		}
@@ -566,7 +607,7 @@ private:
 	AngleTracker _tracker{};
 	AngleTracker::Output _tracking{};
 	Response _response[3]{};
-	uint64_t _fit_sample{}, _fit_gyro{};
+	uint64_t _fit_sample{}, _fit_gyro{}, _last_accel{}, _drive_completion{};
 	Dynamics _model{};
 	double _operating_point{.5};
 	bool _angle_mode{};
@@ -575,7 +616,7 @@ private:
 	RateObserver _axes[3]{};
 	VerticalObserver _vertical{};
 #ifdef KTY_PX4_ALLOCATION
-	Applied _held{};
+	Applied _held{}, _pending_fit{};
 #else
 	QuadAllocation _held{};
 #endif
