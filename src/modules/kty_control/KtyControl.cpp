@@ -243,6 +243,7 @@ private:
 		_wind.reset();
 		_hole_pending = false;
 		_resume_sample = 0;
+		_resume_retried = false;
 		_driving = false;
 		_ramp_sequence = false;
 		_skipped_once = false;
@@ -383,6 +384,7 @@ private:
 
 		_hole_pending = false;
 		_resume_sample = 0;
+		_resume_retried = false;
 		_stall_reported = false;
 		_sent = sample;
 		_sent_throttle = _trace.throttle;
@@ -693,6 +695,7 @@ private:
 	{
 		_advanced = false;
 		bool fresh = false;
+		const bool retry = _resume_sample != 0;
 		const bool can_resync = _driving && !_resume_sample && _modes.airborne();
 		bool resync = can_resync && _stall_reported;
 		// Drain a bounded queue to validate each transition; only the newest
@@ -705,12 +708,25 @@ private:
 			_have_generation = true;
 			peak(_batch_peak, i + 1);
 			const auto now = hrt_absolute_time();
+			// An observer-only reacquisition (arrival during evaluation or
+			// exhausted compute margin) may try the next continuous tail
+			// once. No replay, no reset of the old publication deadline.
+			if (!i && retry) {
+				if (_resume_retried || skipped || _resume_sample != _clock.evidence()
+				    || _resume_sample <= _sent || now < _resume_sample
+				    || now - _resume_sample > kty::ObserverClock::max_age + kty::Timing::period_us) {
+					return 8;
+				}
+				_resume_sample = 0;
+				_resume_retried = true;
+				resync = true;
+			}
 			// At 800 Hz a four-entry queue can overflow before the deadline.
 			if (!i && skipped && can_resync) { resync = true; }
 			if (resync) {
 				// Overflow returns the oldest retained tuple first. Check the
 				// entire retained tail, but never integrate or actuate it.
-				if (i == 0) { _clock.invalidate(); }
+				if (!i && !retry) { _clock.invalidate(); }
 				const auto &imu = _h.imu;
 				if ((i && skipped) || _h.epoch != _epoch || imu.gyro_device_id != _gyro
 				    || imu.accel_device_id != _accel || imu.gyro_calibration_count != _gc
@@ -735,6 +751,7 @@ private:
 		}
 
 		const auto read = hrt_absolute_time();
+		if (retry && !fresh) { return 0; }
 		if (resync && fresh) {
 			if (!reacquire(read)) { return 8; }
 			if (gap) { ++_queue_gaps; }
@@ -754,7 +771,10 @@ private:
 			if (fresh) { ++_aged; }
 			return 0;
 		}
-		_queued = _history.updated();
+		// reacquire() already established the empty-tail boundary.
+		// Later arrivals belong to the next slot. Age and ownership are
+		// still checked below and again before physical publication.
+		_queued = !resync && _history.updated();
 		_read_delay = read - _h.timestamp;
 		peak(_read_peak, _read_delay);
 		if (!fresh) { ++_holds; }
@@ -1040,7 +1060,7 @@ private:
 	bool _driving{};
 	kty::ObserverClock _clock{};
 	uint64_t _last_step{}, _epoch{}, _attempt{};
-	bool _advanced{}, _hole_pending{}, _stall_reported{};
+	bool _advanced{}, _hole_pending{}, _stall_reported{}, _resume_retried{};
 	uint32_t _holds{}, _missed{}, _aged{};
 	uint64_t _position_entry{};
 	bool _active{}, _have_generation{};
