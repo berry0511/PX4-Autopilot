@@ -108,6 +108,13 @@ public:
 		}
 
 		for (int i = 0; i < num_values; ++i) {
+#if defined(CONFIG_MODULES_KTY_CONTROL)
+			// Reject a mismatched allocator/test profile even on a partial restart.
+			if (reversible & (1u << i)) {
+				values[i] = NAN;
+				continue;
+			}
+#endif
 			if ((reversible & (1u << i)) == 0) {
 				if (values[i] < -FLT_EPSILON) {
 					values[i] = NAN;
@@ -121,7 +128,11 @@ public:
 		}
 	}
 
+#if defined(CONFIG_MODULES_KTY_CONTROL)
+	bool reversible(OutputFunction) const override { return false; }
+#else
 	bool reversible(OutputFunction func) const override { return _data.reversible_flags & (1u << ((int)func - (int)OutputFunction::Motor1)); }
+#endif
 
 private:
 	uORB::SubscriptionCallbackWorkItem _topic;

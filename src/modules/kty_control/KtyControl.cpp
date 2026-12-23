@@ -54,8 +54,13 @@ public:
 				auto &control = *static_cast<KtyControl *>(arg);
 				control._configured = control._native.configure();
 			}, p);
-			init.ScheduleNow();
-			init.wait();
+			// Both attachments are immutable until this startup block exits.
+			if (p->hasWorkQueue() && init.hasWorkQueue()) {
+				init.ScheduleNow();
+				init.wait();
+			} else {
+				PX4_ERR("INS2 initialization unavailable");
+			}
 		}
 
 		if (!p->_configured) {
