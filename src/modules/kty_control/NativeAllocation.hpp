@@ -296,7 +296,7 @@ private:
 		const auto &p = _parameters;
 		_model = {};
 		if (!(p[6] >= 0.f && p[6] <= 1.f && p[7] >= .6f && p[7] <= 1.f
-		      && (p[8] == 0.f || (p[8] > 7.f && p[8] <= 100.f)))) { return false; }
+		      && (fabsf(p[8]) <= 0.f || (p[8] > 7.f && p[8] <= 100.f)))) { return false; }
 
 		if (fabsf(p[0]) + fabsf(p[1]) + fabsf(p[2]) <= 0.f) { return true; }
 

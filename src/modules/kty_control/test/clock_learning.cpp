@@ -9,7 +9,7 @@
 using L = kty::QuadRateLoop;
 using C = kty::ObserverClock;
 using T = kty::Timing;
-static void run(int delay, int phase, bool loss, bool drive)
+static void run(int delay, int phase, bool loss, bool drive, bool schedule = false)
 {
 	constexpr uint64_t b = 1000000;
 	L loop;
@@ -72,7 +72,7 @@ static void run(int delay, int phase, bool loss, bool drive)
 		if (effective.sample && effective.completed < s.measurement && effective.sample > observed) {
 			double dt = observed ? (s.measurement - gyro) * 1e-6 : T::control_dt;
 			if (dt > 0 && dt < .012) {
-				power += (-expm1(-dt / cfg.tau)) * (effective.realized(0) - power);
+				power += (-expm1(-dt / cfg.tau)) * (effective.environment * effective.realized(0) - power);
 				rate += power * dt * 1.15;
 			}
 			observed = effective.sample;
@@ -80,10 +80,14 @@ static void run(int delay, int phase, bool loss, bool drive)
 		}
 		s.gyro(0) = rate;
 
+		// Rapidly change the environment across the feedback delay.
+		target.gain_scale = schedule ? ((n % 2) ? 1.55 : 1.25) : 1.;
 		assert(loop.step(s, target, out));
 		if (out.allocation_time == t) {
 			ratio = out.response(0);
 			earlier = last;
+			assert(fabs(out.environment - target.gain_scale) < 1.e-9);
+			last.environment = out.environment;
 			last.previous = last.sample;
 			last.sample = t;
 			last.completed = t + 250;
@@ -103,6 +107,7 @@ int main()
 	for (int delay : {300, 800, 950})
 		for (int p = 0; p < int(C::period); p += 50)
 			run(delay, p, false, true);
+	run(300, 100, false, true, true);
 	run(300, 100, true, true);
 	run(300, 100, false, false);
 	printf("PASS %u Hz: %u synthetic phase/delay combinations, absent and unexcited feedback\n", T::observer_hz,
