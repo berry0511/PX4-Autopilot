@@ -1,6 +1,7 @@
 #include <lib/kty/Timing.hpp>
 #include "PilotModes.hpp"
 #include "PowerSchedule.hpp"
+#include "HorizontalDisturbance.hpp"
 #include "Oscillation.hpp"
 #include <systemlib/mavlink_log.h>
 #include <px4_platform_common/px4_work_queue/WorkItemSingleShot.hpp>
@@ -239,6 +240,8 @@ private:
 			reportFlight(now, 0);
 		}
 
+		_wind.reset();
+		_hole_pending = false;
 		_driving = false;
 		_ramp_sequence = false;
 		_skipped_once = false;
@@ -377,6 +380,7 @@ private:
 			return;
 		}
 
+		_hole_pending = false;
 		_sent = sample;
 		_sent_throttle = _trace.throttle;
 		_skipped_once = false;
@@ -401,6 +405,7 @@ private:
 
 	void clear()
 	{
+		_wind.reset();
 		_ramp_sequence = false;
 		_trace.reset();
 		for (auto &axis : _growth) { axis = {}; }
@@ -468,6 +473,20 @@ private:
 		}
 
 		expireSkip(hrt_absolute_time());
+
+		// No history is itself a deadline case. The independent timer
+		// must revoke even if the estimator never publishes another tuple.
+		const auto check = hrt_absolute_time();
+		if (_driving && _clock.progressExpired(check, _sent)) {
+			recordFailure(8, false);
+			_timing.fetch_add(1);
+			++_grid_faults[3];
+			stop(check);
+			_clock.invalidate();
+			_modes.reanchor();
+			_active = false;
+			_last_step = 0;
+		}
 
 		// An arming callback can revoke immediately, but cannot advance the oscillator.
 		const auto wake = hrt_absolute_time();
@@ -624,7 +643,7 @@ private:
 #else
 		uint64_t next = _clock.next();
 #endif
-		if (_skipped_once && _sent + kty::ObserverClock::progress_limit < next) {
+		if (_driving && _sent + kty::ObserverClock::progress_limit < next) {
 			next = _sent + kty::ObserverClock::progress_limit;
 		}
 		ScheduleAt(next);
@@ -642,7 +661,20 @@ private:
 			_generation = gen;
 			_have_generation = true;
 			peak(_batch_peak, i + 1);
-			if (gap || !_clock.accept(_h, hrt_absolute_time())) { return 8; }
+			if (gap) { return 8; }
+			const auto now = hrt_absolute_time();
+			if (!_clock.accept(_h, now)) {
+				if (_clock.fault() != kty::ObserverClock::Fault::Continuity || !_clock.singleHole(_h)
+				    || !_driving || !_trace.flight.airborne || _hole_pending
+				    || _clock.progressExpired(now, _sent)) { return 8; }
+
+				_clock.invalidate();
+				if (!_clock.accept(_h, now) || !_clock.valid(now)) { return 8; }
+				_hole_pending = true;
+				_modes.reanchor(_sent_throttle);
+				_trace.allocation_time = 0;
+				_last_step = 0;
+			}
 			fresh = true;
 		}
 
@@ -856,7 +888,7 @@ private:
 		       && !land.in_ground_effect && !land.in_descend;
 	}
 
-	bool observe(const matrix::Quatd &q, const Modes::Nav &nav, const Modes::Pilot &pilot)
+	bool observe(const matrix::Quatd &q, Modes::Nav nav, const Modes::Pilot &pilot)
 	{
 		const auto aligned = matrix::Quatd{matrix::Euler<double>{0., 0., M_PI / 2.}}
 				     * matrix::Quatd{q(0), q(1), -q(2), -q(3)};
@@ -881,6 +913,12 @@ private:
 		s.measurement = _h.imu.timestamp_sample;
 		s.accel_end = _h.accel_end;
 		s.free_flight = !_queued && !_h.historical && _land.copy(&land) && freeToLearn(land, hrt_absolute_time());
+		const auto &imu = _h.imu;
+		const matrix::Vector3d dv{imu.delta_velocity[0], imu.delta_velocity[1], imu.delta_velocity[2]};
+		const auto specific = q.rotateVector(dv) * (1.e8 / imu.delta_velocity_dt);
+		const auto up = q.rotateVector(matrix::Vector3d{0., 0., -1.});
+		nav.disturbance = _wind.update(s.time_us, !s.stopped && _trace.flight.airborne,
+					      {specific(1), specific(0), -specific(2)}, {up(1), up(0), -up(2)});
 		_native.feedback(s, entered);
 		if (!_modes.step(_mode, pilot, nav, s, yaw, _trace, _position_entry, _guidance, double(_height) * 100., _finish_takeoff)) { return false; }
 
@@ -890,6 +928,7 @@ private:
 		return true;
 	}
 
+	kty::HorizontalDisturbance _wind{};
 	kty::PowerSchedule _power{};
 	kty::Oscillation _growth[3]{};
 	unsigned _warnings{};
@@ -938,7 +977,7 @@ private:
 	bool _driving{};
 	kty::ObserverClock _clock{};
 	uint64_t _last_step{}, _epoch{}, _attempt{};
-	bool _advanced{};
+	bool _advanced{}, _hole_pending{};
 	uint32_t _holds{}, _missed{}, _aged{};
 	uint64_t _position_entry{};
 	bool _active{}, _have_generation{};

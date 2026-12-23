@@ -49,6 +49,17 @@ public:
 		return true;
 	}
 
+	// A missing tuple is never integrated. Only allow a new, complete
+	// pair after one nominal missing interval in the same epoch.
+	template <typename Packet>
+	bool singleHole(const Packet &p) const
+	{
+		const auto &imu = p.imu;
+		return _gyro && p.epoch == _epoch && imu.timestamp_sample > _gyro && p.accel_end > _accel
+		       && imu.timestamp_sample - _gyro == period + imu.delta_angle_dt
+		       && p.accel_end - _accel == period + imu.delta_velocity_dt;
+	}
+
 	void invalidate() { _gyro = _accel = _epoch = 0; }
 	uint64_t evidence() const { return _gyro < _accel ? _gyro : _accel; }
 	bool valid(uint64_t now) const

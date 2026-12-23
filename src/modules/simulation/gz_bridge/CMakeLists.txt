@@ -133,6 +133,21 @@ if (gz-transport_FOUND)
 	# Setup the environment variables: PX4_GZ_MODELS, PX4_GZ_WORLDS, GZ_SIM_RESOURCE_PATH
 	# @ONLY disables ${VAR} substitution so that shell $VAR references in the
 	# template are passed through untouched.
+	set(gz_server_config "${CMAKE_CURRENT_SOURCE_DIR}/server.config")
+	if(CONFIG_MODULES_KTY_ESTIMATOR)
+		# Harmonic defaults to a NED world vector, but sensor poses are ENU.
+		# Convert before the sensor rotates the world vector into its frame.
+		set_property(DIRECTORY APPEND PROPERTY CMAKE_CONFIGURE_DEPENDS "${gz_server_config}")
+		file(READ "${gz_server_config}" kty_server)
+		string(REPLACE "systems::Magnetometer\"/>"
+			"systems::Magnetometer\"><use_earth_frame_ned>false</use_earth_frame_ned><use_units_gauss>true</use_units_gauss></plugin>"
+			kty_server "${kty_server}")
+		if(NOT kty_server MATCHES "<use_earth_frame_ned>false")
+			message(FATAL_ERROR "KTY Gazebo magnetic frame configuration missing")
+		endif()
+		set(gz_server_config "${PX4_BINARY_DIR}/rootfs/kty_server.config")
+		file(WRITE "${gz_server_config}" "${kty_server}")
+	endif()
 	configure_file(gz_env.sh.in ${PX4_BINARY_DIR}/rootfs/gz_env.sh @ONLY)
 
 elseif(config_romfs_root STREQUAL "kty_common")

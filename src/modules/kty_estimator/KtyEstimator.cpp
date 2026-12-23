@@ -1013,7 +1013,7 @@ private:
 		if (_reselect || imu.timestamp_sample <= _last.timestamp_sample || imu.timestamp_sample > received
 		    || received - imu.timestamp_sample > max_age_us || !imu.delta_angle_dt || imu.delta_angle_dt > max_age_us
 		    || !imu.delta_velocity_dt || imu.delta_velocity_dt > max_age_us
-		    || imu.delta_angle_clipping || imu.delta_velocity_clipping
+		    || imu.delta_angle_clipping
 		    || !delta.isAllFinite() || !matrix::Vector3f{imu.delta_velocity}.isAllFinite()) {
 			_restart = true;
 			perf_count(_invalid);
@@ -1030,6 +1030,20 @@ private:
 		const bool calibration = imu.gyro_calibration_count != _last.gyro_calibration_count
 					 || imu.accel_calibration_count != _last.accel_calibration_count;
 		const bool time_gap = _last.timestamp_sample && imu.timestamp_sample - _last.timestamp_sample > 2ULL * imu.delta_angle_dt;
+
+		// Preserve gyro integration on an isolated acceleration clip only
+		// after alignment. No clipped force reaches tilt, navigation or control.
+		const bool clip = imu.delta_velocity_clipping != 0;
+		if (clip) {
+			if (_restart || queue_gap || calibration || time_gap || _initialization != tilt_aligned
+			    || imu.timestamp_sample - _last.timestamp_sample != imu.delta_angle_dt
+			    || (_last_clip && imu.timestamp_sample - _last_clip < 100000)) {
+				_restart = true;
+				perf_count(_invalid);
+				return;
+			}
+			_last_clip = imu.timestamp_sample;
+		}
 
 		if (_restart || queue_gap || calibration || time_gap) {
 			_queue_gap.fetch_add(queue_gap);
@@ -1137,6 +1151,12 @@ private:
 		}
 
 #endif
+		if (clip) {
+			_last = imu;
+			perf_count(_invalid);
+			return;
+		}
+
 		if (_initialization == 0) {
 			_acc.value = rotated;
 		}
@@ -1834,6 +1854,7 @@ private:
 	float _p{}, _i{}, _limit{}, _gyro_limit{};
 	matrix::Vector3d _bias{}, _previous_acc{};
 	uint64_t _epoch{};
+	uint64_t _last_clip{};
 	float _gain{}, _mag_gain{};
 	kty::MagneticInputs _fields{};
 	int _mag_count{1};

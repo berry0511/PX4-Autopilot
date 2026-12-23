@@ -25,6 +25,19 @@ static void edges()
 {
 	C c;
 	constexpr uint64_t b = 1000000;
+	{
+		C stalled;
+		assert(stalled.accept(pairAt(b, b, C::period, C::period), b));
+		auto p = pairAt(b + 2 * C::period, b + 2 * C::period, C::period, C::period);
+		assert(!stalled.accept(p, p.timestamp) && stalled.singleHole(p));
+		++p.epoch;
+		assert(!stalled.singleHole(p));
+		--p.epoch;
+		++p.accel_end;
+		assert(!stalled.singleHole(p));
+		assert(!stalled.progressExpired(b + C::progress_limit - 1, b));
+		assert(stalled.progressExpired(b + C::progress_limit, b));
+	}
 	assert(!c.valid(b) && c.due(b) && !c.due(b) && !c.due(b + C::period - 1));
 	assert(c.due(b + C::period) && !c.missed());
 	assert(c.due(b + 4 * C::period + 10) && c.missed() && c.tick() == b + 4 * C::period);

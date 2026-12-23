@@ -44,6 +44,7 @@ public:
 	struct Nav {
 		double north{}, east{}, vn{}, ve{}, down{}, vd{}, ad{}; // local NED, SI
 		bool xy{}, z{};
+		matrix::Vector2<double> disturbance{}; // ENU cm/s²
 	};
 
 	void discardCommand() { _loop.discardCommand(); _allocation_down = NAN; }
@@ -159,6 +160,7 @@ public:
 		}
 
 		HorizontalControl::Input horizontal{};
+		horizontal.wind = nav.disturbance;
 		horizontal.position = {nav.east * 100., nav.north * 100.};
 		horizontal.velocity = {nav.ve * 100., nav.vn * 100.};
 
