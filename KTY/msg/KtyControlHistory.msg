@@ -4,7 +4,7 @@ float32[3] rate_frd # [rad/s] calibrated angular rate averaged over the gyro win
 float32 up_acceleration # [m/s^2] gravity-compensated, averaged over the accelerometer window
 uint64 timestamp # [us] estimator processing time
 uint64 accel_end # [us] calibrated acceleration endpoint
-uint64 clip_gyro_start # [us] previous good endpoint before isolated Z-clip quarantine, otherwise zero
+uint64 clip_gyro_start # [us] previous good endpoint before bounded acceleration quarantine, otherwise zero
 uint64 clip_accel_start # [us] corresponding independent acceleration endpoint
 bool historical # never actuate from a catch-up frame
 VehicleImu imu

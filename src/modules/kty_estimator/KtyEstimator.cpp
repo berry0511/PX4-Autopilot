@@ -1044,9 +1044,9 @@ private:
 					 || imu.accel_calibration_count != _last.accel_calibration_count;
 		const bool time_gap = _last.timestamp_sample && imu.timestamp_sample - _last.timestamp_sample > 2ULL * imu.delta_angle_dt;
 
-		// One unusable force integral need not invalidate a continuous gyro.
+		// Up to two adjacent bad force windows may share one quarantine.
 		// This is not an attitude fallback: publish nothing for either window.
-		// A second fault, invalid timing or a sensor change remains a hard fault.
+		// Reject a third window, a separate burst, broken timing or a sensor change.
 		const bool quarantine = _clip_tail;
 		_clip_tail = false;
 		if (_restart) { _clip_accel_end = 0; }
@@ -1062,12 +1062,18 @@ private:
 		}
 
 		if (bad_force) {
+			// The first window alone starts at the last published clean endpoint.
+			// The dual-clock check above already checked adjacency to its tail.
+			const bool second = quarantine && _clip_accel_end && _last_clip == _last.timestamp_sample
+					    && _output && _output->clip_gyro_start && _output->clip_gyro_start < _last_clip
+					    && _last_clip - _output->clip_gyro_start == _last.delta_angle_dt
+					    && _output->clip_accel_start == _previous_acc_end;
 			if (!_output || !buffered() || (imu.delta_velocity_clipping & ~axes)
 			    || !accel_stamp || accel_stamp <= imu.delta_velocity_dt
-			    || !_previous_acc_end || accel_stamp - imu.delta_velocity_dt != _previous_acc_end
+			    || !_previous_acc_end || (!second && accel_stamp - imu.delta_velocity_dt != _previous_acc_end)
 			    || _restart || queue_gap || calibration || time_gap || _initialization != tilt_aligned
 			    || imu.timestamp_sample - _last.timestamp_sample != imu.delta_angle_dt
-			    || (_last_clip && imu.timestamp_sample - _last_clip < 100000)) {
+			    || (!second && _last_clip && imu.timestamp_sample - _last_clip < 100000)) {
 				_restart = true;
 				perf_count(_invalid);
 				return;
@@ -1075,8 +1081,10 @@ private:
 			_reject_tail = false;
 			_clip_tail = true;
 			_last_clip = imu.timestamp_sample;
-			_output->clip_gyro_start = _last.timestamp_sample;
-			_output->clip_accel_start = accel_stamp - imu.delta_velocity_dt;
+			if (!second) {
+				_output->clip_gyro_start = _last.timestamp_sample;
+				_output->clip_accel_start = accel_stamp - imu.delta_velocity_dt;
+			}
 		}
 
 		if (_restart || queue_gap || calibration || time_gap) {
