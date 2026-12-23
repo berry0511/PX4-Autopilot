@@ -491,6 +491,17 @@ private:
 				d.data[32] = float(_failure_accel % 1000000);
 				d.data[33] = float(_failure_gdt);
 				d.data[34] = float(_failure_adt);
+			} else if (_advanced && !_status.load() && _active && _mode != Modes::Mode::Stabilized) {
+				// Tagged normal diagnostics only. Never overwrite first-failure evidence.
+				d.data[26] = -1.f;
+				d.data[27] = float(_trace.height.mode);
+				d.data[28] = float(_trace.height.trajectory.value);
+				d.data[29] = float(_trace.height.trajectory.first);
+				d.data[30] = float(_trace.height.velocity);
+				d.data[31] = float(_trace.height.acceleration);
+				d.data[32] = float(_trace.height.throttle);
+				d.data[33] = float(_guidance);
+				d.data[34] = float(_trace.height.error);
 			}
 
 			d.data[35] = float(_h.accel_end == _h.imu.timestamp_sample && _h.imu.timestamp_sample != 0);

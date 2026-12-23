@@ -156,6 +156,8 @@ struct MagneticInputs {
 	};
 
 	int32_t ids[3]{};
+	// Bit i blocks an explicitly bound but uncalibrated/disabled role.
+	unsigned blocked{};
 	Slot slots[3]{};
 	vehicle_magnetometer_s reports[4]{};
 
@@ -198,13 +200,18 @@ struct MagneticInputs {
 	void update(const matrix::Quatd &relative, uint64_t now, double dt, double gain)
 	{
 		for (auto &r : reports) {
-			if (!r.timestamp_sample || r.timestamp_sample > now || now - r.timestamp_sample > 2000000ULL) {
+			if (!r.timestamp_sample || r.timestamp_sample > now || now - r.timestamp_sample > 250000ULL) {
 				r = {};
 			}
 		}
 
 		for (int i = 0; i < 3; ++i) {
 			vehicle_magnetometer_s *match = nullptr;
+
+			if (blocked & (1u << i)) {
+				slots[i] = {};
+				continue;
+			}
 
 			if (ids[i]) {
 				for (auto &r : reports) {

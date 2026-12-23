@@ -21,6 +21,37 @@ struct N10Pvt {
 static_assert(__BYTE_ORDER__ == __ORDER_LITTLE_ENDIAN__, "N10 needs little-endian decoding");
 static_assert(sizeof(N10Pvt) == 92, "N10 PVT layout");
 
+// AC62 01/50: the module has no magnetic sensor timestamp or counter.
+// MAX wire polarity and scale. Mount rotation belongs to PX4 CAL_MAG.
+struct N10Field {
+	int16_t xyz[3]{};
+	bool valid{}, delayed{};
+	float gauss(unsigned i) const { return -.003f * float(xyz[i]); }
+
+	bool changed(const N10Field &old) const { return memcmp(xyz, old.xyz, sizeof(xyz)) != 0; }
+};
+
+struct N10Freshness {
+	N10Field last{};
+	uint64_t changed{}, emitted{};
+
+	bool accept(const N10Field &sample, uint64_t now)
+	{
+		if (!sample.valid || sample.delayed || now <= emitted) { return false; }
+
+		if (!last.valid || sample.changed(last)) {
+			changed = now;
+			last = sample;
+		}
+
+		// One per read batch. An exactly frozen vector must not renew yaw indefinitely.
+		if (now - changed > 1000000) { return false; }
+
+		emitted = now;
+		return true;
+	}
+};
+
 class N10Parser
 {
 public:
@@ -29,28 +60,47 @@ public:
 	void beginBatch(uint64_t now) { if (!_since) { _since = now; } }
 	bool timedOut(uint64_t now) const { return _since && now - _since >= 500000; }
 
-	bool push(uint8_t byte, N10Pvt &p)
+	bool push(uint8_t byte, N10Pvt &p, N10Field *mag = nullptr)
 	{
+		if (mag) { mag->valid = false; }
+
 		_buf[_n++] = byte;
 
 		// Retain a possible next frame inside a truncated or corrupt one.
 		while (_n) {
+			const bool field = _n >= 4 && _buf[3] == 0x50;
+			const unsigned payload = field ? 7 : 92;
+			const unsigned size = payload + 8;
+
 			if (_buf[0] == 0xac && (_n < 2 || _buf[1] == 0x62)
-			    && (_n < 3 || _buf[2] == 1) && (_n < 4 || _buf[3] == 7)
-			    && (_n < 5 || _buf[4] == 92) && (_n < 6 || !_buf[5])) {
-				if (_n < sizeof(_buf)) { return false; }
+			    && (_n < 3 || _buf[2] == 1) && (_n < 4 || _buf[3] == 7 || field)
+			    && (_n < 5 || _buf[4] == payload) && (_n < 6 || !_buf[5])) {
+				if (_n < size) { return false; }
 
 				uint8_t a = 0, b = 0;
 
-				for (unsigned i = 2; i < 98; ++i) {
+				for (unsigned i = 2; i < size - 2; ++i) {
 					a += _buf[i];
 					b += a;
 				}
 
-				if (a == _buf[98] && b == _buf[99]) {
-					memcpy(&p, _buf + 6, sizeof(p));
-					_n = 0;
-					return true;
+				if (a == _buf[size - 2] && b == _buf[size - 1]) {
+					if (!field) {
+						memcpy(&p, _buf + 6, sizeof(p));
+						_n = 0;
+						return true;
+					}
+
+					// A frame uncovered inside a broken longer packet has unknown age.
+					if (mag && _buf[6] == 0x10) {
+						mag->delayed = _n != size;
+						memcpy(mag->xyz, _buf + 7, sizeof(mag->xyz));
+						mag->valid = mag->xyz[0] || mag->xyz[1] || mag->xyz[2];
+					}
+
+					_n -= size;
+					memmove(_buf, _buf + size, _n);
+					continue;
 				}
 			}
 

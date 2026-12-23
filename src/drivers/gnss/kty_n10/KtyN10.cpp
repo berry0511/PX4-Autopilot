@@ -1,6 +1,7 @@
 #include "KtyN10.hpp"
 #include <drivers/drv_hrt.h>
 #include <drivers/drv_sensor.h>
+#include <lib/drivers/magnetometer/PX4Magnetometer.hpp>
 #include <lib/drivers/device/Device.hpp>
 #include <lib/parameters/param.h>
 #include <px4_platform_common/Serial.hpp>
@@ -83,6 +84,7 @@ public:
 	int print_status() override
 	{
 		PX4_INFO("kty_n10 passive 460800, device %u", (unsigned)_id.devid);
+		PX4_INFO("N10 external mag ID %u (publish only in multi mode)", (unsigned)_mag.get_device_id());
 		return PX4_OK;
 	}
 
@@ -91,6 +93,9 @@ public:
 		int32_t mode{};
 		const auto handle = param_find("GPS_DUMP_COMM");
 		const bool dump = handle != PARAM_INVALID && param_get(handle, &mode) == PX4_OK && mode == 1;
+		// Never inject an uncalibrated receiver into PX4 single-source voting.
+		int32_t mag_mode = 1;
+		const bool multi = param_get(param_find("SENS_MAG_MODE"), &mag_mode) == PX4_OK && mag_mode == 0;
 		uint8_t data[256];
 
 		while (!should_exit()) {
@@ -119,7 +124,13 @@ public:
 			for (ssize_t i = 0; i < count; ++i) {
 				if (dump) { capture(data[i]); }
 
-				if (_parser.push(data[i], p)) { report(p); }
+				N10Field field{};
+
+				if (_parser.push(data[i], p, &field)) { report(p); }
+
+				if (multi && _fresh.accept(field, now)) {
+					_mag.update(now, field.gauss(0), field.gauss(1), field.gauss(2));
+				}
 			}
 		}
 
@@ -133,6 +144,8 @@ private:
 		_id.devid_s.bus_type = device::Device::DeviceBusType_SERIAL;
 		_id.devid_s.bus = bus;
 		_id.devid_s.devtype = DRV_GPS_DEVTYPE_N10;
+		_mag.set_device_id(_id.devid);
+		_mag.set_device_type(DRV_MAG_DEVTYPE_KTY_N10);
 	}
 
 	// GPS_RAW_INT has no pDOP field. Keep the receiver integer separate
@@ -198,6 +211,8 @@ private:
 	device::Serial _uart;
 	device::Device::DeviceId _id{};
 	N10Parser _parser{};
+	PX4Magnetometer _mag{0};
+	N10Freshness _fresh{};
 	uORB::Publication<debug_key_value_s> _dop{ORB_ID(debug_key_value)};
 	uint64_t _epoch{};
 	gps_dump_s _chunk{};

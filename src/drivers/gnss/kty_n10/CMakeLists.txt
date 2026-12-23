@@ -3,4 +3,5 @@ px4_add_module(
 	MAIN kty_n10
 	SRCS KtyN10.cpp
 	MODULE_CONFIG module.yaml
+	DEPENDS drivers_magnetometer
 )

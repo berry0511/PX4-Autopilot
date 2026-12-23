@@ -1,6 +1,11 @@
 #include <lib/kty/Timing.hpp>
 #include "AidedTilt.hpp"
 #include "MagneticInputs.hpp"
+#include "HeadingNotice.hpp"
+#include <uORB/topics/debug_array.h>
+#include <uORB/topics/parameter_update.h>
+#include <lib/conversion/rotation.h>
+#include <drivers/drv_sensor.h>
 #include "HeadingFrames.hpp"
 #include "PvtInput.hpp"
 #include "PvtLever.hpp"
@@ -131,6 +136,7 @@ public:
 			}
 
 			instance->_mag_count = mode == 1 ? 1 : 4;
+			instance->checkBindings(true);
 
 			if (history) {
 				if (!instance->configurePvt()) {
@@ -339,6 +345,128 @@ private:
 	px4::atomic<int> _mag_reason{-1}, _mag_raw{0}, _mag_filtered{0}, _mag_initial{-1}, _mag_health{-100};
 	px4::atomic<unsigned> _mag_retries{0};
 	bool _mag_warned{};
+	uORB::Subscription _mag_params{ORB_ID(parameter_update)};
+	uORB::Publication<debug_array_s> _mag_debug{ORB_ID(debug_array)};
+	kty::HeadingNotice _notice{};
+	uint64_t _next_notice{}, _next_mag_debug{};
+	int _reported_slot{-2};
+
+	struct Calibration {
+		int32_t index{-1}, rotation{-1};
+		float angles[3]{};
+	} _bindings[3]{};
+
+	// PX4 performs calibration and rotation. Only accept explicitly bound
+	// multi-mode roles with an enabled matching CAL record at startup.
+	// A changed mounting or removed calibration requires restart, never
+	// replace a source underneath an existing heading solution.
+	void checkBindings(bool boot)
+	{
+		if (_mag_count == 1) { return; }
+
+		for (int i = 0; i < 3; ++i) {
+			const int32_t id = _fields.ids[i];
+
+			if (!id || (_fields.blocked & (1u << i))) { continue; }
+
+			Calibration current{};
+			const auto read = [](int slot, const char *key, auto *out) {
+				char name[20]{};
+				snprintf(name, sizeof(name), "CAL_MAG%d_%s", slot, key);
+				const param_t h = param_find(name);
+				return h != PARAM_INVALID && param_get(h, out) == PX4_OK;
+			};
+
+			int matches = 0;
+
+			for (int j = 0; j < 4; ++j) {
+				int32_t saved{};
+
+				if (read(j, "ID", &saved) && saved == id) {
+					++matches;
+					current.index = j;
+				}
+			}
+
+			int32_t priority{};
+			const int n = current.index;
+			const bool external_n10 = ((id >> 16) & 255) == DRV_MAG_DEVTYPE_KTY_N10;
+			bool ok = matches == 1 && read(n, "PRIO", &priority) && priority != 0
+						&& read(n, "ROT", &current.rotation);
+
+			if (ok && external_n10) {
+				ok = current.rotation >= 0 && (current.rotation < ROTATION_MAX || current.rotation == ROTATION_CUSTOM)
+							&& read(n, "ROLL", &current.angles[0]) && read(n, "PITCH", &current.angles[1])
+							&& read(n, "YAW", &current.angles[2]);
+			}
+
+			if (boot) { _bindings[i] = current; }
+
+			const auto &prior = _bindings[i];
+
+			if (!ok || n != prior.index || current.rotation != prior.rotation
+							|| memcmp(current.angles, prior.angles, sizeof(current.angles))) {
+				_fields.blocked |= 1u << i;
+				PX4_WARN("mag role %d not ready; check CAL_MAG and restart", i);
+			}
+		}
+	}
+
+	void reportHeading(uint64_t now)
+	{
+		if (!_output || !_output->vehicle_enabled || now < _next_notice) { return; }
+
+		_next_notice = now + 50000;
+		_boot_status_sub.update(&_boot_status);
+		const auto &l = _output->l;
+		const bool live = l.timestamp && now >= l.timestamp && now - l.timestamp <= 250000;
+		using Notice = kty::HeadingNotice;
+
+		// Plain text (no trailing tab) is also visible to clients without event metadata.
+		switch (_notice.update(now, _boot_status, live && l.heading_good_for_control, live && l.xy_valid && l.v_xy_valid)) {
+		case Notice::Lost: mavlink_log_warning(&_mag_log, "KTY: heading aid lost; check compass"); break;
+		case Notice::Restored: mavlink_log_info(&_mag_log, "KTY: heading aid restored"); break;
+		case Notice::Altitude: mavlink_log_critical(&_mag_log, "KTY: Position to Altitude; NO XY HOLD"); break;
+		case Notice::Descend: mavlink_log_critical(&_mag_log, "KTY: Position to Descend; NO XY HOLD"); break;
+		case Notice::Recovered: mavlink_log_info(&_mag_log, "KTY: Position mode restored"); break;
+		default: break;
+		}
+
+		const int selected = _frames.selection.selected;
+
+		if (now < _next_mag_debug && selected == _reported_slot) { return; }
+
+		_reported_slot = selected;
+		_next_mag_debug = now + 500000;
+		debug_array_s d{};
+		d.timestamp = now;
+		d.id = 0x4d47;
+		memcpy(d.name, "KTY_MAG", 8);
+		d.data[0] = float(selected);
+		d.data[1] = _frames.health;
+		d.data[2] = live && l.heading_good_for_control;
+		d.data[3] = live && l.xy_valid && l.v_xy_valid;
+		d.data[4] = _output->last_heading_aid && _output->last_heading_aid <= now ?
+					float(now - _output->last_heading_aid) * .001f : -1.f;
+
+		for (int i = 0; i < 3; ++i) {
+			const auto &slot = _fields.slots[i];
+			const auto &m = slot.sample;
+			const auto &v = m.magnetometer_ga;
+			float *out = &d.data[5 + 8 * i];
+			out[0] = float(_fields.ids[i]);
+			out[1] = float(m.device_id);
+			out[2] = m.timestamp_sample && now >= m.timestamp_sample ? float(now - m.timestamp_sample) * .001f : -1.f;
+			out[3] = matrix::Vector3f{v[0], v[1], v[2]}.norm();
+			out[4] = float(slot.tracker.value.norm());
+			out[5] = float(slot.score);
+			out[6] = m.calibration_count;
+			out[7] = (_fields.blocked & (1u << i)) ? 1.f : (!m.timestamp_sample ? 2.f : (!slot.initialized ? 3.f :
+						(selected == i ? 0.f : (slot.score <= .4 ? 4.f : 5.f))));
+		}
+
+		_mag_debug.publish(d);
+	}
 
 	static const char *magReason(int value)
 	{
@@ -711,6 +839,14 @@ private:
 
 		ScheduleDelayed(50000);
 
+		if (_mag_count != 1 && _mag_params.updated()) {
+			parameter_update_s change{};
+			_mag_params.copy(&change);
+			checkBindings(false);
+		}
+
+		reportHeading(hrt_absolute_time());
+
 		if (coldStart()) {
 			_boot_status_sub.update(&_boot_status);
 			const int reason = _mag_reason.load();
@@ -1019,7 +1155,7 @@ private:
 		perf_count(_restart ? _invalid : _accepted);
 	}
 
-	// Diagnostic only. PX4 has already calibrated and rotated the selected field into FRD.
+	// PX4 supplies calibrated, rotated FRD reports. Bind roles by ID, not instance order.
 	void updateMag(const matrix::Quatd &relative, uint64_t now, double dt)
 	{
 		for (int i = 0; i < _mag_count; ++i) {

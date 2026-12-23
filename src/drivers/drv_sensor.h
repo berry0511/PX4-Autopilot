@@ -286,6 +286,8 @@
 
 #define DRV_MAG_DEVTYPE_AK09940A        0xF2
 
+#define DRV_MAG_DEVTYPE_KTY_N10     0xF3
+
 #define DRV_DEVTYPE_UNUSED		0xff
 
 #endif /* _DRV_SENSOR_H */

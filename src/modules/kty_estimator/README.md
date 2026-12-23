@@ -423,3 +423,39 @@ navigation from the last accepted magnetic measurement; loss of positive
 heading health also invalidates XY. PX4 consumes horizontal validity flags,
 not an invented arming condition. Startup, resets and invalid attitude never
 synthesize an estimate. Magnetic tracker cache is distinct from current aid.
+
+### N10 and magnetic roles (bench commissioning, not flight clearance)
+In single-source mode the UART magnetic publisher is intentionally inactive:
+PX4 voting must never promote an uncommissioned external device. The N10
+status command prints the UART-specific magnetic ID, not the GPS ID. The AC62
+01/50 wire conversion is the MAX convention (negative axes, .003 G/count);
+verify polarity, axes and strength against a known field before use. The
+timestamp is receiver read time, not an on-wire acquisition time. A frozen
+vector over 1 s stops refreshing, and a buffered short frame uncovered late
+inside a broken PVT packet is not used. No magnetic frame renews the PVT lease.
+
+On an isolated disarmed bench, use SENS_MAG_MODE=0 and bind KTY_MAG0_ID
+to the calibrated onboard device and KTY_MAG1_ID to the N10 magnetic device.
+Leave an unused role at zero. Multi mode needs explicit nonduplicate IDs.
+Reboot between commissioning stages. PX4 sensor_mag and CAL_MAG handle
+calibration and body mounting; confirm the external ROT physically, do not
+apply another board rotation. Native calibration can disable internal mags
+when an external mag exists: verify both calibrations, priorities and actual
+vehicle_magnetometer streams after reboot. A disabled, ambiguous, missing
+or changed external mounting must not be forced into service. Do not change
+mounts/calibration in flight. Verify all orientations, power interference
+and failover on a bench. Never assume dual redundancy from installation.
+
+debug_array name KTY_MAG (id 0x4d47, 2 Hz plus sampled transitions):
+0..4 selected role (-1 none), health, current heading aid, XY+VXY, aid age ms
+(-1 none); each of three roles starts at 5+8*i: requested and actual ID,
+sample age ms, raw calibrated and tracked norm G, score, calibration count,
+status (0 selected, 1 blocked calibration, 2 unavailable including stale,
+3 not initialized, 4 insufficient acquisition score, 5 alternate).
+A snapshot is not a complete event history. Use id 743 for KTY_ESO/HITL:
+when 25=0 and 26=-1, 27..34 are height mode, reference cm and cm/s,
+controller velocity and acceleration, throttle, guidance and error. First
+fault always takes precedence. Filter the array by ID before differencing.
+QGC plain STATUSTEXT supplements Commander events: sustained aid loss,
+actual failsafe exit from pilot position to altitude or descend, stable
+recovery. These messages do not change control or navigation validity.
