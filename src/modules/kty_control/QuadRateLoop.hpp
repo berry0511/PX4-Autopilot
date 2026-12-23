@@ -288,6 +288,14 @@ public:
 		_command.throttle = published;
 	}
 
+	// The consumer was absent longer than a full control period.
+	// Start one normal allocation on the first valid pair, never catch up.
+	void resumeAirborne(double published)
+	{
+		reanchor(published);
+		_phase = Timing::control_divisor - 1;
+	}
+
 	void recapture(double up, double speed, const matrix::Vector2<double> &velocity)
 	{
 		_tracker = {};

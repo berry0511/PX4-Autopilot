@@ -503,7 +503,7 @@ private:
 		// In Gazebo lockstep a sensor delivery is the native 4 ms clock
 		// edge. Do not consume it on a pre-sensor timer/arming wake.
 #ifdef CONFIG_ARCH_BOARD_PX4_SITL
-		const bool edge = _history.updated();
+		const bool edge = _history.updated() && (!_stall_reported || _history.currentEdge(wake));
 #else
 		constexpr bool edge = true;
 #endif
@@ -665,7 +665,7 @@ private:
 	{
 		const auto &imu = _h.imu;
 		Status v{};
-		if (!_driving || !_stall_reported || _resume_sample || !_modes.airborne()
+		if (!_driving || _resume_sample || !_modes.airborne()
 		    || _h.historical || _history.updated() || _h.epoch != _epoch
 		    || _h.attitude.quat_reset_counter != _reset || _h.local.xy_reset_counter != _xy
 		    || _h.local.z_reset_counter != _z || imu.gyro_device_id != _gyro || imu.accel_device_id != _accel
@@ -676,21 +676,25 @@ private:
 		if (!_clock.eligible(now, _attempt) || _clock.evidence() <= _sent) { return false; }
 		_resume_sample = _clock.evidence();
 		_trace.allocation_time = _last_step = 0;
-		_modes.reanchor(_sent_throttle);
+		_modes.resumeAirborne(_sent_throttle);
 		_wind.reset();
 		return true;
 	}
 
 	bool overdue(uint64_t now)
 	{
-		return _clock.progressExpired(now, _resume_sample ? _resume_sample : _sent);
+		// Only this revalidated sample may complete its own fresh commit
+		// across the deadline. Never restart the progress timer on backlog.
+		if (_resume_sample && _resume_sample == _clock.evidence() && _clock.valid(now)) { return false; }
+		return _clock.progressExpired(now, _sent);
 	}
 
 	unsigned periodic(bool &gap)
 	{
 		_advanced = false;
 		bool fresh = false;
-		const bool resync = _driving && _stall_reported && !_resume_sample && _modes.airborne();
+		const bool can_resync = _driving && !_resume_sample && _modes.airborne();
+		bool resync = can_resync && _stall_reported;
 		// Drain a bounded queue to validate each transition; only the newest
 		// snapshot reaches the ESO. Never integrate historical deltas here.
 		for (unsigned i = 0; i < kty_control_history_s::ORB_QUEUE_LENGTH && _history.update(&_h); ++i) {
@@ -701,11 +705,16 @@ private:
 			_have_generation = true;
 			peak(_batch_peak, i + 1);
 			const auto now = hrt_absolute_time();
+			// At 800 Hz a four-entry queue can overflow before the deadline.
+			if (!i && skipped && can_resync) { resync = true; }
 			if (resync) {
 				// Overflow returns the oldest retained tuple first. Check the
 				// entire retained tail, but never integrate or actuate it.
 				if (i == 0) { _clock.invalidate(); }
-				if ((i && skipped) || _h.epoch != _epoch || !_clock.accept(_h, now)) { return 8; }
+				const auto &imu = _h.imu;
+				if ((i && skipped) || _h.epoch != _epoch || imu.gyro_device_id != _gyro
+				    || imu.accel_device_id != _accel || imu.gyro_calibration_count != _gc
+				    || imu.accel_calibration_count != _ac || !_clock.accept(_h, now)) { return 8; }
 				fresh = true;
 				continue;
 			}
@@ -729,8 +738,7 @@ private:
 		if (resync && fresh) {
 			if (!reacquire(read)) { return 8; }
 			if (gap) { ++_queue_gaps; }
-		}
-		if (_clock.missed() || (_last_step && _clock.tick() != _last_step + kty::Timing::period_us)) {
+		} else if (_clock.missed() || (_last_step && _clock.tick() != _last_step + kty::Timing::period_us)) {
 			_modes.reanchor(_driving ? _sent_throttle : 0., _driving && !_clock.missed());
 			_trace.allocation_time = 0;
 			_last_step = 0;
@@ -1040,7 +1048,27 @@ private:
 	uint8_t _gc{}, _ac{};
 	px4::atomic<unsigned> _rejected{0}, _timing{0};
 #ifdef CONFIG_ARCH_BOARD_PX4_SITL
-	uORB::SubscriptionCallbackWorkItem _history{this, ORB_ID(kty_control_history)};
+	// updated() also reports a retained backlog on the pre-sensor timer
+	// wake. Date the actual publish callback, not the consumer cursor.
+	class LockstepHistory final : public uORB::SubscriptionCallbackWorkItem
+	{
+	public:
+		using SubscriptionCallbackWorkItem::SubscriptionCallbackWorkItem;
+		~LockstepHistory() override { unregisterCallback(); }
+		void call(unsigned generation) override
+		{
+			_edge.store(hrt_absolute_time());
+			SubscriptionCallbackWorkItem::call(generation);
+		}
+		bool currentEdge(uint64_t wake) const
+		{
+			const auto edge = _edge.load();
+			return edge && wake >= edge && wake - edge < kty::ObserverClock::period;
+		}
+	private:
+		px4::atomic<hrt_abstime> _edge{0};
+	};
+	LockstepHistory _history{this, ORB_ID(kty_control_history)};
 #else
 	uORB::Subscription _history{ORB_ID(kty_control_history)};
 #endif

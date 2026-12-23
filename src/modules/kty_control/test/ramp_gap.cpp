@@ -38,8 +38,40 @@ static void reject()
 	printf("PASS %u Hz rejected step then missing allocation holds published thrust only\n", Time::control_hz);
 }
 
+// At 800 Hz the fifth history packet can overwrite the first before
+// progress expires. Seven elapsed slots leave just one before expiry.
+static void resumeBoundary()
+{
+	for (unsigned lost = 5; lost <= 8; ++lost) {
+		Loop loop;
+		assert(loop.reset(true, true));
+		Loop::Sample s{};
+		Loop::Trace out{};
+		Loop::AngleTarget target{};
+		kty::HeightControl::Input h{};
+		h.command = kty::HeightControl::Command::Velocity;
+		s.cosine = target.gain_scale = 1.;
+		s.time_us = 1000000;
+		for (unsigned i = 0; i < Time::control_divisor; ++i) {
+			s.time_us += Time::period_us;
+			assert(loop.stepAngles(s, target, out, &h));
+		}
+		assert(out.allocation_time == s.time_us);
+		loop.resumeAirborne(out.throttle);
+		s.time_us += lost * Time::period_us;
+		s.applied.missing = true;
+		assert(loop.stepAngles(s, target, out, &h));
+		assert(out.allocation_time == s.time_us);
+		s.time_us += Time::period_us;
+		assert(loop.stepAngles(s, target, out, &h));
+		assert((out.allocation_time == s.time_us) == (Time::control_divisor == 1));
+	}
+	printf("PASS %u Hz resume phase and no catch-up\n", Time::observer_hz);
+}
+
 int main()
 {
+	resumeBoundary();
 	reject();
 	Loop loop;
 	assert(loop.reset(true, true));

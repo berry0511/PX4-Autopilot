@@ -60,6 +60,8 @@ public:
 	void rejectCandidate(double published) { _loop.rejectCandidate(published); _allocation_down = NAN; }
 	void reanchor(double published = 0., bool cache_pause = false) { _loop.reanchor(published, cache_pause); _allocation_down = NAN; }
 
+	void resumeAirborne(double published) { _loop.resumeAirborne(published); _allocation_down = NAN; }
+
 	void clear() { _started = false; _guidance = Guidance::Pilot; _landing = false; _allocation_down = NAN; }
 
 	// NED velocity intent for the completed allocation, not the
