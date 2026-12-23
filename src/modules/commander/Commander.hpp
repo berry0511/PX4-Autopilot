@@ -317,6 +317,9 @@ private:
 	uORB::Subscription _kty_loss_sub{ORB_ID(kty_attitude_loss)};
 	uORB::Subscription _kty_attitude_sub{ORB_ID(vehicle_attitude)};
 	kty_attitude_loss_s _kty_loss{};
+	uORB::Subscription _kty_range_sub{ORB_ID(distance_sensor)};
+	hrt_abstime _clearance_stamp{};
+	uint32_t _clearance_source{};
 	bool _loss_confirming{};
 	uORB::Subscription _kty_flight_state_sub{ORB_ID(kty_flight_state)};
 #endif

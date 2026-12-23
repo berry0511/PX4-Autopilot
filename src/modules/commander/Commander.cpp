@@ -41,6 +41,7 @@
 #include "Commander.hpp"
 #if defined(CONFIG_MODULES_KTY_CONTROL)
 #include <lib/kty/Timing.hpp>
+#include <lib/drivers/device/Device.hpp>
 #endif
 
 /* commander module headers */
@@ -2369,7 +2370,37 @@ void Commander::landDetectorUpdate()
 void Commander::checkAttitudeLoss()
 {
 	if (_kty_loss_sub.update(&_kty_loss)) { _loss_confirming = false; }
-	if (!_kty_loss.timestamp) { return; }
+
+	// A delayed "not landed" flag alone cannot distinguish airborne loss
+	// from an impact at touchdown. Require independent, positive clearance.
+	// Missing evidence never suppresses the ordinary PX4 failsafe.
+	distance_sensor_s range{};
+	const bool fresh_range = _kty_range_sub.update(&range);
+	const auto read = hrt_absolute_time();
+	device::Device::DeviceId id{};
+	id.devid = range.device_id;
+	const auto bus = id.devid_s.bus_type;
+	const bool local = bus == device::Device::DeviceBusType_I2C || bus == device::Device::DeviceBusType_SPI
+			   || bus == device::Device::DeviceBusType_SERIAL || bus == device::Device::DeviceBusType_UAVCAN
+#if defined(CONFIG_ARCH_BOARD_PX4_SITL) || defined(KTY_SIM_IMU)
+			   || bus == device::Device::DeviceBusType_SIMULATION
+#endif
+			   ;
+	const bool clear = fresh_range && local && range.timestamp > _vehicle_status.takeoff_time
+			   && range.timestamp <= read && read - range.timestamp <= 50_ms
+			   && range.orientation == distance_sensor_s::ROTATION_DOWNWARD_FACING
+			   && range.mode != distance_sensor_s::MODE_DISABLED && range.signal_quality > 0
+			   && range.signal_quality <= 100 && PX4_ISFINITE(range.max_distance)
+			   && range.min_distance >= 0.f && range.current_distance > range.min_distance
+			   && range.current_distance < range.max_distance && range.current_distance > 1.f;
+
+	if (!_kty_loss.timestamp) {
+		if (fresh_range || !isArmed()) {
+			_clearance_stamp = isArmed() && clear ? range.timestamp : 0;
+			_clearance_source = _clearance_stamp ? range.device_id : 0;
+		}
+		return;
+	}
 
 	// A timer alone is not evidence of loss. Require the estimator to have
 	// discarded the exact solution still on the public topic in this flight.
@@ -2385,7 +2416,11 @@ void Commander::checkAttitudeLoss()
 	if (!have || !isArmed() || !armed.armed || armed.termination || armed.kill || armed.lockdown
 	    || armed.in_esc_calibration_mode || !v.armed_time || v.takeoff_time <= v.armed_time || last < v.takeoff_time
 	    || !land.timestamp || land.timestamp > now || now - land.timestamp > 1250_ms
-	    || land.landed || land.ground_contact || land.maybe_landed || land.in_ground_effect || land.in_descend
+	    || land.landed || land.ground_contact || land.maybe_landed || land.at_rest
+	    || !_clearance_source || _clearance_stamp <= v.takeoff_time || _clearance_stamp > now
+	    || now - _clearance_stamp > 100_ms || (!_loss_confirming && _clearance_stamp > last)
+	    || (fresh_range && (!clear || range.device_id != _clearance_source))
+	    || !(1.f - 2.f * (attitude.q[1] * attitude.q[1] + attitude.q[2] * attitude.q[2]) > 0.9f)
 	    || !flight.airborne || flight.timestamp_sample < v.takeoff_time || flight.timestamp_sample > last
 	    || flight.timestamp_sample > flight.timestamp || flight.timestamp > now || last - flight.timestamp_sample > 50_ms
 	    || attitude.timestamp_sample != last || attitude.timestamp < last || attitude.timestamp > _kty_loss.timestamp
@@ -2398,6 +2433,15 @@ void Commander::checkAttitudeLoss()
 	// command that could be consumed after disarm/rearm. Retry while the
 	// evidence remains valid until the native termination latch is observed.
 	if (now - last < kty::Timing::progress_limit_us || now - flight.timestamp < kty::Timing::progress_limit_us) { return; }
+	if (!fresh_range || range.timestamp <= _kty_loss.timestamp || range.timestamp <= _clearance_stamp) { return; }
+
+	// Use the last valid tilt only for a conservative clearance check;
+	// this is not an attitude estimate or a claim of parachute deployability.
+	if (range.current_distance * 0.9f <= 1.f) {
+		_kty_loss = {};
+		return;
+	}
+	_clearance_stamp = range.timestamp;
 	if (!_loss_confirming) {
 		_loss_confirming = true;
 		return;

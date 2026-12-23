@@ -673,8 +673,7 @@ private:
 		    || !_vehicle.copy(&v) || v.armed_time != _arm_time || !running(v) || v.nav_state != _nav_state
 		    || !v.takeoff_time || v.takeoff_time > _sent) { return false; }
 
-		_clock.invalidate();
-		if (!_clock.accept(_h, now) || !_clock.eligible(now, _attempt) || _clock.evidence() <= _sent) { return false; }
+		if (!_clock.eligible(now, _attempt) || _clock.evidence() <= _sent) { return false; }
 		_resume_sample = _clock.evidence();
 		_trace.allocation_time = _last_step = 0;
 		_modes.reanchor(_sent_throttle);
@@ -691,21 +690,26 @@ private:
 	{
 		_advanced = false;
 		bool fresh = false;
+		const bool resync = _driving && _stall_reported && !_resume_sample && _modes.airborne();
 		// Drain a bounded queue to validate each transition; only the newest
 		// snapshot reaches the ESO. Never integrate historical deltas here.
 		for (unsigned i = 0; i < kty_control_history_s::ORB_QUEUE_LENGTH && _history.update(&_h); ++i) {
 			const auto gen = _history.get_last_generation();
-			gap = _have_generation && gen != _generation + 1u;
+			const bool skipped = _have_generation && gen != _generation + 1u;
+			gap |= skipped;
 			_generation = gen;
 			_have_generation = true;
 			peak(_batch_peak, i + 1);
 			const auto now = hrt_absolute_time();
-			if (gap) {
-				if (!reacquire(now)) { return 8; }
-				++_queue_gaps;
+			if (resync) {
+				// Overflow returns the oldest retained tuple first. Check the
+				// entire retained tail, but never integrate or actuate it.
+				if (i == 0) { _clock.invalidate(); }
+				if ((i && skipped) || _h.epoch != _epoch || !_clock.accept(_h, now)) { return 8; }
 				fresh = true;
-				break;
+				continue;
 			}
+			if (gap) { return 8; }
 			if (!_clock.accept(_h, now)) {
 				if (_clock.fault() != kty::ObserverClock::Fault::Continuity || !_clock.singleHole(_h)
 				    || !_driving || !_modes.airborne() || _hole_pending
@@ -722,6 +726,10 @@ private:
 		}
 
 		const auto read = hrt_absolute_time();
+		if (resync && fresh) {
+			if (!reacquire(read)) { return 8; }
+			if (gap) { ++_queue_gaps; }
+		}
 		if (_clock.missed() || (_last_step && _clock.tick() != _last_step + kty::Timing::period_us)) {
 			_modes.reanchor(_driving ? _sent_throttle : 0., _driving && !_clock.missed());
 			_trace.allocation_time = 0;
