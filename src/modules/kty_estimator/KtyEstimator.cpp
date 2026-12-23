@@ -532,6 +532,14 @@ private:
 		for (int i = 0; i < 3; ++i) {
 			auto &slot = _fields.slots[i];
 
+			if (slot.stale && slot.initialized) {
+				// Carry the frame change, not the measurement, through a
+				// short gap. Leave the source unusable and freeze its score.
+				previous[i] = slot.last_angle;
+				mask |= 1u << i;
+				continue;
+			}
+
 			if (!slot.sample.timestamp_sample || slot.stale) {
 				continue;
 			}
