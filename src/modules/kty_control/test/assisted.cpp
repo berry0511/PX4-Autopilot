@@ -66,7 +66,7 @@ static void fly(double hover, bool position, bool descend, int phase)
 				if (release < 0) { release = tick; }
 				h.command = (tick - release) % 16 == 0 ? Command::Lock : Command::Continue;
 			}
-			assert(reference.advance(h, trace.vertical, 1., in_flight, previous, expected));
+			assert(reference.advance(h, trace.vertical, 1., in_flight, previous, .07f, expected));
 			assert(trace.height.mode == expected.mode);
 			assert(fabs(trace.height.trajectory.value - expected.trajectory.value) < 1.e-8);
 			assert(fabs(trace.height.throttle - expected.throttle) < 1.e-8);

@@ -45,11 +45,11 @@ public:
 	}
 
 	bool advance(const Input &in, const VerticalObserver::Estimate &eso, double cosine, bool airborne,
-		     double previous, Output &out, bool known = true)
+		     double previous, double lag, Output &out, bool known = true)
 	{
 		out = {};
 
-		if (!in.valid() || !std::isfinite(eso.acceleration)
+		if (!in.valid() || !(lag > 0. && std::isfinite(lag)) || !std::isfinite(eso.acceleration)
 		    || !std::isfinite(eso.force) || !(eso.gain >= 10. && eso.gain <= 1000.)
 		    || !(cosine > 0. && cosine <= 1.) || !(previous >= 0. && previous <= 100.)) {
 			return false;
@@ -225,7 +225,7 @@ public:
 		_error -= dt * (10. * out.error);
 		_rate -= 10. * out.error;
 		const double demand = fmax(1., eso.force) / eso.gain
-				      + static_cast<double>(.07f) * (10. * fmax(.3, cosine) * out.error + jerk) / eso.gain;
+				      + lag * (10. * fmax(.3, cosine) * out.error + jerk) / eso.gain;
 
 		if (!std::isfinite(demand) || !std::isfinite(_second) || !std::isfinite(_rate)
 		    || !std::isfinite(out.velocity)) {

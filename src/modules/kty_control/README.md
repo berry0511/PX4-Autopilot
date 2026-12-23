@@ -133,7 +133,21 @@ velocity demand is scaled to the selected 1 m/s envelope. Convert both
 measured and requested cm/s to the original 30 cm/s per error unit before
 computing the radial tilt limit. The native 15 m/s scale is not commanded. Angular R/P prediction
 and inverse dynamics use motor lag. Yaw retains the reference single tick.
-The vertical model is unchanged apart from unknown allocation handling.
+Both profiles validate and use KTY_MOT_TAU for roll, pitch, the vertical
+observer and height inverse, including after assisted mode changes. The
+same physical lag is used for the three incremental fits, not for yaw
+observation. Existing nondefault values now also apply with zero inertias.
+Check stored values before migration. Invalid lag rejects configuration.
+
+Three zero inertias select the reference baseline (5.5, 5.5, 1), not a
+learning disable. Both profiles use the same bounded three-axis residual
+estimator on fresh, interior, ordered allocation receipts in eligible free
+flight. Reference gain uses unit slope; changing the output curve does
+not add a second inverse in this path. The reference fit is a KTY extension,
+not a claim of MAX inertia identification. It requires excitation and a
+settled environment, does not inject motion, and cannot guarantee stability
+on takeoff. A freeze holds the current correction and discards pending fits.
+A full control reset restores unity. The ratios are not persisted.
 
 Diagnostic array 38..41: accepted and late counts, maximum and latest
 sample-to-first-consumption us. 42..46: physical profile flag, lag and

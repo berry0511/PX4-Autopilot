@@ -304,17 +304,19 @@ private:
 		if (!readModel(_parameters)) { return false; }
 		const auto &p = _parameters;
 		_model = {};
-		if (!(validMotorCurve(p[6], p[7])
+		if (!(p[3] >= .004f && p[3] <= .5f && validMotorCurve(p[6], p[7])
 		      && (fabsf(p[8]) <= 0.f || (p[8] > 7.f && p[8] <= 100.f)))) { return false; }
+
+		// Rotor response is independent of how the baseline gain was obtained.
+		_model.tau = p[3];
 
 		if (fabsf(p[0]) + fabsf(p[1]) + fabsf(p[2]) <= 0.f) { return true; }
 
 		if (!QuadRateLoop::Dynamics::validInertia(p[0], p[1], p[2])) { return false; }
 
-		if (!(p[3] >= .004f && p[3] <= .5f && p[4] >= 0.f && p[4] <= .5f
+		if (!(p[4] >= 0.f && p[4] <= .5f
 		      && p[5] >= 0.f && p[5] <= 1.f)) { return false; }
 
-		_model.tau = p[3];
 		_model.idle = p[4];
 		_model.quadratic = p[5];
 		_model.inverse = p[6];

@@ -17,6 +17,32 @@ int main()
 	assert(!Dynamics::validInertia(NAN, .012, .015));
 	puts("PASS inertia consistency: physical, planar, partial, impossible, invalid");
 
+	for (double tau : {.04, .07}) {
+		Dynamics baseline{};
+		baseline.tau = tau;
+		Loop reference;
+		reference.setDynamics(baseline);
+		assert(reference.reset());
+		Loop::Sample data{};
+		data.time_us = 1000000;
+		data.cosine = 1.;
+		data.applied.collective = 40.;
+		data.applied.realized = {1., 1., 1.};
+		Loop::Target demand{};
+		demand.gain_scale = 1.;
+		demand.throttle = 40.;
+		Loop::Trace trace{};
+		assert(reference.step(data, demand, trace));
+		data.time_us += Time::period_us;
+		assert(reference.step(data, demand, trace));
+		const double alpha = 1. / (Time::observer_hz * tau);
+		assert(fabs(trace.vertical.force / trace.vertical.gain - 40. * alpha) < 1.e-8);
+		for (int i = 0; i < 3; ++i) {
+			assert(fabs(trace.axes[i].power / baseline.gain(i) - (i == 2 ? 1. : alpha)) < 1.e-8);
+		}
+	}
+	puts("PASS reference: roll/pitch/vertical share motor lag, yaw retains one tick");
+
 	using Modes = kty::PilotModes;
 	kty::HorizontalControl::Input stick{};
 	Modes::velocityIntent(stick, M_PI_2, Modes::stick(.29), 0.);

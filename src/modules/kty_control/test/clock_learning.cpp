@@ -9,14 +9,15 @@
 using L = kty::QuadRateLoop;
 using C = kty::ObserverClock;
 using T = kty::Timing;
-static void run(int delay, int phase, bool loss, bool drive, bool schedule = false)
+static void run(int delay, int phase, bool loss, bool drive, bool schedule = false,
+		int axis = 0, bool reference = false, bool blocked = false)
 {
 	constexpr uint64_t b = 1000000;
 	L loop;
 	L::Dynamics cfg{};
-	cfg.physical = true;
+	cfg.physical = !reference;
 	cfg.tau = .02;
-	cfg.gain = {1., 1., 1.};
+	if (!reference) { cfg.gain = {1., 1., 1.}; }
 	loop.setDynamics(cfg);
 	assert(loop.reset());
 	L::Trace out{};
@@ -59,6 +60,7 @@ static void run(int delay, int phase, bool loss, bool drive, bool schedule = fal
 		L::Sample s{};
 		s.time_us = t;
 		s.cosine = 1.;
+		s.environment_unsettled = blocked;
 		s.airborne = s.free_flight = true;
 		s.measurement = b + (n - 1) * (T::observer_hz == 800 ? 1498 : 4000);
 		s.accel_end = prev;
@@ -72,19 +74,22 @@ static void run(int delay, int phase, bool loss, bool drive, bool schedule = fal
 		if (effective.sample && effective.completed < s.measurement && effective.sample > observed) {
 			double dt = observed ? (s.measurement - gyro) * 1e-6 : T::control_dt;
 			if (dt > 0 && dt < .012) {
-				power += (-expm1(-dt / cfg.tau)) * (effective.environment * effective.realized(0) - power);
+				power += (-expm1(-dt / cfg.tau)) * (effective.environment * effective.realized(axis) * cfg.gain(axis) - power);
 				rate += power * dt * 1.15;
 			}
 			observed = effective.sample;
 			gyro = s.measurement;
 		}
-		s.gyro(0) = rate;
+		s.gyro(axis) = rate;
 
 		// Rapidly change the environment across the feedback delay.
 		target.gain_scale = schedule ? ((n % 2) ? 1.55 : 1.25) : 1.;
 		assert(loop.step(s, target, out));
 		if (out.allocation_time == t) {
-			ratio = out.response(0);
+			ratio = out.response(axis);
+			for (int i = 0; i < 3; ++i) {
+				if (i != axis) { assert(fabs(out.response(i) - 1.) < 1.e-9); }
+			}
 			earlier = last;
 			assert(fabs(out.environment - target.gain_scale) < 1.e-9);
 			last.environment = out.environment;
@@ -93,14 +98,23 @@ static void run(int delay, int phase, bool loss, bool drive, bool schedule = fal
 			last.completed = t + 250;
 			last.interior = true;
 			last.collective = 73.;
-			last.realized(0) = drive ? sin((t - b) * 1.e-6 * 32.) * 1.5 : 0.;
+			last.realized(axis) = drive ? sin((t - b) * 1.e-6 * 32.) * 1.5 / cfg.gain(axis) : 0.;
 			sent = c.evidence();
 		}
 	}
-	if (loss || !drive)
+	if (loss || !drive || blocked)
 		assert(fabs(ratio - 1.) < 1e-8);
 	else
 		assert(ratio > 1.1 && ratio < 1.2);
+	assert(loop.reset());
+	L::Sample fresh{};
+	fresh.time_us = b + 7000000;
+	fresh.cosine = 1.;
+	for (unsigned i = 0; i < T::control_divisor; ++i) {
+		fresh.time_us += T::period_us;
+		assert(loop.step(fresh, target, out));
+	}
+	assert(fabs(out.response(axis) - 1.) < 1.e-9);
 }
 int main()
 {
@@ -110,6 +124,13 @@ int main()
 	run(300, 100, false, true, true);
 	run(300, 100, true, true);
 	run(300, 100, false, false);
+	for (int i = 0; i < 3; ++i) {
+		run(300, 100, false, true, true, i, true);
+		run(300, 100, true, true, false, i, true);
+		run(300, 100, false, false, false, i, true);
+		run(300, 100, false, true, false, i, true, true);
+	}
+	puts("PASS reference: independent axes, stamped environment, loss, excitation, freeze and reset");
 	printf("PASS %u Hz: %u synthetic phase/delay combinations, absent and unexcited feedback\n", T::observer_hz,
 	       unsigned(C::period / 50) * 3);
 }

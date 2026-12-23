@@ -16,20 +16,20 @@ int main()
 	in.idle = 3.;
 	in.command = Cmd::Takeoff;
 	in.goal = 9.99;
-	assert(!control.advance(in, eso, 1., false, 0., out));
+	assert(!control.advance(in, eso, 1., false, 0., .07f, out));
 	in.goal = 10.;
-	assert(control.advance(in, eso, 1., false, 0., out));
-	assert(!control.advance(in, eso, 1., true, 0., out));
+	assert(control.advance(in, eso, 1., false, 0., .07f, out));
+	assert(!control.advance(in, eso, 1., true, 0., .07f, out));
 	in.command = Cmd::Velocity;
 
 	for (double goal : {-10., 0., 10.}) {
 		in.goal = goal;
-		assert(control.advance(in, eso, 1., false, 4., out));
+		assert(control.advance(in, eso, 1., false, 4., .07f, out));
 		assert(out.trajectory.first == 35. && out.throttle == (goal > 0. ? 4.05 : in.idle));
 	}
 
 	in.command = Cmd::Lock;
-	assert(control.advance(in, eso, 1., false, 4., out));
+	assert(control.advance(in, eso, 1., false, 4., .07f, out));
 	assert(out.mode == Cmd::Position && out.throttle == in.idle);
 
 	for (double hover : {25., 40., 55.}) {

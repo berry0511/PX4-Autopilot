@@ -36,6 +36,8 @@ public:
 		// and the driver's minimum-to-maximum affine map.
 		double slope(double collective) const
 		{
+			if (!physical) { return 1.; }
+
 			const double b = 1. - inverse;
 			const double derivative = sqrt(b * b + 4. * inverse * collective);
 			const double drive = full * 2. * collective / (b + derivative);
@@ -233,7 +235,7 @@ public:
 		pitch.effectiveness = _model.gain(1);
 		yaw.effectiveness = _model.gain(2);
 		_ready = (!detect || angle_mode) && ((!height_mode && !horizontal_mode) || angle_mode)
-			 && _vertical.reset(Timing::observer_hz) && _axes[0].reset(roll) && _axes[1].reset(pitch)
+			 && _vertical.reset(Timing::observer_hz, 0., _model.tau) && _axes[0].reset(roll) && _axes[1].reset(pitch)
 			 && _axes[2].reset(yaw);
 		return _ready;
 	}
@@ -405,7 +407,10 @@ private:
 #ifdef KTY_PX4_ALLOCATION
 		constexpr uint64_t control_period = Timing::period_us * Timing::control_divisor;
 		const auto gyro_time = s.measurement ? s.measurement : s.time_us;
-		const bool can_learn = _model.physical && airborne && s.free_flight && !s.stopped && !s.environment_unsettled
+		// Both profiles estimate a residual in the allocated command domain.
+		// Only a physical model needs the thrust derivative; reference b
+		// already describes the compensated drive (unit slope).
+		const bool can_learn = airborne && s.free_flight && !s.stopped && !s.environment_unsettled
 				       && s.cosine > .9 && frame.vertical.hover > 10. && frame.vertical.hover < 95.;
 		const auto &reply = s.learning ? *s.learning : _held;
 		const bool receipt = (s.learning || !missing) && reply.interior && reply.collective > 0. && reply.collective <= 100.
@@ -432,7 +437,10 @@ private:
 				const double dt = _fit_gyro ? double(gyro_time - _fit_gyro) * 1.e-6 : Timing::control_dt;
 				_fit_sample = data.sample;
 				_fit_gyro = gyro_time;
-				_operating_point += dt * (frame.vertical.hover * .01 - _operating_point);
+				if (_model.physical) {
+					_operating_point += dt * (frame.vertical.hover * .01 - _operating_point);
+				}
+
 				// Only learn the residual. Do not learn a voltage change twice
 				// or use the environment of a later observer tick.
 				const double slope = data.environment * _model.slope(data.collective * .01);
@@ -467,7 +475,7 @@ private:
 			if (height) {
 				const double previous = missing ? _command.throttle : _held.collective;
 
-				if (!_height.advance(*height, frame.vertical, s.cosine, airborne, previous, _height_output, !missing)) {
+				if (!_height.advance(*height, frame.vertical, s.cosine, airborne, previous, _model.tau, _height_output, !missing)) {
 					return invalidate();
 				}
 
