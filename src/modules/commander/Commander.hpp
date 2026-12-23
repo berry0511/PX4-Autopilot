@@ -82,6 +82,8 @@
 #include <uORB/topics/vehicle_land_detected.h>
 #if defined(CONFIG_MODULES_KTY_CONTROL)
 #include <uORB/topics/kty_flight_state.h>
+#include <uORB/topics/kty_attitude_loss.h>
+#include <uORB/topics/vehicle_attitude.h>
 #endif
 #include <uORB/topics/vtol_vehicle_status.h>
 
@@ -311,6 +313,11 @@ private:
 	uORB::Subscription					_vehicle_command_mode_executor_sub{ORB_ID(vehicle_command_mode_executor)};
 	uORB::Subscription					_vehicle_land_detected_sub{ORB_ID(vehicle_land_detected)};
 #if defined(CONFIG_MODULES_KTY_CONTROL)
+	void checkAttitudeLoss();
+	uORB::Subscription _kty_loss_sub{ORB_ID(kty_attitude_loss)};
+	uORB::Subscription _kty_attitude_sub{ORB_ID(vehicle_attitude)};
+	kty_attitude_loss_s _kty_loss{};
+	bool _loss_confirming{};
 	uORB::Subscription _kty_flight_state_sub{ORB_ID(kty_flight_state)};
 #endif
 	uORB::Subscription					_vtol_vehicle_status_sub{ORB_ID(vtol_vehicle_status)};

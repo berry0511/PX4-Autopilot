@@ -903,6 +903,13 @@ private:
 
 	void processImu()
 	{
+		stepImu();
+		// Hard faults can be followed by indefinitely invalid or absent input.
+		if (_restart && _output) { _output->withdrawAttitude(hrt_absolute_time()); }
+	}
+
+	void stepImu()
+	{
 		sensor_selection_s selection{};
 
 		if (_selection.update(&selection)) {
@@ -1080,6 +1087,7 @@ private:
 			_cal_change.fetch_add(calibration && _last.timestamp_sample);
 			_time_gap.fetch_add(time_gap);
 			_other.fetch_add(_restart && !queue_gap && !calibration && !time_gap);
+			if (_output) { _output->withdrawAttitude(hrt_absolute_time()); }
 			_slot.store(-1);
 #if defined(CONFIG_ARCH_BOARD_PX4_SITL)
 			// Report at most once per aligned epoch, before clearing the old sample.

@@ -12,7 +12,7 @@ class ObserverClock
 public:
 	static constexpr uint64_t period = Timing::period_us;
 	static constexpr uint64_t max_age = Timing::pair_age_us;
-	static constexpr uint64_t progress_limit = 3 * period * Timing::control_divisor + max_age;
+	static constexpr uint64_t progress_limit = Timing::progress_limit_us;
 	static constexpr uint64_t commit_budget = 250;
 	enum class Fault { Input, Continuity, Coverage, Deadline };
 

@@ -4,6 +4,7 @@
 #include "NavigationErrors.hpp"
 #include <uORB/Publication.hpp>
 #include <uORB/topics/kty_control_history.h>
+#include <uORB/topics/kty_attitude_loss.h>
 #include <uORB/topics/vehicle_attitude.h>
 #include <uORB/topics/vehicle_global_position.h>
 #include <uORB/topics/vehicle_local_position.h>
@@ -17,10 +18,22 @@ struct NavigationOutput {
 	{
 		if (vehicle) {
 			history.advertise();
+			loss.advertise();
+		}
+	}
+
+	// A historical tuple never identifies the public solution. Send the
+	// withdrawal once, before starting another alignment, not on a local aid loss.
+	void withdrawAttitude(uint64_t now)
+	{
+		if (last_public && loss.publish(kty_attitude_loss_s{now, last_public})) {
+			last_public = 0;
 		}
 	}
 
 	const bool vehicle_enabled;
+	uint64_t last_public{};
+	uORB::Publication<kty_attitude_loss_s> loss{ORB_ID(kty_attitude_loss)};
 	uORB::Publication<kty_control_history_s> history{ORB_ID(kty_control_history)};
 	uORB::Publication<vehicle_attitude_s> vehicle_attitude{ORB_ID(vehicle_attitude)};
 	uORB::Publication<vehicle_local_position_s> vehicle_local{ORB_ID(vehicle_local_position)};
@@ -363,7 +376,7 @@ struct NavigationOutput {
 		// Mirror the exact epoch, timestamps, reset counters and uncertainty semantics.
 		// Commander still evaluates the actual navigation report.
 		if (vehicle_enabled) {
-			vehicle_attitude.publish(a);
+			if (vehicle_attitude.publish(a)) { last_public = sample; }
 			auto current = l;
 			const bool publish_global = prepareVehiclePosition(current, g);
 

@@ -39,6 +39,9 @@
  */
 
 #include "Commander.hpp"
+#if defined(CONFIG_MODULES_KTY_CONTROL)
+#include <lib/kty/Timing.hpp>
+#endif
 
 /* commander module headers */
 #include "Arming/ArmAuthorization/ArmAuthorization.h"
@@ -2051,6 +2054,9 @@ void Commander::run()
 
 		const hrt_abstime now = hrt_absolute_time();
 
+#if defined(CONFIG_MODULES_KTY_CONTROL)
+		checkAttitudeLoss();
+#endif
 		const bool nav_state_or_failsafe_changed = handleModeIntentionAndFailsafe();
 
 		// Run arming checks @ 10Hz
@@ -2358,6 +2364,51 @@ void Commander::landDetectorUpdate()
 	}
 #endif
 }
+
+#if defined(CONFIG_MODULES_KTY_CONTROL)
+void Commander::checkAttitudeLoss()
+{
+	if (_kty_loss_sub.update(&_kty_loss)) { _loss_confirming = false; }
+	if (!_kty_loss.timestamp) { return; }
+
+	// A timer alone is not evidence of loss. Require the estimator to have
+	// discarded the exact solution still on the public topic in this flight.
+	const auto &land = _vehicle_land_detected;
+	const auto &v = _vehicle_status;
+	const auto &armed = _actuator_armed;
+	kty_flight_state_s flight{};
+	vehicle_attitude_s attitude{};
+	const bool have = _kty_flight_state_sub.copy(&flight) && _kty_attitude_sub.copy(&attitude);
+	const auto now = hrt_absolute_time();
+	const auto last = _kty_loss.timestamp_sample;
+
+	if (!have || !isArmed() || !armed.armed || armed.termination || armed.kill || armed.lockdown
+	    || armed.in_esc_calibration_mode || !v.armed_time || v.takeoff_time <= v.armed_time || last < v.takeoff_time
+	    || !land.timestamp || land.timestamp > now || now - land.timestamp > 1250_ms
+	    || land.landed || land.ground_contact || land.maybe_landed || land.in_ground_effect || land.in_descend
+	    || !flight.airborne || flight.timestamp_sample < v.takeoff_time || flight.timestamp_sample > last
+	    || flight.timestamp_sample > flight.timestamp || flight.timestamp > now || last - flight.timestamp_sample > 50_ms
+	    || attitude.timestamp_sample != last || attitude.timestamp < last || attitude.timestamp > _kty_loss.timestamp
+	    || _kty_loss.timestamp > now || _kty_loss.timestamp - last > 50_ms || now - last > 1_s) {
+		_kty_loss = {};
+		return;
+	}
+
+	// Recheck on a separate Commander cycle. Do not enqueue a terminal
+	// command that could be consumed after disarm/rearm. Retry while the
+	// evidence remains valid until the native termination latch is observed.
+	if (now - last < kty::Timing::progress_limit_us || now - flight.timestamp < kty::Timing::progress_limit_us) { return; }
+	if (!_loss_confirming) {
+		_loss_confirming = true;
+		return;
+	}
+
+	if (_user_mode_intention.change(vehicle_status_s::NAVIGATION_STATE_TERMINATION)) {
+		mavlink_log_critical(&_mavlink_log_pub, "KTY: airborne attitude solution lost");
+		_status_changed = true;
+	}
+}
+#endif
 
 void Commander::reportTakeoff(hrt_abstime sample)
 {
