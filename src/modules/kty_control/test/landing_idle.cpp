@@ -36,17 +36,21 @@ int main()
 	rc.signal_lost = false;
 	LandingIdle change{};
 	input_rc_s raw{};
-	raw.input_source = 6;
+	raw.input_source = input_rc_s::RC_INPUT_SOURCE_MAVLINK;
 	raw.channel_count = 4;
 	raw.timestamp_last_signal = touchdown;
 	assert(!change.receiverReady(raw, rc, m, touchdown));
 	assert(!change.receiverReady(raw, rc, m, touchdown));
 	m.timestamp_sample = raw.timestamp_last_signal = rc.timestamp = touchdown + step;
-	assert(change.receiverReady(raw, rc, m, rc.timestamp));
-	raw.input_source = 7;
 	assert(!change.receiverReady(raw, rc, m, rc.timestamp));
+	raw.input_source = input_rc_s::RC_INPUT_SOURCE_PX4FMU_SBUS;
 	assert(!change.receiverReady(raw, rc, m, rc.timestamp));
 	m.timestamp_sample = raw.timestamp_last_signal = rc.timestamp = touchdown + 2 * step;
+	assert(change.receiverReady(raw, rc, m, rc.timestamp));
+	raw.input_source = input_rc_s::RC_INPUT_SOURCE_PX4FMU_CRSF;
+	assert(!change.receiverReady(raw, rc, m, rc.timestamp));
+	assert(!change.receiverReady(raw, rc, m, rc.timestamp));
+	m.timestamp_sample = raw.timestamp_last_signal = rc.timestamp = touchdown + 3 * step;
 	assert(change.receiverReady(raw, rc, m, rc.timestamp));
 	raw.rc_failsafe = true;
 	assert(!change.receiverReady(raw, rc, m, rc.timestamp));
@@ -56,7 +60,7 @@ int main()
 	m.data_source = m.SOURCE_MAVLINK_0;
 	assert(!LandingIdle::lowStick(m, rc, rc.timestamp));
 
-	for (unsigned fault = 0; fault <= 23; ++fault) {
+	for (unsigned fault = 0; fault <= 24; ++fault) {
 		LandingIdle hold{};
 		vehicle_land_detected_s d{};
 		d.timestamp = lift + 10000;
@@ -84,7 +88,7 @@ int main()
 			default: break;
 			}
 			active = hold.update(touchdown + dt, fault == 16 ? lift : arm, fault == 17 ? 0 : lift,
-					     fault == 18 && dt >= 100000 ? 1 : 2, l, false, fault != 19,
+					     fault == 18 && dt >= 100000 ? 1 : 2, l, false, fault == 24 ? touchdown : (fault != 19 ? touchdown + dt : 0),
 					     fault == 20 ? 15. : 10., fault == 21 ? .12 : fault == 22 ? NAN : 0.,
 					     fault == 23 ? .15 : .05);
 			assert(active == (!fault && dt >= 150000));
@@ -102,5 +106,5 @@ int main()
 	trace.flight.airborne = true;
 	modes.resolveLandingIdle(trace);
 	assert(trace.request.norm() == 0. && trace.throttle == 0. && trace.flight.airborne);
-	printf("PASS %u Hz: entry, 23 counterexamples, RC freshness/mapping, epoch and resolved output\n", Timing::observer_hz);
+	printf("PASS %u Hz: entry, 24 counterexamples, RC freshness/mapping, epoch and resolved output\n", Timing::observer_hz);
 }

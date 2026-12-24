@@ -336,24 +336,26 @@ private:
 
 		vehicle_land_detected_s land{};
 		_land.copy(&land);
-		bool descent = false;
+		uint64_t descent_sample = 0;
 
-		if (land.landed && _h.local.v_z_valid && _h.local.z_valid && !_queued) {
+		if (land.ground_contact && _h.local.v_z_valid && _h.local.z_valid && !_queued) {
 			if (_guidance == Guidance::Pilot && _mode != Modes::Mode::Stabilized) {
 				manual_control_setpoint_s m{};
 				rc_channels_s rc{};
 				input_rc_s raw{};
-				descent = _manual.copy(&m) && _rc.copy(&rc) && _raw_rc.copy(&raw) && m.data_source == _source
+				if (_manual.copy(&m) && _rc.copy(&rc) && _raw_rc.copy(&raw) && m.data_source == _source
 					  && m.timestamp_sample == _pilot_stamp && m.timestamp_sample >= _arm_time
-					  && candidate.receiverReady(raw, rc, m, hrt_absolute_time());
+					  && candidate.receiverReady(raw, rc, m, hrt_absolute_time())) {
+					descent_sample = rc.timestamp;
+				}
 
 			} else if (v.nav_state == Status::NAVIGATION_STATE_AUTO_LAND && _guidance == Guidance::Land) {
-				descent = _modes.allocationDown() > 0.f;
+				if (_modes.allocationDown() > 0.f) { descent_sample = sample; }
 			}
 		}
 
 		return candidate.update(sample, _arm_time, v.takeoff_time, v.nav_state, land, _trace.flight.airborne,
-				       descent, _trace.throttle, _h.local.vz, matrix::Vector3f(_h.rate_frd).norm());
+				       descent_sample, _trace.throttle, _h.local.vz, matrix::Vector3f(_h.rate_frd).norm());
 	}
 
 	void output(unsigned code, uint64_t now)

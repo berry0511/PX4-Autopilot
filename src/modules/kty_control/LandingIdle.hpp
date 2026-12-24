@@ -23,7 +23,8 @@ struct LandingIdle {
 	{
 		if (!raw.timestamp_last_signal || raw.timestamp_last_signal > now
 		    || now - raw.timestamp_last_signal >= 200000 || raw.rc_lost || raw.rc_failsafe
-		    || raw.channel_count < 4 || raw.input_source == input_rc_s::RC_INPUT_SOURCE_UNKNOWN) {
+		    || raw.channel_count < 4 || raw.input_source == input_rc_s::RC_INPUT_SOURCE_MAVLINK
+		    || raw.input_source == input_rc_s::RC_INPUT_SOURCE_UNKNOWN) {
 			receiver_since = 0;
 			return false;
 		}
@@ -66,7 +67,7 @@ struct LandingIdle {
 	}
 
 	bool update(uint64_t sample, uint64_t arm, uint64_t lift, uint8_t nav, const vehicle_land_detected_s &land,
-		    bool airborne, bool descent, double throttle, double vz, double rate)
+		    bool airborne, uint64_t descent_sample, double throttle, double vz, double rate)
 	{
 		if (active(arm)) { return true; }
 
@@ -85,7 +86,7 @@ struct LandingIdle {
 
 		if (!fresh || airborne_stamp < lift || airborne_stamp >= land.timestamp || !land.landed
 		    || !land.maybe_landed || !land.ground_contact || !land.in_descend || !land.has_low_throttle
-		    || land.horizontal_movement || land.vertical_movement || land.rotational_movement || !descent
+		    || land.horizontal_movement || land.vertical_movement || land.rotational_movement || !descent_sample
 		    || !(throttle >= 0. && throttle < 15. && fabs(vz) < .12 && rate >= 0. && rate < .15)) {
 			interrupt();
 			return false;
@@ -94,7 +95,9 @@ struct LandingIdle {
 		if (!last || sample <= last || sample - last > 30000 || nav != mode) { since = sample; }
 		last = sample;
 		mode = nav;
-		if (sample - since < 150000) { return false; }
+		// The deadline must also be crossed by an actual descent input.
+		// A repeated, still-fresh last RC frame cannot complete the dwell.
+		if (sample - since < 150000 || descent_sample < since + 150000) { return false; }
 		captured_arm = arm;
 		return true;
 	}

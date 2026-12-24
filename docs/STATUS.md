@@ -115,3 +115,6 @@ Block new capture on failsafe or substituted navigation. After an observed RC so
 change, require a subsequent valid manual sample and matching fresh channels. Exception:
 short hops with no post-lift free-flight land report will not qualify; an unreported switch
 between receivers with the same source identifier is not independently observable.
+The landing RC path rejects MAVLink channel overrides and requires a matching receiver
+frame at or beyond the end of the dwell. A retained but aging stick cannot close the window.
+Simulated receiver transport tests are distinct from unmodified SITL override tests.
