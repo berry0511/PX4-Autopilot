@@ -28,3 +28,8 @@ with baro datum and qualified receiver feedback on all four KTY targets.
 XY-only invalidation detaches horizontal control before Commander changes
 mode. No change to invalid-Z handling. Ground RP work deferred. Real-world
 position, heading, altitude and loss recovery remain unqualified.
+
+XY-only datum changes relock the horizontal target without reinitializing
+flight or Z. Observer-only guidance changes cannot consume the pilot lock.
+An origin change refreshes ref_timestamp. Verify with dual-rate tests
+and isolated recovery/invalidity injection; no change to flight gate.

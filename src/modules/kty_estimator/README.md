@@ -29,7 +29,7 @@ certification. Persistent low field is not a software-recoverable condition.
 
 H743-v2 multicopter
 bench startup invokes -b, publishing KTY navigation with fresh magnetic aid.
-H743 -b uses the existing NavigationCycle, calibrated vehicle_air_data,
+Vehicle outputs (H743 -b and SITL -v) use the existing NavigationCycle, calibrated vehicle_air_data,
 and qualified PVT for horizontal positioning. Z is relative to the initial
 barometric sample, not MSL. Require increasing device-bound samples, valid
 pressure and the initial wide Z capture from baro (slot 4). Once acquired,
@@ -199,15 +199,9 @@ ends a reporting session (has_pvt=false). Consumers must still enforce
 freshness and session changes if the end marker is missed.
 
 KTY_PVT_STD_ID binds one N10 device; zero disables hardware input. The
-profile uses ground accuracy limits on physical inputs. In SITL -v only,
-KtyFlightState supplies the MAX post-allocation airborne flag at the next
-GPS read. It only changes retention of an already valid standard receiver
-(3500 to 15000 mm inclusive; drv_GPS1_Ublox.cpp:498–505 and
-Ctrl_Attitude.cpp:559–563). No mobile or acquisition changes. Only live
-Control samples publish a nonzero sample; interrupts publish zero.
-Missing, out-of-epoch, future or older than one allocation period (2500 us)
-defaults to ground. These are transport guards, not MAX tuning parameters.
-This numerical state grants no authority and does not replace land_detector.
+profile uses standard ground accuracy limits on every target (3500 mm).
+Flight-state sampling on SITL is diagnostic only. No simulator-only
+retention threshold, substitute control authority or landing decision.
 Read valid separately from xyz: the latter is the requested dimension,
 not fix availability. Trust distances are cm, velocities ENU cm/s.
 No height is integrated before the first vertical seed; the original
@@ -409,6 +403,8 @@ acquisition. No flight-state substitution, RTK, true north guarantee or
 vehicle publication. The native bridge remains unmodified.
 
 ### Commander integration probe (SITL only)
+The -n/-g diagnostics above do not describe the publication path.
+-v uses NavigationCycle with the baro datum and selected PVT like -b.
 KTY SITL startup selects -v with the native gz_x500 model. The estimator
 uses primary kty_imu history, the simulation sensor data and heading checks;
 the legacy STOP/FLIGHT switches are not read. Historical replay samples

@@ -902,7 +902,6 @@ private:
 		}
 
 		if (_epoch != _h.epoch || _reset != a.quat_reset_counter
-		    || (previous_mode == _mode && _mode == Modes::Mode::Position && _xy != l.xy_reset_counter)
 		    || (previous_mode != Modes::Mode::Stabilized && _mode != Modes::Mode::Stabilized && _z != l.z_reset_counter)
 		    || _gyro != imu.gyro_device_id || _accel != imu.accel_device_id
 		    || _gc != imu.gyro_calibration_count || _ac != imu.accel_calibration_count) {
@@ -913,10 +912,18 @@ private:
 			_reset = a.quat_reset_counter;
 			_gyro = imu.gyro_device_id;
 			_accel = imu.accel_device_id;
+		} else if (previous_mode == _mode && _mode == Modes::Mode::Position
+			   && (_xy != l.xy_reset_counter || _vxy != l.vxy_reset_counter)) {
+			// A queue tail can include the recovery without the invalid sample.
+			_modes.resetHorizontal();
+			_trace.allocation_time = 0;
+			_ramp_sequence = false;
+			_wind.reset();
 		}
 
 		// Keep the previous counters current even for inactive axes.
 		_xy = l.xy_reset_counter;
+		_vxy = l.vxy_reset_counter;
 		_z = l.z_reset_counter;
 		// PX4 ManualControl owns receiver selection and COM_RC_LOSS_T.
 		if (!have_input) { return _running ? 4 : 0; }
@@ -1124,7 +1131,7 @@ private:
 	uint64_t _log{};
 	uint32_t _pilot_rejects{}, _pair_rejects{}, _queue_gaps{}, _grid_faults[4]{};
 	uint32_t _gyro{}, _accel{};
-	uint8_t _reset{}, _xy{}, _z{};
+	uint8_t _reset{}, _xy{}, _vxy{}, _z{};
 };
 
 ModuleBase::Descriptor KtyControl::desc{spawn, unknown, usage};

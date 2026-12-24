@@ -187,7 +187,10 @@ struct NavigationOutput {
 			o.q[i] = a.q[i] = static_cast<float>(q(i));
 		}
 
-		if (restart || !nav.origin.initialized) {
+		const bool changed_origin = reference && nav.origin.initialized
+					    && (fabs(l.ref_lat - nav.origin.lat0 * (180. / M_PI)) > 0.
+						|| fabs(l.ref_lon - nav.origin.lon0 * (180. / M_PI)) > 0.);
+		if (restart || changed_origin || !nav.origin.initialized) {
 			reference = 0;
 		}
 
@@ -230,14 +233,14 @@ struct NavigationOutput {
 			}
 		}
 
-		if (xy && had_xy && (restart || !l.xy_valid)) {
+		if (xy && had_xy && (restart || changed_origin || !l.xy_valid)) {
 			l.delta_xy[0] = north - l.x;
 			l.delta_xy[1] = east - l.y;
 			++l.xy_reset_counter;
 			reset = true;
 		}
 
-		if (vxy && had_vxy && (restart || !l.v_xy_valid)) {
+		if (vxy && had_vxy && (restart || changed_origin || !l.v_xy_valid)) {
 			l.delta_vxy[0] = vn - l.vx;
 			l.delta_vxy[1] = ve - l.vy;
 			++l.vxy_reset_counter;

@@ -55,6 +55,18 @@ public:
 		_loop.recapture(-100. * nav.down, -100. * nav.vd, {100. * nav.ve, 100. * nav.vn});
 	}
 
+	// A recovered horizontal datum is not a new IMU or flight epoch.
+	// Discard even an automatic landing target in the old XY frame.
+	void resetHorizontal()
+	{
+		if (!_started || _mode != Mode::Position) { return; }
+		_loop.assist(true, false, 0., 0., {});
+		_mode = Mode::Altitude; // re-seed with the next validated XY velocity
+		_landing = false;
+		_relock_xy = true;
+		discardCommand();
+	}
+
 	bool airborne() const { return _started && _loop.airborne(); }
 	void discardCommand() { _loop.discardCommand(); _allocation_down = NAN; }
 	void rejectCandidate(double published) { _loop.rejectCandidate(published); _allocation_down = NAN; }
@@ -62,7 +74,7 @@ public:
 
 	void resumeAirborne(double published) { _loop.resumeAirborne(published); _allocation_down = NAN; }
 
-	void clear() { _started = false; _guidance = Guidance::Pilot; _landing = false; _allocation_down = NAN; }
+	void clear() { _started = _relock_xy = false; _guidance = Guidance::Pilot; _landing = false; _allocation_down = NAN; }
 
 	// NED velocity intent for the completed allocation, not the
 	// filtered vertical velocity or the output of the tracker.
@@ -201,8 +213,10 @@ public:
 			// existing attitude and Z loops, using the actual vertical state.
 			t.angles.zero();
 			t.yaw_command = AngleTracker::YawCommand::Lock;
-			_moving = false;
-			if (due) { _landing = false; }
+			if (due) {
+				_moving = false;
+				_landing = false;
+			}
 			height.command = HeightControl::Command::Velocity;
 			height.goal = guidance == Guidance::Descend ? DirectLand::velocity(height.position - height.home) : 0.;
 
@@ -217,7 +231,7 @@ public:
 			t.yaw_command = AngleTracker::YawCommand::Lock;
 			height.command = HeightControl::Command::Continue;
 			horizontal.command = HorizontalControl::Command::Continue;
-			_moving = false;
+			if (due) { _moving = false; }
 
 			if ((guidance == Guidance::Cancel || guidance == Guidance::Land) && !_landing && !_loop.airborne()) {
 				horizontal.command = HorizontalControl::Command::Lock;
@@ -229,7 +243,7 @@ public:
 				_landing = true;
 				DirectLand::Input in{};
 				in.enabled = in.automatic = true;
-				in.xy_hold = previous_xy == HorizontalControl::Command::Position;
+				in.xy_hold = !_relock_xy && previous_xy == HorizontalControl::Command::Position;
 				in.z_hold = previous_z == HeightControl::Command::Position;
 				in.xy = horizontal.position;
 				in.z = height.position;
@@ -247,14 +261,20 @@ public:
 				if (due) { _landing = false; }
 			}
 		} else if (_guidance != Guidance::Pilot) {
-			if (z && height.command == HeightControl::Command::Position) {
+			if (due && z && height.command == HeightControl::Command::Position) {
 				height.command = HeightControl::Command::Lock;
 				_moving = true;
 			}
 			if (due) { _landing = false; }
 		}
 
-		if (due) { _guidance = guidance; }
+		if (due) {
+			if (xy && _relock_xy && horizontal.command == HorizontalControl::Command::Continue) {
+				horizontal.command = HorizontalControl::Command::Lock;
+			}
+			_relock_xy = false;
+			_guidance = guidance;
+		}
 
 		if (!_loop.stepAngles(s, t, trace, z ? &height : nullptr, xy ? &horizontal : nullptr)) {
 			clear();
@@ -291,7 +311,7 @@ private:
 	QuadRateLoop _loop{};
 	double _anchor_down{};
 	Mode _mode{Mode::Stabilized};
-	bool _started{}, _moving{};
+	bool _started{}, _moving{}, _relock_xy{};
 	uint8_t _lock_skip{};
 };
 }
