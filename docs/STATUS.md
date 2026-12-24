@@ -22,3 +22,9 @@ Host input regressions cover both changes. Retain qualified relative N10
 height and XY; direct velocity experiments remain outside the product.
 Unresolved: support loss, impact navigation accuracy, source transitions
 and physical heading/position hold. No flight or release qualification.
+
+Phase 6 candidate, not flight qualified: published navigation uses NavigationCycle
+with baro datum and qualified receiver feedback on all four KTY targets.
+XY-only invalidation detaches horizontal control before Commander changes
+mode. No change to invalid-Z handling. Ground RP work deferred. Real-world
+position, heading, altitude and loss recovery remain unqualified.

@@ -889,11 +889,16 @@ private:
 		// Commander and navigation arrive independently. While the horizontal
 		// reference is invalid, do not use a stale earth-frame target or
 		// cut vertical thrust waiting for Commander. No change of nav_state.
-		const bool vertical_only = previous_guidance == Guidance::VerticalHold || previous_guidance == Guidance::Descend;
-		if (_mode == Modes::Mode::Position && (!l.xy_valid || !l.v_xy_valid)
-		    && (!l.heading_good_for_control || vertical_only)) {
+		if (_mode == Modes::Mode::Position && (!l.xy_valid || !l.v_xy_valid)) {
+			const bool pilot_altitude = _guidance == Guidance::Pilot && l.heading_good_for_control
+						    && _running && _modes.airborne();
 			_mode = Modes::Mode::Altitude;
-			_guidance = _guidance == Guidance::Land ? Guidance::Descend : Guidance::VerticalHold;
+
+			// On an airborne pilot XY-only loss, keep the same height controller
+			// and ALT stick mapping. Never start a new POS takeoff without XY.
+			if (!pilot_altitude) {
+				_guidance = _guidance == Guidance::Land ? Guidance::Descend : Guidance::VerticalHold;
+			}
 		}
 
 		if (_epoch != _h.epoch || _reset != a.quat_reset_counter

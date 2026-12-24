@@ -12,10 +12,8 @@
 #include "PositionTrack.hpp"
 #include "NavigationErrors.hpp"
 #include "NavigationOutput.hpp"
-#if defined(CONFIG_ARCH_BOARD_MICOAIR_H743_V2)
 #include "NavigationCycle.hpp"
 #include <uORB/topics/vehicle_air_data.h>
-#endif
 #include <uORB/topics/kty_imu.h>
 #if defined(CONFIG_ARCH_BOARD_PX4_SITL) || defined(KTY_H743_SIH) || defined(KTY_H743_HITL)
 #if defined(KTY_SITL_RECEIPTS)
@@ -677,7 +675,7 @@ private:
 		       && g.timestamp - g.timestamp_sample <= 250000 && g.timestamp_sample > _last_sim_sample
 		       && g.s_variance_m_s >= 0.f && PX4_ISFINITE(g.s_variance_m_s);
 #else
-		return g.timestamp_sample == g.timestamp;
+		return g.timestamp_sample == g.timestamp && g.s_variance_m_s >= 0.f && PX4_ISFINITE(g.s_variance_m_s);
 #endif
 	}
 #if defined(KTY_H743_SIH) || defined(KTY_H743_HITL)
@@ -731,25 +729,18 @@ private:
 				p.v_acc_mm = lround(static_cast<double>(g.epv) * 1000.);
 #if defined(KTY_H743_SIH) || defined(KTY_H743_HITL)
 				_last_sim_sample = g.timestamp_sample ? g.timestamp_sample : g.timestamp;
-				_accuracy[0][0] = g.eph;
-				_accuracy[0][1] = g.s_variance_m_s;
-				slot.observe(p, now, _epoch, false, false);
 #else
 				kty_flight_state_s state{};
 				const bool fresh = buffered() && _flight_state.copy(&state)
 						   && kty::PvtInput::freshFlight(state.timestamp_sample, state.timestamp, _epoch,
 								   _last.timestamp_sample, now);
-				const bool flight = fresh && state.airborne;
 				_flight_reports.fetch_add(fresh);
-				_air_reports.fetch_add(flight);
-				slot.observe(p, now, _epoch, false, flight);
-
-				if (_output && !_arms[0].configured() && slot.receipt == g.timestamp) {
-					_output->gps = &slot;
-					_output->gps_eph = g.eph;
-					_output->gps_speed_accuracy = g.s_variance_m_s;
-				}
+				_air_reports.fetch_add(fresh && state.airborne);
 #endif
+				// Match the standard receiver's conservative accuracy gate on all targets.
+				_accuracy[0][0] = g.eph;
+				_accuracy[0][1] = g.s_variance_m_s;
+				slot.observe(p, now, _epoch, false, false);
 			}
 		}
 
@@ -797,12 +788,10 @@ private:
 			const auto prior = slot.state.last;
 			// Single standard receiver; keep the existing ground accuracy limits.
 			slot.observe(packet, hrt_absolute_time(), _epoch, false, false);
-#if defined(CONFIG_ARCH_BOARD_MICOAIR_H743_V2)
 			if (slot.state.last != prior && slot.state.last == packet.timestamp) {
 				_accuracy[0][0] = static_cast<float>(packet.h_acc_mm) * .001f;
 				_accuracy[0][1] = static_cast<float>(packet.s_acc_mm_s) * .001f;
 			}
-#endif
 
 			if (!slot.result.available || gap || (track.epoch && track.xyz != slot.result.xyz)) {
 				track = {};
@@ -1395,7 +1384,6 @@ private:
 
 	AccHealth _health{};
 
-#if defined(CONFIG_ARCH_BOARD_MICOAIR_H743_V2)
 	uORB::Subscription _air_data{ORB_ID(vehicle_air_data)};
 	vehicle_air_data_s _air{};
 	uint64_t _baro_start{};
@@ -1420,7 +1408,12 @@ private:
 	uint64_t updateBaro()
 	{
 		vehicle_air_data_s a{};
+		// Do not assign a current barometer report to a historical SITL IMU bin.
+#if defined(CONFIG_ARCH_BOARD_PX4_SITL)
+		const bool updated = !_backlog && _air_data.update(&a);
+#else
 		const bool updated = _air_data.update(&a);
+#endif
 		// A report published during the copy must not look future-dated.
 		// Use one post-copy time for expiry and this navigation cycle.
 		const auto now = hrt_absolute_time();
@@ -1526,7 +1519,6 @@ private:
 	}
 
 	float _accuracy[2][2]{};
-#endif
 
 	void resetPrediction()
 	{
@@ -1539,14 +1531,12 @@ private:
 
 		if (_errors) {
 			_errors->reset();
-#if defined(CONFIG_ARCH_BOARD_MICOAIR_H743_V2)
 			resetBaro();
 			_cycle.horizontal = {};
 			for (int i = 0; i < 2; ++i) {
 				_gate[i] = {};
 				_peer[i] = {};
 			}
-#endif
 		}
 	}
 
@@ -1554,11 +1544,9 @@ private:
 	{
 		const auto &slot = _positions[i];
 		const auto &arm = _arms[i];
-#if defined(CONFIG_ARCH_BOARD_MICOAIR_H743_V2)
 		if (_output && (!slot.receipt || hrt_elapsed_time(&slot.receipt) > 250000)) {
 			return false;
 		}
-#endif
 		return slot.result.available && slot.state.last && (!arm.configured() || (arm.ready && arm.stamp == slot.state.last));
 	}
 
@@ -1579,6 +1567,7 @@ private:
 		return group;
 	}
 
+	// Non-publishing diagnostic (-f) only. Never a backup for navigate().
 	void observePrediction(uint64_t sample, double dt, int group)
 	{
 		if (!group && _errors->active) {
@@ -1752,17 +1741,15 @@ private:
 		}
 
 		// Prediction coverage is separate from navigation selection and tilt aid.
-		const int group = _feedback ? predictionGroup() : 0;
+		const int group = _feedback && !_output ? predictionGroup() : 0;
 
 		if (_feedback) {
-#if defined(CONFIG_ARCH_BOARD_MICOAIR_H743_V2)
 			if (_output) {
 				if (!navigate(imu.delta_angle_dt * 1.e-6, dt, _frames.attitude(_alignment * integral), specific_frd)) {
 					resetPrediction();
 					return;
 				}
 			} else
-#endif
 			{
 				if (!_prediction.predict(_frames.attitude(_alignment * integral), specific_frd, dt, group)) {
 					resetPrediction();
