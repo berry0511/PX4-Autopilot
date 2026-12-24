@@ -92,6 +92,7 @@ typedef enum VEHICLE_MODE_FLAG {
 static constexpr bool operator ==(const actuator_armed_s &a, const actuator_armed_s &b)
 {
 	return (a.armed == b.armed &&
+		a.armed_time == b.armed_time &&
 		a.prearmed == b.prearmed &&
 		a.ready_to_arm == b.ready_to_arm &&
 		a.lockdown == b.lockdown &&
@@ -100,7 +101,7 @@ static constexpr bool operator ==(const actuator_armed_s &a, const actuator_arme
 		a.termination == b.termination &&
 		a.in_esc_calibration_mode == b.in_esc_calibration_mode);
 }
-static_assert(sizeof(actuator_armed_s) == 16, "actuator_armed equality operator review");
+static_assert(sizeof(actuator_armed_s) == 24, "actuator_armed equality operator review");
 
 #if defined(BOARD_HAS_POWER_CONTROL)
 static orb_advert_t tune_control_pub = nullptr;
@@ -2142,6 +2143,7 @@ void Commander::run()
 
 		// update actuator_armed
 		_actuator_armed.armed = isArmed();
+		_actuator_armed.armed_time = _vehicle_status.armed_time;
 		_actuator_armed.prearmed = getPrearmState();
 		_actuator_armed.ready_to_arm = _vehicle_status.pre_flight_checks_pass || isArmed();
 		_actuator_armed.lockdown = _multicopter_throw_launch.isThrowLaunchInProgress();

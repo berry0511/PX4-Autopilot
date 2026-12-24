@@ -54,3 +54,8 @@ withdrawals include the last pre-arm solution; silent dropout requires
 native attitude invalidity plus >1 s of staleness. KTY arming updates
 wake automatic output scheduling and DShot prioritizes motor stop over
 pending configuration. Physical latency and frame delivery unverified.
+
+KTY motor authority is tied to the Commander arming epoch. Retained finite
+allocations older than this arm cannot command more than uniform armed idle.
+A latched stop overrides idle; DShot schedules backup stop attempts at 2 ms.
+No measured wire latency, rotor feedback or physical qualification.

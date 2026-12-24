@@ -501,6 +501,20 @@ bool MixingOutput::update()
 
 			if (_armed.armed || (_armed.prearmed && _functions[i]->allowPrearmControl())) {
 				outputs[i] = _functions[i]->value(_function_assignment[i]);
+#if defined(CONFIG_MODULES_KTY_CONTROL)
+				// Commander can wake us before the first allocation of a new arm.
+				// A retained sample (including an allocator re-publication) must
+				// never restore above-idle authority from the previous arm.
+				if (_armed.armed && !_armed.in_esc_calibration_mode && PX4_ISFINITE(outputs[i])
+				    && _function_assignment[i] >= OutputFunction::Motor1 && _function_assignment[i] <= OutputFunction::MotorMax) {
+					hrt_abstime sample{};
+
+					if (!_armed.armed_time || !_functions[i]->getLatestSampleTimestamp(sample)
+					    || sample < _armed.armed_time || sample > hrt_absolute_time()) {
+						outputs[i] = -1.f; // forward-only KTY motors: uniform armed idle
+					}
+				}
+#endif
 
 			} else {
 				outputs[i] = NAN;

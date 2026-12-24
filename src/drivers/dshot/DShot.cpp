@@ -118,6 +118,13 @@ void DShot::Run()
 
 	// check at end of cycle (updateSubscriptions() can potentially change to a different WorkQueue thread)
 	_mixing_output.updateSubscriptions(true);
+#if defined(CONFIG_MODULES_KTY_CONTROL)
+	// An asynchronous first trigger can collide with an unfinished bidirectional
+	// transfer. Repeat STOP independently of incoming allocation callbacks.
+	if (_mixing_output.armed().force_motor_stop) {
+		ScheduleDelayed(2000);
+	}
+#endif
 
 	perf_end(_cycle_perf);
 }
