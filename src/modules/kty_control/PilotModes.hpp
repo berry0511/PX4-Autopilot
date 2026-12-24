@@ -85,6 +85,16 @@ public:
 
 	void clear() { _started = _relock_xy = false; _guidance = Guidance::Pilot; _landing = false; _allocation_down = NAN; }
 
+#ifdef KTY_PX4_ALLOCATION
+	void resolveLandingIdle(QuadRateLoop::Command &trace)
+	{
+		trace.request.zero();
+		trace.throttle = 0.;
+		_loop.retainResolvedCommand(trace);
+	}
+
+#endif
+
 	// NED velocity intent for the completed allocation, not the
 	// filtered vertical velocity or the output of the tracker.
 	float allocationDown() const { return _allocation_down; }

@@ -1,5 +1,6 @@
 #include <lib/kty/Timing.hpp>
 #include "PilotModes.hpp"
+#include "LandingIdle.hpp"
 #include "PowerSchedule.hpp"
 #include "HorizontalDisturbance.hpp"
 #include "Oscillation.hpp"
@@ -140,6 +141,7 @@ private:
 		state.timestamp = now;
 		state.timestamp_sample = sample;
 		state.airborne = sample && _trace.flight.airborne;
+		state.landing_idle = _landing.active(_arm_time);
 		_flight_state.publish(state);
 	}
 
@@ -243,6 +245,7 @@ private:
 
 	void stop(uint64_t now)
 	{
+		_landing.interrupt();
 		if (_driving) {
 			for (auto &axis : _growth) { axis = {}; }
 			_clears.fetch_add(1);
@@ -322,6 +325,35 @@ private:
 		if (_skipped_once && skipElapsed(now)) { stop(now); }
 	}
 
+	bool landingIdle(kty::LandingIdle &candidate, const Status &v, uint64_t sample)
+	{
+		if (candidate.active(_arm_time)) { return true; }
+		if (!v.takeoff_time || v.takeoff_time <= _arm_time) {
+			candidate.interrupt();
+			return false;
+		}
+
+		vehicle_land_detected_s land{};
+		_land.copy(&land);
+		bool descent = false;
+
+		if (land.landed && _h.local.v_z_valid && _h.local.z_valid && !_queued) {
+			if (_guidance == Guidance::Pilot && _mode != Modes::Mode::Stabilized) {
+				manual_control_setpoint_s m{};
+				rc_channels_s rc{};
+				descent = _manual.copy(&m) && _rc.copy(&rc) && m.data_source == _source
+					  && m.timestamp_sample == _pilot_stamp && m.timestamp_sample >= _arm_time
+					  && kty::LandingIdle::lowStick(m, rc, hrt_absolute_time());
+
+			} else if (v.nav_state == Status::NAVIGATION_STATE_AUTO_LAND && _guidance == Guidance::Land) {
+				descent = _modes.allocationDown() > 0.f;
+			}
+		}
+
+		return candidate.update(sample, _arm_time, v.takeoff_time, v.nav_state, land, _trace.flight.airborne,
+				       descent, _trace.throttle, _h.local.vz, matrix::Vector3f(_h.rate_frd).norm());
+	}
+
 	void output(unsigned code, uint64_t now)
 	{
 		Status v{};
@@ -346,6 +378,8 @@ private:
 
 		if (_mode == Modes::Mode::Stabilized) { publishVerticalIntent(now, NAN); }
 
+		auto candidate = _landing;
+		const bool idle = landingIdle(candidate, v, sample);
 		now = hrt_absolute_time();
 
 		if (_driving && overdue(now)) {
@@ -362,6 +396,7 @@ private:
 		peak(_compute_peak, compute);
 
 		if (sample < _arm_time || sample > now || expired) {
+			_landing.interrupt();
 			++_commit_expired;
 			if (!_first_failure) {
 				_failure_age = sample <= now ? float(now - sample) : -1.f;
@@ -400,6 +435,13 @@ private:
 			return;
 		}
 
+		_landing = candidate;
+
+		if (idle) {
+			_modes.resolveLandingIdle(_trace);
+			_ramp_sequence = false;
+		}
+
 		if (!_native.publish(_trace, now, sample)) {
 			recordFailure(13, false);
 			stop(now);
@@ -414,7 +456,7 @@ private:
 		_sent_nav = v.nav_state;
 		_sent_throttle = _trace.throttle;
 		_skipped_once = false;
-		_ramp_sequence = _climb && !_trace.flight.airborne;
+		_ramp_sequence = !idle && _climb && !_trace.flight.airborne;
 		_driving = true;
 		_frames.fetch_add(1);
 		diagnoseGrowth(sample);
@@ -435,7 +477,7 @@ private:
 		_receipts.publish(receipt);
 #endif
 
-		if (_mode != Modes::Mode::Stabilized) { publishVerticalIntent(now, _modes.allocationDown()); }
+		if (_mode != Modes::Mode::Stabilized) { publishVerticalIntent(now, idle ? NAN : _modes.allocationDown()); }
 	}
 
 	void clear()
@@ -979,6 +1021,7 @@ private:
 		_source = m.data_source;
 		_pilot_stamp = m.timestamp_sample;
 		if (_mode != previous_mode || _guidance != previous_guidance) {
+			_landing.interrupt();
 			_ramp_sequence = false;
 			_trace.allocation_time = 0;
 			_modes.discardCommand();
@@ -1040,12 +1083,12 @@ private:
 		vehicle_land_detected_s land{};
 		s.measurement = _h.imu.timestamp_sample;
 		s.accel_end = _h.accel_end;
-		s.free_flight = !_queued && !_h.historical && _land.copy(&land) && freeToLearn(land, hrt_absolute_time());
+		s.free_flight = !_landing.active(_arm_time) && !_queued && !_h.historical && _land.copy(&land) && freeToLearn(land, hrt_absolute_time());
 		const auto &imu = _h.imu;
 		const matrix::Vector3d dv{imu.delta_velocity[0], imu.delta_velocity[1], imu.delta_velocity[2]};
 		const auto specific = q.rotateVector(dv) * (1.e8 / imu.delta_velocity_dt);
 		const auto up = q.rotateVector(matrix::Vector3d{0., 0., -1.});
-		nav.disturbance = _wind.update(s.measurement, !s.stopped && _modes.airborne(),
+		nav.disturbance = _wind.update(s.measurement, !s.stopped && !_landing.active(_arm_time) && _modes.airborne(),
 					      {specific(1), specific(0), -specific(2)}, {up(1), up(0), -up(2)});
 		_native.feedback(s, entered);
 
@@ -1113,6 +1156,10 @@ private:
 	uORB::Publication<kty_control_receipt_s> _receipts{ORB_ID(kty_control_receipt)};
 #endif
 	uORB::Subscription _control_mode{ORB_ID(vehicle_control_mode)};
+	// Single writer on INS2. Keep the epoch restriction across in-process
+	// stop/start; never clear it on a mode change, kill or clock reset.
+	inline static kty::LandingIdle _landing{};
+	uORB::Subscription _rc{ORB_ID(rc_channels)};
 	uORB::Subscription _land{ORB_ID(vehicle_land_detected)};
 	uORB::Subscription _params{ORB_ID(parameter_update)};
 	bool _configured{}, _checked{}, _pending_model{};

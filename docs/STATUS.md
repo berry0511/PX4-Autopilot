@@ -101,3 +101,13 @@ or more, high dip, missing/stale ground or arming reports. This guard does
 not replace the magnetic residual or declare true heading valid. A late
 reference can remain incomplete during flight. Vertical diagnostics include
 primary/capture/barometer reset counters independent of output qualification.
+
+### 2026-12-24 — post-landing idle candidate (not flight qualified)
+
+Approved policy: after actual liftoff, confirmed native landing, continuing assisted RC descent
+(fresh matching channels) or explicit descending AUTO_LAND, low demand and quiet motion for
+150 ms, restrict KTY requests to zero torque and thrust for this arming epoch. This is idle,
+not motor stop. RC kill, loss-stop and termination retain priority. Reflight requires disarm
+and a new arm. A persistent false landing or a bounce after capture cannot be recovered by
+reapplying throttle in the same arm. This does not address impacts before landing confirmation.
+No hardware deployment. See engineering/reports/land-1224-latch for validation and limitations.
