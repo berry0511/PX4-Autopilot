@@ -31,7 +31,7 @@ public:
 	static void velocityIntent(HorizontalControl::Input &horizontal, double yaw, double pitch, double roll)
 	{
 		constexpr double pilot_speed = 100.; // cm/s
-		constexpr double velocity_per_unit = 1500. / 50.; // MAX nominal XY span
+		constexpr double velocity_per_unit = pilot_speed / 50.; // same span for demand and measured error
 		const matrix::Vector2<double> body{pitch, -roll};
 		const matrix::Vector2<double> intent = matrix::Dcm2<double>(yaw) * body * pilot_speed;
 		const double error = (intent - horizontal.velocity).norm() / velocity_per_unit;

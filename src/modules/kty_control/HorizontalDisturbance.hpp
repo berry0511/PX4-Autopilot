@@ -1,4 +1,5 @@
 #pragma once
+#include "ObserverSection.hpp"
 #include <lib/kty/Timing.hpp>
 #include <lib/mathlib/math/filter/LowPassFilter2p.hpp>
 #include "../kty_estimator/TrackingDifferentiator.hpp"
@@ -33,13 +34,31 @@ public:
 
 		if (!continuous) {
 			_direction.reset(direction);
+			// Control acceleration: two Butterworth sections, distinct pole pairs.
+			// Seed all delays with the first measurement, including after a gap.
+			for (int k = 0; k < 2; ++k) {
+				_force[0][k].lowpass(Timing::observer_hz, 50., k == 0 ? .125 : .375);
+
+				for (int i = 0; i < 3; ++i) {
+					if (i != 0) { _force[i][k].copyCoefficients(_force[0][k]); }
+
+					_force[i][k].seed(force(i));
+				}
+			}
+
 			_residual = {};
 		}
 
 		_last = tick;
 		const matrix::Vector3d u{_direction.apply(direction)};
-		const double scale = force(2) / fmax(.3, u(2));
-		const matrix::Vector3d external{force(0) - scale * u(0), force(1) - scale * u(1), 0.};
+		matrix::Vector3d filtered{};
+
+		for (int i = 0; i < 3; ++i) {
+			filtered(i) = _force[i][1].apply(_force[i][0].apply(force(i)));
+		}
+
+		const double scale = filtered(2) / fmax(.3, u(2));
+		const matrix::Vector3d external{filtered(0) - scale * u(0), filtered(1) - scale * u(1), 0.};
 
 		if (!_residual.update(external, dt, 2.)) {
 			reset();
@@ -52,6 +71,7 @@ public:
 private:
 	uint64_t _last{};
 	math::LowPassFilter2p<matrix::Vector3f> _direction{Timing::observer_hz, 5.f};
+	ObserverSection _force[3][2]{};
 	TrackingDifferentiator _residual{};
 };
 }

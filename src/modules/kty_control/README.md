@@ -194,6 +194,12 @@ This does not change IMU freshness or land detection.
 
 ### Pilot velocity approach
 
+POSCTL uses the same 100 cm/s span for intent and the 50-unit radial
+error scale. Filter the force entering horizontal disturbance estimation
+with a fourth-order 50 Hz Butterworth at the nominal observer rate.
+The 5 Hz direction path and the order of limiting and compensation
+are unchanged; these paths are not phase matched.
+
 The M32 radial tilt cap uses measured speed error. For active POSCTL
 stick only, KTY additionally projects the small-angle velocity remaining
 in the MAX tilt tracker during leveling onto that error. This is an

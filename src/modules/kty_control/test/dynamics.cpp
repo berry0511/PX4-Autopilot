@@ -99,11 +99,14 @@ int main()
 	kty::HorizontalControl::Input stick{};
 	Modes::velocityIntent(stick, M_PI_2, Modes::stick(.29), 0.);
 	assert(fabs(stick.goal(1) - 19.) < 1.e-5 && fabs(stick.goal(0)) < 1.e-5);
-	assert(fabs(stick.roll_limit - .05) < 1.e-9);
+	assert(fabs(stick.roll_limit - 9.5 * atan2(12., 980.665)) < 1.e-8);
 	Modes::velocityIntent(stick, 0., .9, .9);
 	assert(fabs(stick.goal.norm() - 100.) < 1.e-6);
-	assert(fabs(stick.roll_limit - sqrt(2.) * 3. * atan2(12., 980.665)) < 1.e-8);
-	stick.velocity = {0., -300.};
+	assert(fabs(stick.roll_limit - 50. * atan2(12., 980.665)) < 1.e-8);
+	stick.velocity = {0., 29.};
+	Modes::velocityIntent(stick, M_PI_2, .3, 0.);
+	assert(fabs(stick.roll_limit - .05) < 1.e-9);
+	stick.velocity = {0., 8.};
 	Modes::velocityIntent(stick, M_PI_2, .3, 0.);
 	assert(fabs(stick.roll_limit - 11. * atan2(12., 980.665)) < 1.e-8);
 	stick.velocity = {0., -2000.};

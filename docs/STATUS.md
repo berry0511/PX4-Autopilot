@@ -62,3 +62,8 @@ No measured wire latency, rotor feedback or physical qualification.
 
 DShot's 2 ms stop retries only override the one-shot backup with active
 motor callbacks. Preserve the periodic fallback timer on callback failure.
+
+sess152: use original coordinates for XY reset detection; preserve only the
+published collective across horizontal relock during a live pilot ramp.
+Align radial error with the pilot speed span and filter the ENU force
+entering disturbance estimation. No release or hardware validation.

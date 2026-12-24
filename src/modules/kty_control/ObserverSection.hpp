@@ -68,6 +68,12 @@ public:
 		return y;
 	}
 
+	// Unity DC gain sections only. Preserve the current coefficients.
+	void seed(double value)
+	{
+		_x1 = _x2 = _y1 = _y2 = value;
+	}
+
 	void subtract(double correction)
 	{
 		_x1 -= correction;
