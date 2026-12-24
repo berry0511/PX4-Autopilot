@@ -1,0 +1,84 @@
+# KTY engineering status · 2026-12-24
+
+Candidate only. Reference-mode axis effectiveness is configurable at startup;
+defaults and the independent, disabled-by-default voltage schedule are preserved.
+See src/modules/kty_control/README.md. Host tests and isolated simulation
+are not a propulsion calibration. No authorization for flight or release.
+
+sess141/142 investigation: candidate MAX low-collective RP authority bound
+upstream of native allocation and bounded paired accelerometer quarantine.
+No stick-based cutoff, no native detector or termination changes. Ground
+constraint, free descent, impact recovery and navigation tests pending.
+The H743 navigation adapter now admits datum-relative qualified XYZ PVT
+after baro capture and accounts for asynchronous force windows. Magnetic
+updates retain sample orientation. Dual-rate input unit tests passed;
+position, heading and real impact performance remain unqualified.
+
+Independent read-only review of 1afad3cefa found a variable gyro-period
+impulse error and magnetic history misses during startup. Pair the previous
+half impulse with its own period. Wait for bounded gyro history coverage
+before accepting a new magnetic vector; use it consistently at startup.
+Host input regressions cover both changes. Retain qualified relative N10
+height and XY; direct velocity experiments remain outside the product.
+Unresolved: support loss, impact navigation accuracy, source transitions
+and physical heading/position hold. No flight or release qualification.
+
+Phase 6 candidate, not flight qualified: published navigation uses NavigationCycle
+with baro datum and qualified receiver feedback on all four KTY targets.
+XY-only invalidation detaches horizontal control before Commander changes
+mode. No change to invalid-Z handling. Ground RP work deferred. Real-world
+position, heading, altitude and loss recovery remain unqualified.
+
+XY-only datum changes relock the horizontal target without reinitializing
+flight or Z. Observer-only guidance changes cannot consume the pilot lock.
+An origin change refreshes ref_timestamp. Verify with dual-rate tests
+and isolated recovery/invalidity injection; no change to flight gate.
+LAND drops the old XY target even on an observation-only loss; test with a displaced origin.
+Exiting LAND into HOLD brakes the last committed descent even after XY invalidation.
+
+sess148: paired clip/tail/clip handling without accepting polluted force,
+bracketed magnetic sampling, score and committed pilot diagnostics.
+No change to the 100 ms two-clip budget, gyro rejection, original
+termination or land detector. Old differential on complete attitude
+loss remains a flight blocker. Not for flight.
+
+sess148 motor stop candidate: explicit abandonment of the last public
+attitude in this arming, not superseded within a control-progress budget,
+latches motor disarmed values in MixingOutput until disarm. Non-motor
+failsafes, manual kill, termination and parachute requests remain separate.
+No immediate interlock on a silent publisher death without a withdrawal.
+Not a measured rotor stop; in-air activation causes loss of lift. Not for flight.
+
+A fresh non-withdrawn attitude is required even on fast re-arm. Explicit
+withdrawals include the last pre-arm solution; silent dropout requires
+native attitude invalidity plus >1 s of staleness. KTY arming updates
+wake automatic output scheduling and DShot prioritizes motor stop over
+pending configuration. Physical latency and frame delivery unverified.
+
+KTY motor authority is tied to the Commander arming epoch. Retained finite
+allocations older than this arm cannot command more than uniform armed idle.
+A latched stop overrides idle; DShot schedules backup stop attempts at 2 ms.
+No measured wire latency, rotor feedback or physical qualification.
+
+DShot's 2 ms stop retries only override the one-shot backup with active
+motor callbacks. Preserve the periodic fallback timer on callback failure.
+
+sess152: use original coordinates for XY reset detection; preserve only the
+published collective across horizontal relock during a live pilot ramp.
+Align radial error with the pilot speed span and filter the ENU force
+entering disturbance estimation. No release or hardware validation.
+
+CH8 candidate: restore allocator-driven mixer scheduling, bound armed fallback
+and keep native zero setpoints fresh under KTY-owned RC kill. RC kill and
+latched attitude loss both prioritize repeated DShot STOP over configuration.
+No landing override, no change to RC release semantics. Pin timing, ESC
+acceptance, RPM, sound and physical stop remain unverified; no flight release.
+
+Follow-up: reject same-arm pre-release motor samples, cancel interrupted
+DShot configuration and reject stale actuator/programming requests. A fresh
+command can restart motors after RC release while armed. An interrupted ESC
+write is not rolled back; inspect the ESC separately before any reuse.
+
+For KTY, inhibit ESC configuration while armed even if demand is zero.
+Discard cached actuator-test overrides at stop and release; deny tests
+while stopped. Does not suppress fresh flight commands on RC release.

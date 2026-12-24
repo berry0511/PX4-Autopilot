@@ -396,10 +396,16 @@ void GZBridge::magnetometerCallback(const gz::msgs::Magnetometer &msg)
 
 	_px4_mag.set_temperature(_temperature); // this will be static if no airspeed sensor is on the model.
 
+#if defined(CONFIG_MODULES_KTY_ESTIMATOR)
+	// kty_server.config already supplies an ENU world field in gauss.
+	// The sensor has applied its pose. Only FLU -> FRD remains.
+	_px4_mag.update(timestamp, msg.field_tesla().x(), -msg.field_tesla().y(), -msg.field_tesla().z());
+#else
 	// FIXME: once we're on jetty or later
 	// The magnetometer plugin publishes in units of gauss and in a weird left handed coordinate system
 	// https://github.com/gazebosim/gz-sim/pull/2460
 	_px4_mag.update(timestamp, -msg.field_tesla().y(), -msg.field_tesla().x(), msg.field_tesla().z());
+#endif
 }
 
 void GZBridge::airPressureCallback(const gz::msgs::FluidPressure &msg)

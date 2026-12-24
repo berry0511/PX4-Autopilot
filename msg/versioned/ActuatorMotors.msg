@@ -14,5 +14,3 @@ uint8 ACTUATOR_FUNCTION_MOTOR1 = 101 # output_functions.yaml Motor.start
 
 uint8 NUM_CONTROLS = 12 # output_functions.yaml Motor.count
 float32[12] control # [@range -1, 1] Normalized thrust. Where 1 means maximum positive thrust, -1 maximum negative (if not supported by the output, <0 maps to NaN). NaN maps to disarmed (stop the motors)
-
-# TOPICS actuator_motors kty_actuator_motors

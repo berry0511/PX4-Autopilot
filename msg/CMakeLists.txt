@@ -126,13 +126,6 @@ set(msg_files
 	InternalCombustionEngineStatus.msg
 	IridiumsbdStatus.msg
 	IrlockReport.msg
-	KtyControlHistory.msg
-	KtyControlReceipt.msg
-	KtyEstimatorReceipt.msg
-	KtyFlightState.msg
-	KtyGnssBaseline.msg
-	KtyGnssPvt.msg
-	KtyImu.msg
 	LandingGear.msg
 	LandingGearWheel.msg
 	LandingTargetInnovations.msg

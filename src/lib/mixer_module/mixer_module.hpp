@@ -164,6 +164,10 @@ public:
 	void setMaxTopicUpdateRate(unsigned max_topic_update_interval_us);
 
 	const actuator_armed_s &armed() const { return _armed; }
+#if defined(CONFIG_MODULES_KTY_CONTROL)
+	hrt_abstime stopReleasedAt() const { return _stop_released; }
+	bool hasBackupSchedule() const { return _has_backup_schedule; }
+#endif
 	bool isActuatorTestRunning() const { return _actuator_test.inTestMode(); }
 
 	void setAllFailsafeValues(uint16_t value);
@@ -188,11 +192,6 @@ public:
 	 * Returns the actual failsafe value taking into account the assigned function
 	 */
 	float actualFailsafeValue(int index) const;
-
-#if defined(CONFIG_ARCH_BOARD_PX4_SITL) && defined(CONFIG_MODULES_KTY_CONTROL)
-	// Bind before the first subscription allocation; never switch a running provider.
-	void bindKtyStop() { _kty_stop = true; }
-#endif
 
 	void setIgnoreLockdown(bool ignore_lockdown) { _ignore_lockdown = ignore_lockdown; }
 
@@ -265,6 +264,9 @@ private:
 	hrt_abstime _output_time_armed{0};
 	const bool _output_ramp_up; ///< if true, motors will ramp up from disarmed to min_output after arming
 
+#if defined(CONFIG_MODULES_KTY_CONTROL)
+	hrt_abstime _stop_released{};
+#endif
 	uORB::Subscription _armed_sub{ORB_ID(actuator_armed)};
 
 	uORB::PublicationMulti<actuator_outputs_s> _outputs_pub{ORB_ID(actuator_outputs)};
@@ -274,9 +276,6 @@ private:
 	unsigned _max_topic_update_interval_us{0}; ///< max topic update interval (0=unlimited)
 
 	bool _throttle_armed{false};
-#if defined(CONFIG_ARCH_BOARD_PX4_SITL) && defined(CONFIG_MODULES_KTY_CONTROL)
-	bool _kty_stop{false};
-#endif
 	bool _ignore_lockdown{false}; ///< if true, ignore the _armed.lockdown flag (for HIL outputs)
 
 	const SchedulingPolicy _scheduling_policy;
@@ -304,6 +303,12 @@ private:
 
 	uORB::SubscriptionCallbackWorkItem *_subscription_callback{nullptr}; ///< current scheduling callback
 
+
+#if defined(CONFIG_MODULES_KTY_CONTROL)
+	float _startup_thrust_factor{};
+	float _startup_motor_full{1.f};
+	bool _fixed_sim_outputs{};
+#endif
 
 	DEFINE_PARAMETERS(
 		(ParamInt<px4::params::MC_AIRMODE>) _param_mc_airmode,   ///< multicopter air-mode

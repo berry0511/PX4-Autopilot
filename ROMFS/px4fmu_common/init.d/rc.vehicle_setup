@@ -20,14 +20,7 @@ fi
 if [ $VEHICLE_TYPE = mc ]
 then
 	# Start standard multicopter apps.
-	if [ "$KTY_BENCH" = yes ]
-	then
-		kty_estimator start -b
-		kty_control start
-		land_detector start multicopter
-	else
-		. ${R}etc/init.d/rc.mc_apps
-	fi
+	. ${R}etc/init.d/rc.mc_apps
 fi
 
 #

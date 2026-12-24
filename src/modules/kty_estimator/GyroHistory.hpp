@@ -125,6 +125,27 @@ public:
 		return low ? &_entries[(start + low - 1) % capacity] : nullptr;
 	}
 
+	// Bracket a magnetic sample in the measured gyro history. No
+	// extrapolation or interpolation across holes, even across ring wrap.
+	bool magneticRotation(uint64_t stamp, matrix::Quatd &result) const
+	{
+		const Entry *a = atReceipt(stamp, 0.);
+		if (!a) { return false; }
+		result = matrix::Quatd{a->rotation};
+		if (a->time_us == stamp) { return true; }
+
+		const auto &b = _entries[(static_cast<unsigned>(a - _entries) + 1u) % capacity];
+		if (b.time_us < stamp || b.time_us - a->time_us > 10000) { return false; }
+		const matrix::Quatd next{b.rotation};
+		const double t = double(stamp - a->time_us) / double(b.time_us - a->time_us);
+		const double sign = result.dot(next) < 0. ? -1. : 1.;
+		for (int i = 0; i < 4; ++i) {
+			result(i) += t * (sign * next(i) - result(i));
+		}
+		result.normalize();
+		return result.isAllFinite();
+	}
+
 private:
 	static constexpr unsigned capacity = 1500;
 	Entry _entries[capacity];

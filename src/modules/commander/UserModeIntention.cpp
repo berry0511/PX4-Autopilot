@@ -42,12 +42,26 @@ UserModeIntention::UserModeIntention(const vehicle_status_s &vehicle_status,
 }
 
 bool UserModeIntention::change(uint8_t user_intended_nav_state, ModeChangeSource source, bool allow_fallback,
-			       bool force)
+			       bool force, bool from_failsafe)
 {
 	if (_handler) {
 		// If a replacement mode is selected, select the internal one instead. The replacement will be selected after.
 		user_intended_nav_state = _handler->getReplacedModeIfAny(user_intended_nav_state);
 	}
+
+#if defined(CONFIG_MODULES_KTY_CONTROL)
+	// A normal LAND or HOLD request during spool-up cancels the ramp.
+	// Reject the requested mode, including forced LAND. Never intercept a
+	// failsafe action or use PX4's early !landed edge as proof of lift.
+	if (!from_failsafe && isArmed() && !_vehicle_status.failsafe && !_vehicle_status.takeoff_time
+	    && (user_intended_nav_state == vehicle_status_s::NAVIGATION_STATE_AUTO_LAND
+		|| user_intended_nav_state == vehicle_status_s::NAVIGATION_STATE_AUTO_LOITER)) {
+		_cancel_armed_time = _vehicle_status.armed_time;
+		retryTakeoffCancel();
+
+		return false;
+	}
+#endif
 
 	// Always allow mode change while disarmed
 	bool always_allow = force || !isArmed();
@@ -88,6 +102,28 @@ bool UserModeIntention::change(uint8_t user_intended_nav_state, ModeChangeSource
 
 	return allow_change;
 }
+
+#if defined(CONFIG_MODULES_KTY_CONTROL)
+void UserModeIntention::retryTakeoffCancel()
+{
+	if (!_cancel_armed_time) {
+		return;
+	}
+
+	if (!isArmed() || _cancel_armed_time != _vehicle_status.armed_time) {
+		_cancel_armed_time = 0;
+		return;
+	}
+
+	kty_takeoff_cancel_s cancel{};
+	cancel.timestamp = hrt_absolute_time();
+	cancel.armed_time = _cancel_armed_time;
+
+	if (_cancel_pub.publish(cancel)) {
+		_cancel_armed_time = 0;
+	}
+}
+#endif
 
 void UserModeIntention::onDisarm()
 {

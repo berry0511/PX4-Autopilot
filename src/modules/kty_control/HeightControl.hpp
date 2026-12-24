@@ -1,5 +1,6 @@
 #pragma once
 
+#include <lib/kty/Timing.hpp>
 #include "AngleTracker.hpp"
 #include "VerticalObserver.hpp"
 
@@ -44,11 +45,11 @@ public:
 	}
 
 	bool advance(const Input &in, const VerticalObserver::Estimate &eso, double cosine, bool airborne,
-		     double previous, Output &out)
+		     double previous, double lag, Output &out, bool known = true)
 	{
 		out = {};
 
-		if (!in.valid() || !std::isfinite(eso.acceleration)
+		if (!in.valid() || !(lag > 0. && std::isfinite(lag)) || !std::isfinite(eso.acceleration)
 		    || !std::isfinite(eso.force) || !(eso.gain >= 10. && eso.gain <= 1000.)
 		    || !(cosine > 0. && cosine <= 1.) || !(previous >= 0. && previous <= 100.)) {
 			return false;
@@ -133,7 +134,7 @@ public:
 			out.trajectory = _ref;
 
 			if (takeoff || (velocity && _speed > 0.)) {
-				out.throttle = ramp(in.minimum, previous);
+				out.throttle = ramp(in.minimum, previous, known);
 
 			} else {
 				out.throttle = in.idle;
@@ -187,7 +188,7 @@ public:
 		// Upward Offboard tracks on the ground before the common launch ramp.
 		if (!airborne) {
 			_seeded = true;
-			out.throttle = ramp(in.minimum, previous);
+			out.throttle = ramp(in.minimum, previous, known);
 			return true;
 		}
 
@@ -224,7 +225,7 @@ public:
 		_error -= dt * (10. * out.error);
 		_rate -= 10. * out.error;
 		const double demand = fmax(1., eso.force) / eso.gain
-				      + static_cast<double>(.07f) * (10. * fmax(.3, cosine) * out.error + jerk) / eso.gain;
+				      + lag * (10. * fmax(.3, cosine) * out.error + jerk) / eso.gain;
 
 		if (!std::isfinite(demand) || !std::isfinite(_second) || !std::isfinite(_rate)
 		    || !std::isfinite(out.velocity)) {
@@ -236,13 +237,15 @@ public:
 	}
 
 private:
-	double ramp(double minimum, double previous)
+	double ramp(double minimum, double previous, bool known)
 	{
 		_error = _rate = _second = 0.;
-		return fmin(100., fmax(minimum, previous + dt * 20.));
+		// A missing allocation is not a measured zero. Hold only the
+		// current ramp request; never integrate through the outage.
+		return known ? fmin(100., fmax(minimum, previous + dt * 20.)) : previous;
 	}
 
-	static constexpr double dt = 1. / 400.;
+	static constexpr double dt = Timing::control_dt;
 	AngleTracker::Jet _ref{};
 	double _error{}, _rate{}, _second{};
 	float _duration{};

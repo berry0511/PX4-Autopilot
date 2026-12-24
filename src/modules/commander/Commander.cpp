@@ -92,14 +92,16 @@ typedef enum VEHICLE_MODE_FLAG {
 static constexpr bool operator ==(const actuator_armed_s &a, const actuator_armed_s &b)
 {
 	return (a.armed == b.armed &&
+		a.armed_time == b.armed_time &&
 		a.prearmed == b.prearmed &&
 		a.ready_to_arm == b.ready_to_arm &&
 		a.lockdown == b.lockdown &&
 		a.kill == b.kill &&
+		a.force_motor_stop == b.force_motor_stop &&
 		a.termination == b.termination &&
 		a.in_esc_calibration_mode == b.in_esc_calibration_mode);
 }
-static_assert(sizeof(actuator_armed_s) == 16, "actuator_armed equality operator review");
+static_assert(sizeof(actuator_armed_s) == 24, "actuator_armed equality operator review");
 
 #if defined(BOARD_HAS_POWER_CONTROL)
 static orb_advert_t tune_control_pub = nullptr;
@@ -677,6 +679,28 @@ transition_result_t Commander::arm(arm_disarm_reason_t calling_reason, bool run_
 		tune_negative(true);
 		return TRANSITION_DENIED;
 	}
+
+#if defined(CONFIG_MODULES_KTY_CONTROL)
+	// Never let the RC grace period (or force arm) grant motor authority
+	// without a fresh, non-withdrawn solution. Retain the arm-edge sample:
+	// a loss before the first post-arm publication still belongs to us.
+	vehicle_attitude_s attitude{};
+	kty_attitude_loss_s loss{};
+	const bool available = _kty_attitude_sub.copy(&attitude);
+	const bool withdrawn = _kty_loss_sub.copy(&loss) && loss.timestamp_sample >= attitude.timestamp_sample;
+	const hrt_abstime now = hrt_absolute_time();
+
+	if (!available || withdrawn || !attitude.timestamp_sample || attitude.timestamp_sample > attitude.timestamp
+	    || attitude.timestamp > now || now - attitude.timestamp_sample > 100_ms
+	    || !(fabsf(matrix::Quatf{attitude.q}.norm() - 1.f) <= 1.e-5f)) {
+		events::send(events::ID("commander_kty_arm_no_attitude"), events::Log::Critical,
+			     "Arming denied: no fresh attitude estimate");
+		tune_negative(true);
+		return TRANSITION_DENIED;
+	}
+
+	_kty_arm_sample = attitude.timestamp_sample;
+#endif
 
 	// allow a grace period for re-arming: preflight checks don't need to pass during that time, for example for accidental in-air disarming
 	if (calling_reason == arm_disarm_reason_t::rc_switch
@@ -1783,6 +1807,12 @@ void Commander::handleCommandsFromModeExecutors()
 
 unsigned Commander::handleCommandActuatorTest(const vehicle_command_s &cmd)
 {
+#if defined(CONFIG_MODULES_KTY_CONTROL)
+	if (_actuator_armed.kill || _actuator_armed.force_motor_stop) {
+		return vehicle_command_ack_s::VEHICLE_CMD_RESULT_DENIED;
+	}
+
+#endif
 	if (isArmed() || (_safety.isButtonAvailable() && !_safety.isSafetyOff())) {
 		return vehicle_command_ack_s::VEHICLE_CMD_RESULT_DENIED;
 	}
@@ -2011,6 +2041,10 @@ void Commander::run()
 		systemPowerUpdate();
 
 		landDetectorUpdate();
+#if defined(CONFIG_MODULES_KTY_CONTROL)
+		_user_mode_intention.retryTakeoffCancel();
+		checkKtyCommandAge();
+#endif
 
 		safetyButtonUpdate();
 
@@ -2115,6 +2149,7 @@ void Commander::run()
 
 		// update actuator_armed
 		_actuator_armed.armed = isArmed();
+		_actuator_armed.armed_time = _vehicle_status.armed_time;
 		_actuator_armed.prearmed = getPrearmState();
 		_actuator_armed.ready_to_arm = _vehicle_status.pre_flight_checks_pass || isArmed();
 		_actuator_armed.lockdown = _multicopter_throw_launch.isThrowLaunchInProgress();
@@ -2122,6 +2157,9 @@ void Commander::run()
 		_actuator_armed.termination = (_vehicle_status.nav_state == _vehicle_status.NAVIGATION_STATE_TERMINATION);
 		// _actuator_armed.in_esc_calibration_mode // VEHICLE_CMD_PREFLIGHT_CALIBRATION
 
+#if defined(CONFIG_MODULES_KTY_CONTROL)
+		checkKtyAttitudeLoss();
+#endif
 		// Send parachute command upon termination
 		if (!actuator_armed_prev.termination && _actuator_armed.termination && isArmed()) {
 			send_parachute_command();
@@ -2315,11 +2353,11 @@ void Commander::landDetectorUpdate()
 				events::send(events::ID("commander_landing_detected"), events::Log::Info, "Landing detected");
 
 			} else if (was_landed && !_vehicle_land_detected.landed) {
-				mavlink_log_info(&_mavlink_log_pub, "Takeoff detected\t");
-				events::send(events::ID("commander_takeoff_detected"), events::Log::Info, "Takeoff detected");
-				_vehicle_status.takeoff_time = hrt_absolute_time();
+				// Preserve PX4's auto-disarm interlock even without a control-state report.
 				_have_taken_off_since_arming = true;
-				_home_position.setTakeoffTime(_vehicle_status.takeoff_time);
+#if !defined(CONFIG_MODULES_KTY_CONTROL)
+				reportTakeoff(hrt_absolute_time());
+#endif
 			}
 
 			// automatically set or update home position
@@ -2336,6 +2374,111 @@ void Commander::landDetectorUpdate()
 			}
 		}
 	}
+
+#if defined(CONFIG_MODULES_KTY_CONTROL)
+	// A throttle ramp can clear landed before lift. Consume the MAX observation
+	// independently of the slower land detector; never use it to grant disarm.
+	if (isArmed() && !_vehicle_status.takeoff_time && !_vehicle_land_detected.landed) {
+		kty_flight_state_s state{};
+
+		if (_kty_flight_state_sub.update(&state) && state.airborne) {
+			const hrt_abstime now = hrt_absolute_time();
+
+			if (state.timestamp_sample > _vehicle_status.armed_time && state.timestamp_sample <= state.timestamp
+			    && state.timestamp <= now && now - state.timestamp_sample <= 50_ms) {
+				reportTakeoff(state.timestamp_sample);
+				_status_changed = true;
+			}
+		}
+	}
+#endif
+}
+
+#if defined(CONFIG_MODULES_KTY_CONTROL)
+void Commander::checkKtyAttitudeLoss()
+{
+	const hrt_abstime arm = _actuator_armed.armed ? _vehicle_status.armed_time : 0;
+
+	if (!arm || _kty_stop_arm != arm) {
+		_kty_stop_arm = 0;
+	}
+
+	if (arm && !_kty_stop_arm && !_actuator_armed.in_esc_calibration_mode) {
+		kty_attitude_loss_s loss{};
+		vehicle_attitude_s attitude{};
+		const bool reported = _kty_loss_sub.copy(&loss);
+		const bool available = _kty_attitude_sub.copy(&attitude);
+		const hrt_abstime now = hrt_absolute_time();
+		const bool withdrawn = reported && _kty_arm_sample && loss.timestamp_sample >= _kty_arm_sample
+				       && available && attitude.timestamp_sample == loss.timestamp_sample
+				       && attitude.timestamp >= attitude.timestamp_sample && attitude.timestamp <= loss.timestamp
+				       && now >= loss.timestamp && now - loss.timestamp >= kty::Timing::progress_limit_us;
+		// A silent producer is not an explicit withdrawal. Require native
+		// invalidity AND the native stale threshold, not a missed IMU tick.
+		const bool silent = _failsafe_flags.attitude_invalid && now >= arm && now - arm > 1_s
+				    && (!available || (now >= attitude.timestamp && now - attitude.timestamp > 1_s));
+
+		if ((withdrawn || silent) && !_kty_attitude_sub.updated()) {
+			_kty_stop_arm = arm;
+			PX4_ERR("KTY: attitude lost; motor stop latched");
+			events::send(events::ID("commander_kty_attitude_stop"), events::Log::Critical,
+				     "Attitude lost: motor stop latched until disarm");
+		}
+	}
+
+	_actuator_armed.force_motor_stop = _kty_stop_arm != 0;
+}
+
+void Commander::checkKtyCommandAge()
+{
+	// Sample the receipt issued *after* both setpoints, independently of
+	// the controller's work queue. Motor re-publication is not progress.
+	const auto takeoff = _vehicle_status.takeoff_time;
+
+	if (!isArmed() || !takeoff || takeoff < _vehicle_status.armed_time || _vehicle_land_detected.landed
+	    || !_vehicle_control_mode.flag_control_rates_enabled || !_vehicle_control_mode.flag_control_allocation_enabled
+	    || _actuator_armed.kill || _actuator_armed.lockdown || _actuator_armed.termination
+	    || _actuator_armed.in_esc_calibration_mode) {
+		_kty_stalled = false;
+		_kty_warned = 0;
+		_kty_last_sample = 0;
+		return;
+	}
+
+	kty_flight_state_s state{};
+	const bool received = _kty_flight_state_sub.copy(&state);
+	const auto now = hrt_absolute_time();
+	// A zero receipt is a withdrawal, not a new control sample. Never
+	// date progress from the invalidation or a repeated publication.
+	if (_kty_last_sample < takeoff) { _kty_last_sample = takeoff; }
+
+	if (received && state.timestamp_sample > _kty_last_sample && state.timestamp_sample <= state.timestamp
+	    && state.timestamp <= now) {
+		_kty_last_sample = state.timestamp_sample;
+	}
+
+	if (now < _kty_last_sample || now - _kty_last_sample < kty::Timing::progress_limit_us) {
+		_kty_stalled = false;
+		return;
+	}
+
+	// A diagnostic deadline, not authority to cut thrust or deploy a chute.
+	if (!_kty_stalled && (!_kty_warned || now - _kty_warned >= 1_s)) {
+		_kty_warned = now;
+		_kty_stalled = true;
+		mavlink_log_critical(&_mavlink_log_pub, "KTY: control receipt overdue");
+		events::send(events::ID("commander_kty_command_overdue"), events::Log::Critical,
+			     "KTY control receipt overdue");
+	}
+}
+#endif
+
+void Commander::reportTakeoff(hrt_abstime sample)
+{
+	mavlink_log_info(&_mavlink_log_pub, "Takeoff detected\t");
+	events::send(events::ID("commander_takeoff_detected"), events::Log::Info, "Takeoff detected");
+	_vehicle_status.takeoff_time = sample;
+	_home_position.setTakeoffTime(sample);
 }
 
 void Commander::safetyButtonUpdate()
@@ -2525,7 +2668,7 @@ bool Commander::handleModeIntentionAndFailsafe()
 
 	// Force intended mode if changed by the failsafe state machine
 	if (state.user_intended_mode != updated_user_intented_mode) {
-		_user_mode_intention.change(updated_user_intented_mode, ModeChangeSource::User, false, true);
+		_user_mode_intention.change(updated_user_intented_mode, ModeChangeSource::User, false, true, true);
 		_user_mode_intention.getHadModeChangeAndClear();
 	}
 

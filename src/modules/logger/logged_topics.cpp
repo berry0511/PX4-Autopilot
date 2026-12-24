@@ -45,6 +45,15 @@ using namespace px4::logger;
 
 void LoggedTopics::add_default_topics()
 {
+#if defined(CONFIG_MODULES_KTY_ESTIMATOR)
+	// Older SD profiles predate these topics. Explicit user intervals
+	// are applied later by add_topics_from_file().
+	add_topic("kty_mag_status");
+	add_topic("kty_attitude_loss");
+#if defined(CONFIG_MODULES_KTY_CONTROL)
+	add_topic("kty_pilot_status");
+#endif
+#endif
 	add_topic("action_request");
 	add_topic("actuator_armed");
 	add_optional_topic("actuator_controls_status_0", 300);
@@ -219,13 +228,7 @@ void LoggedTopics::add_default_topics()
 	add_topic_multi("distance_sensor", 1000, 2);
 	add_optional_topic_multi("sensor_accel", 1000, 4);
 	add_topic_multi("sensor_baro", 1000, 4);
-#if defined(CONFIG_MODULES_KTY_ESTIMATOR)
-	add_topic_multi("sensor_gps", 0, 2);
-	add_topic_multi("kty_gnss_pvt", 0, 2);
-	add_topic("debug_array");
-#else
 	add_topic_multi("sensor_gps", 1000, 2);
-#endif
 	add_topic_multi("sensor_gnss_relative", 1000, 1);
 	add_optional_topic_multi("sensor_gyro", 1000, 4);
 	add_topic_multi("sensor_mag", 1000, 4);

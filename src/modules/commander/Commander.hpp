@@ -80,6 +80,12 @@
 #include <uORB/topics/vehicle_command.h>
 #include <uORB/topics/vehicle_global_position.h>
 #include <uORB/topics/vehicle_land_detected.h>
+#if defined(CONFIG_MODULES_KTY_CONTROL)
+#include <uORB/topics/kty_flight_state.h>
+#include <uORB/topics/kty_attitude_loss.h>
+#include <uORB/topics/vehicle_attitude.h>
+#include <lib/kty/Timing.hpp>
+#endif
 #include <uORB/topics/vtol_vehicle_status.h>
 
 using math::constrain;
@@ -182,6 +188,7 @@ private:
 	void systemPowerUpdate();
 
 	void landDetectorUpdate();
+	void reportTakeoff(hrt_abstime sample);
 
 	void safetyButtonUpdate();
 
@@ -306,6 +313,18 @@ private:
 	uORB::Subscription					_vehicle_command_sub{ORB_ID(vehicle_command)};
 	uORB::Subscription					_vehicle_command_mode_executor_sub{ORB_ID(vehicle_command_mode_executor)};
 	uORB::Subscription					_vehicle_land_detected_sub{ORB_ID(vehicle_land_detected)};
+#if defined(CONFIG_MODULES_KTY_CONTROL)
+	void checkKtyCommandAge();
+	void checkKtyAttitudeLoss();
+	hrt_abstime _kty_stop_arm{};
+	hrt_abstime _kty_arm_sample{};
+	uORB::Subscription _kty_loss_sub{ORB_ID(kty_attitude_loss)};
+	uORB::Subscription _kty_attitude_sub{ORB_ID(vehicle_attitude)};
+	bool _kty_stalled{};
+	hrt_abstime _kty_warned{};
+	hrt_abstime _kty_last_sample{};
+	uORB::Subscription _kty_flight_state_sub{ORB_ID(kty_flight_state)};
+#endif
 	uORB::Subscription					_vtol_vehicle_status_sub{ORB_ID(vtol_vehicle_status)};
 
 	uORB::SubscriptionInterval				_parameter_update_sub{ORB_ID(parameter_update), 1_s};

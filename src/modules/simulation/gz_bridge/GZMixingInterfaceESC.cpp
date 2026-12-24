@@ -32,33 +32,10 @@
  ****************************************************************************/
 
 #include "GZMixingInterfaceESC.hpp"
-#include <cstdlib>
-#include <cstring>
 
 bool GZMixingInterfaceESC::init(const std::string &model_name)
 {
 
-#if defined(CONFIG_MODULES_KTY_CONTROL)
-	const char *bench = std::getenv("PX4_KTY_X500_BENCH");
-	_bench = bench && std::strcmp(bench, "1") == 0;
-	const char *stop = std::getenv("PX4_KTY_X500_STOP");
-
-	if (stop && std::strcmp(stop, "1") == 0) {
-		_mixing_output.bindKtyStop();
-		_stop_only = true;
-		_bench = false;
-
-	} else if (const char *flight = std::getenv("PX4_KTY_X500_FLIGHT"); flight && !strcmp(flight, "1")) {
-		_flight = true;
-		_revoked = _bench || model_name.rfind("x500_", 0) != 0;
-		_bench = false;
-
-	} else if (_bench) {
-		// No normal motor setpoints: only the platform's disarmed actuator test.
-		_mixing_output.bindKtyStop();
-	}
-
-#endif
 	// ESC feedback: /x500/command/motor_speed
 	std::string motor_speed_topic = "/" + model_name + "/command/motor_speed";
 
@@ -85,90 +62,6 @@ bool GZMixingInterfaceESC::init(const std::string &model_name)
 	return true;
 }
 
-#if defined(CONFIG_MODULES_KTY_CONTROL)
-bool GZMixingInterfaceESC::flightAllowed(const float *outputs, unsigned count)
-{
-	const auto now = hrt_absolute_time();
-	const auto &armed = _mixing_output.armed();
-	actuator_motors_s frame{};
-	vehicle_local_position_s nav{};
-	vehicle_status_s status{};
-
-	bool ok = !_revoked && count == 4 && armed.armed && !armed.lockdown && !armed.kill && !armed.termination
-		  && !armed.in_esc_calibration_mode && now - armed.timestamp <= 750000 && !_mixing_output.isActuatorTestRunning()
-		  && _status.copy(&status) && now - status.timestamp <= 750000 && !status.failsafe && !status.gcs_connection_lost
-		  && status.arming_state == vehicle_status_s::ARMING_STATE_ARMED
-		  && (status.nav_state == vehicle_status_s::NAVIGATION_STATE_AUTO_TAKEOFF
-		      || (_driving && status.nav_state == vehicle_status_s::NAVIGATION_STATE_AUTO_LOITER))
-		  && _local.copy(&nav) && now - nav.timestamp_sample <= 10000 && nav.xy_valid && nav.z_valid
-		  && nav.v_xy_valid && nav.v_z_valid && nav.heading_good_for_control && _motors.copy(&frame) && frame.timestamp_sample
-		  && now - frame.timestamp_sample <= 10000 && frame.timestamp_sample <= frame.timestamp && frame.timestamp <= now;
-
-	for (unsigned i = 0; ok && i < 4; ++i) {
-		ok = static_cast<int>(_mixing_output.outputFunction(i)) == static_cast<int>(OutputFunction::Motor1) + int(i)
-		     && frame.control[i] >= 0.f && frame.control[i] <= 1.f && outputs[i] >= 0.f && outputs[i] <= 1000.f;
-	}
-
-	if (_driving && !ok && !_revoked) {
-		_revoked = true;
-		PX4_WARN("x500 ESC revoked");
-	}
-
-	_driving = ok;
-	return ok;
-}
-
-bool GZMixingInterfaceESC::benchAllowed(const float *outputs, unsigned count)
-{
-	if (!_mixing_output.isActuatorTestRunning()) {
-		_bench_blocked = false;
-		_bench_start = 0;
-		_bench_motor = -1;
-		return false;
-	}
-
-	const hrt_abstime now = hrt_absolute_time();
-	const auto &armed = _mixing_output.armed();
-	vehicle_local_position_s nav{};
-
-	if (!_bench_start) {
-		_bench_start = now;
-	}
-
-	// Independent of the requested test timeout. No auto-resume after loss.
-	if (_bench_blocked || count != 4 || !now || now - _bench_start >= 750000
-	    || !armed.timestamp || now - armed.timestamp > 750000 || armed.armed || armed.lockdown
-	    || armed.kill || armed.termination || armed.in_esc_calibration_mode
-	    || !_local.copy(&nav) || !nav.timestamp_sample || now - nav.timestamp_sample > 5000
-	    || !nav.xy_valid || !nav.v_xy_valid || !nav.z_valid || !nav.v_z_valid) {
-		_bench_blocked = true;
-		return false;
-	}
-
-	int selected = -1;
-
-	for (int i = 0; i < 4; ++i) {
-		if (static_cast<int>(_mixing_output.outputFunction(i)) != static_cast<int>(OutputFunction::Motor1) + i
-		    || !(outputs[i] >= 0.f && outputs[i] <= 250.f) || (outputs[i] > 0.f && selected >= 0)) {
-			_bench_blocked = true;
-			return false;
-		}
-
-		if (outputs[i] > 0.f) {
-			selected = i;
-		}
-	}
-
-	if (_bench_motor >= 0 && selected != _bench_motor) {
-		_bench_blocked = true;
-		return false;
-	}
-
-	_bench_motor = selected;
-	return selected >= 0;
-}
-#endif
-
 bool GZMixingInterfaceESC::updateOutputs(float outputs[MAX_ACTUATORS], unsigned num_outputs, unsigned num_control_groups_updated)
 {
 	unsigned active_output_count = 0;
@@ -182,17 +75,6 @@ bool GZMixingInterfaceESC::updateOutputs(float outputs[MAX_ACTUATORS], unsigned 
 		}
 	}
 
-#if defined(CONFIG_MODULES_KTY_CONTROL)
-	const bool inhibit = _stop_only || (_flight && !flightAllowed(outputs, active_output_count))
-			     || (_bench && !benchAllowed(outputs, active_output_count));
-
-	if (inhibit) {
-		// Emit an explicit four-channel stop even if the mapping disappears.
-		active_output_count = 4;
-	}
-
-#endif
-
 	if (active_output_count > 0) {
 		gz::msgs::Actuators rotor_velocity_message;
 
@@ -201,14 +83,6 @@ bool GZMixingInterfaceESC::updateOutputs(float outputs[MAX_ACTUATORS], unsigned 
 		vel->Reserve(active_output_count);
 
 		for (unsigned i = 0; i < active_output_count; ++i) {
-#if defined(CONFIG_MODULES_KTY_CONTROL)
-			// Also exclude actuator-test overrides and nonzero failsafe mappings.
-			if (inhibit) {
-				vel->Add(0.);
-				continue;
-			}
-
-#endif
 			vel->Add(static_cast<double>(outputs[i]));
 		}
 
@@ -225,14 +99,6 @@ void GZMixingInterfaceESC::Run()
 	pthread_mutex_lock(&_node_mutex);
 	_mixing_output.update();
 	_mixing_output.updateSubscriptions(false);
-#if defined(CONFIG_MODULES_KTY_CONTROL)
-
-	if (_bench || _flight) {
-		// Enforce timeouts even if the controller stops publishing.
-		ScheduleDelayed(2500);
-	}
-
-#endif
 	pthread_mutex_unlock(&_node_mutex);
 }
 

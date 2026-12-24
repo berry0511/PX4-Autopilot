@@ -34,7 +34,7 @@ public:
 	}
 
 	// Phase 1: consume the last completed input, never this tick's request.
-	bool correct(double acceleration, Estimate &out)
+	bool correct(double acceleration, Estimate &out, bool valid_input = true)
 	{
 		out = {};
 
@@ -44,7 +44,7 @@ public:
 
 		const double measured = acceleration + gravity;
 
-		if (_drive > .01) {
+		if (valid_input && _drive_known && _drive > .01) {
 			const double observed = measured / (_drive * _cosine);
 			// Scalar equal-pole tracker: (D+p)^4 g = p^4 observed.
 			const double fourth = ((_p * (observed - _gain) - 4. * _rate) * _p - 6. * _second)
@@ -75,14 +75,20 @@ public:
 	}
 
 	// Phase 2: accept the completed allocation, including a held output on divider ticks.
-	bool feedback(double thrust, double cosine)
+	bool feedback(double thrust, double cosine, bool valid_input = true)
 	{
 		if (!_pending || !(thrust >= 0. && thrust <= 100. && cosine > 0. && cosine <= 1.)) {
 			return invalidate();
 		}
 
-		_drive += _alpha * (thrust - _drive);
-		_cosine = cosine;
+		// Unknown allocation is not zero thrust. Freeze model and gain;
+		// acceleration correction remains live from the inertial sample.
+		if (valid_input) {
+			if (!_drive_known) { _drive = thrust; }
+			_drive += _alpha * (thrust - _drive);
+			_cosine = cosine;
+		}
+		_drive_known = valid_input;
 		_pending = false;
 		return true;
 	}
@@ -98,6 +104,6 @@ private:
 	double _dt{}, _p{}, _alpha{}, _drive{}, _cosine{1.};
 	double _gain{}, _rate{}, _second{}, _third{}, _model{};
 	ObserverSection _filter{};
-	bool _ready{}, _pending{};
+	bool _ready{}, _pending{}, _drive_known{true};
 };
 }

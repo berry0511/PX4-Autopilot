@@ -45,6 +45,13 @@ if [ -z "${PX4_GZ_STANDALONE}" ]; then
 			. ../gz_env.sh
 		fi
 
+		if [ "${kty_require_enu_mag:-0}" = 1 ] && {
+			! grep -q '<use_earth_frame_ned>false</use_earth_frame_ned>' "${GZ_SIM_SERVER_CONFIG_PATH}" ||
+			! grep -q '<use_units_gauss>true</use_units_gauss>' "${GZ_SIM_SERVER_CONFIG_PATH}"
+		}; then
+			echo "ERROR [kty] expected ENU world magnetic field in gauss"
+			exit 1
+		fi
 		echo "INFO  [init] Starting gazebo with world: ${PX4_GZ_WORLDS}/${PX4_GZ_WORLD}.sdf"
 
 		${gz_command} ${gz_sub_command} --verbose=${GZ_VERBOSE:=1} -r -s "${PX4_GZ_WORLDS}/${PX4_GZ_WORLD}.sdf" &
@@ -55,6 +62,10 @@ if [ -z "${PX4_GZ_STANDALONE}" ]; then
 		fi
 
 	else
+		if [ "${kty_require_enu_mag:-0}" = 1 ]; then
+			echo "ERROR [kty] cannot verify magnetic frame of an external world"
+			exit 1
+		fi
 		# Gazebo is already running
 		echo "INFO  [init] gazebo already running world: ${gz_world}"
 		PX4_GZ_WORLD=${gz_world}

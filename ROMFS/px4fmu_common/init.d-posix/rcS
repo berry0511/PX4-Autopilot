@@ -162,7 +162,7 @@ param set-default COM_RAM_MAX -1
 param set-default COM_RC_IN_MODE 1
 
 # Speedup SITL startup
-param set-default -s EKF2_REQ_GPS_H 0.5
+param set-default EKF2_REQ_GPS_H 0.5
 
 param set-default IMU_GYRO_FFT_EN 1
 
@@ -288,33 +288,7 @@ fi
 #
 # Configure vehicle type specific parameters.
 # Note: rc.vehicle_setup is the entry point for all vehicle type specific setup.
-if [ "$PX4_KTY_X500_FLIGHT" = "1" ] || [ "$PX4_KTY_X500_SHADOW" = "1" ] || [ "$PX4_KTY_X500_STOP" = "1" ] || [ "$PX4_KTY_X500_BENCH" = "1" ]
-then
-	# No native control stack or allocator in the opt-in KTY SITL profiles.
-	if [ "$PX4_SIM_MODEL" != "gz_x500" ] || ! param compare -s SYS_AUTOSTART 4001
-	then
-		echo "ERROR [init] KTY x500 shadow requires gz_x500 (4001)"
-		exit 1
-	fi
-
-	land_detector start multicopter || exit 1
-	if [ "$PX4_KTY_X500_STOP" = "1" ]
-	then
-		kty_control start -o || exit 1
-	elif [ "$PX4_KTY_X500_FLIGHT" = "1" ]
-	then
-		if [ "$PX4_KTY_X500_BENCH" = "1" ] || [ "$PX4_KTY_X500_SHADOW" = "1" ]
-		then
-			echo "ERROR [init] conflicting KTY profiles"
-			exit 1
-		fi
-		kty_control start -f || exit 1
-	else
-		kty_control start -x || exit 1
-	fi
-else
-	. ${R}etc/init.d/rc.vehicle_setup
-fi
+. ${R}etc/init.d/rc.vehicle_setup
 
 navigator start
 

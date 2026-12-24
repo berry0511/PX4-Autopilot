@@ -1,0 +1,117 @@
+#!/bin/sh
+# H743 SIH only. No SD boot overrides, physical sensors, output drivers or passthrough.
+set +e
+set R /
+. ${R}etc/init.d/rc.filepaths
+ver all
+echo "KTY SIH - virtual Quad X only"
+set STORAGE_AVAILABLE no
+if [ -b /dev/mmcsd0 ]
+then
+	if mount -t vfat /dev/mmcsd0 /fs/microsd
+	then
+		set STORAGE_AVAILABLE yes
+	fi
+fi
+set KTY_PLATFORM yes
+if ! param select $PARAM_FILE
+then
+	set KTY_PLATFORM no
+fi
+if [ $STORAGE_AVAILABLE = yes ]
+then
+	if ! param load-or-init
+	then
+		set KTY_PLATFORM no
+	fi
+else
+	echo "WARN [kty] no SIH parameter persistence or logging"
+fi
+param set SYS_AUTOSTART 1100
+. ${R}etc/init.d/airframes/1100_rc_quad_x_sih.hil
+param set IMU_GYRO_RATEMAX 800
+param set IMU_INTEG_RATE 800
+param set SENS_IMU_MODE 0
+param set SENS_MAG_MODE 1
+param set-default SDLOG_MODE 2
+param set-default SDLOG_BACKEND 1
+dataman start -r
+send_event start
+load_mon start
+if ! param compare SYS_HITL 2
+then
+	set KTY_PLATFORM no
+fi
+if ! param compare SYS_AUTOSTART 1100
+then
+	set KTY_PLATFORM no
+fi
+if ! param compare SIH_VEHICLE_TYPE 0
+then
+	set KTY_PLATFORM no
+fi
+if ! param compare IMU_GYRO_RATEMAX 800
+then
+	set KTY_PLATFORM no
+fi
+if ! param compare IMU_INTEG_RATE 800
+then
+	set KTY_PLATFORM no
+fi
+if ! sensors start -h
+then
+	set KTY_PLATFORM no
+fi
+if ! simulator_sih start
+then
+	set KTY_PLATFORM no
+fi
+if ! sensor_baro_sim start
+then
+	set KTY_PLATFORM no
+fi
+if ! sensor_mag_sim start
+then
+	set KTY_PLATFORM no
+fi
+if ! sensor_gps_sim start
+then
+	set KTY_PLATFORM no
+fi
+if ! rc_update start
+then
+	set KTY_PLATFORM no
+fi
+if ! manual_control start
+then
+	set KTY_PLATFORM no
+fi
+if ! commander start -h
+then
+	set KTY_PLATFORM no
+fi
+if ! pwm_out_sim start -m hil
+then
+	set KTY_PLATFORM no
+fi
+if [ $KTY_PLATFORM = yes ]
+then
+	set KTY_EST_ARGS -b
+	. ${R}etc/init.d/rc.kty_apps
+else
+	echo "ERROR [kty] SIH startup incomplete"
+fi
+rc_input start
+if ! cdcacm_autostart start
+then
+	mavlink start -d /dev/ttyACM0
+fi
+navigator start
+if [ $STORAGE_AVAILABLE = yes ]
+then
+	set LOGGER_ARGS ""
+	set LOGGER_BUF 64
+	. ${R}etc/init.d/rc.logging
+fi
+param lock
+mavlink boot_complete

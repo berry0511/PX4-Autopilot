@@ -38,6 +38,9 @@
 #include <uORB/topics/vehicle_control_mode.h>
 #include <uORB/topics/vehicle_status.h>
 #include <uORB/topics/vehicle_land_detected.h>
+#if defined(CONFIG_MODULES_KTY_CONTROL)
+# include <uORB/topics/kty_flight_state.h>
+#endif
 
 class MavlinkStreamExtendedSysState : public MavlinkStream
 {
@@ -66,13 +69,16 @@ private:
 	uORB::Subscription _landed_sub{ORB_ID(vehicle_land_detected)};
 	uORB::Subscription _pos_sp_triplet_sub{ORB_ID(position_setpoint_triplet)};
 	uORB::Subscription _control_mode_sub{ORB_ID(vehicle_control_mode)};
+#if defined(CONFIG_MODULES_KTY_CONTROL)
+	uORB::Subscription _flight_sub{ORB_ID(kty_flight_state)};
+#endif
 	mavlink_extended_sys_state_t _msg{};
 
 	bool send() override
 	{
 		bool updated = false;
 
-		vehicle_status_s status;
+		vehicle_status_s status{};
 
 		if (_status_sub.copy(&status)) {
 			updated = true;
@@ -101,7 +107,20 @@ private:
 			if (land_detected.landed) {
 				_msg.landed_state = MAV_LANDED_STATE_ON_GROUND;
 
-			} else if (!land_detected.landed) {
+#if defined(CONFIG_MODULES_KTY_CONTROL)
+			} else if (status.arming_state == vehicle_status_s::ARMING_STATE_ARMED
+				   && !status.takeoff_time && !status.failsafe) {
+				// A throttle ramp is not lift. Until Commander confirms takeoff,
+				// require positive current-epoch evidence even for "on ground".
+				kty_flight_state_s state{};
+				const hrt_abstime now = hrt_absolute_time();
+				const bool ground = status.armed_time && _flight_sub.copy(&state) && !state.airborne
+						    && state.timestamp_sample > status.armed_time && state.timestamp_sample <= state.timestamp
+						    && state.timestamp <= now && now - state.timestamp_sample <= 50000;
+				_msg.landed_state = ground ? MAV_LANDED_STATE_ON_GROUND : MAV_LANDED_STATE_UNDEFINED;
+
+#endif
+			} else {
 				_msg.landed_state = MAV_LANDED_STATE_IN_AIR;
 
 				vehicle_control_mode_s control_mode;

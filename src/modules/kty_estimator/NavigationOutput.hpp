@@ -1,8 +1,10 @@
 #pragma once
 
+#include <lib/kty/Timing.hpp>
 #include "NavigationErrors.hpp"
 #include <uORB/Publication.hpp>
 #include <uORB/topics/kty_control_history.h>
+#include <uORB/topics/kty_attitude_loss.h>
 #include <uORB/topics/vehicle_attitude.h>
 #include <uORB/topics/vehicle_global_position.h>
 #include <uORB/topics/vehicle_local_position.h>
@@ -16,10 +18,22 @@ struct NavigationOutput {
 	{
 		if (vehicle) {
 			history.advertise();
+			loss.advertise();
+		}
+	}
+
+	// A historical tuple never identifies the public solution. Send the
+	// withdrawal once, before starting another alignment, not on a local aid loss.
+	void withdrawAttitude(uint64_t now)
+	{
+		if (last_public && loss.publish(kty_attitude_loss_s{now, last_public})) {
+			last_public = 0;
 		}
 	}
 
 	const bool vehicle_enabled;
+	uint64_t last_public{};
+	uORB::Publication<kty_attitude_loss_s> loss{ORB_ID(kty_attitude_loss)};
 	uORB::Publication<kty_control_history_s> history{ORB_ID(kty_control_history)};
 	uORB::Publication<vehicle_attitude_s> vehicle_attitude{ORB_ID(vehicle_attitude)};
 	uORB::Publication<vehicle_local_position_s> vehicle_local{ORB_ID(vehicle_local_position)};
@@ -36,24 +50,27 @@ struct NavigationOutput {
 	vehicle_attitude_s a{};
 	vehicle_odometry_s o{};
 	uint64_t epoch{}, reference{};
+	double reference_lat_rad{}, reference_lon_rad{};
+	uint64_t clip_gyro_start{}, clip_accel_start{};
 	bool heading_aided{};
 	bool had_xy{}, had_z{}, had_vxy{}, had_vz{}, interrupted{};
 
-	// KTY SITL instrumentation cap, not a MAX timeout or control authority.
+	// Timestamp of the actual aiding measurement, not the scan that
+	// consumed it. A cached report cannot extend propagation indefinitely.
 	uint64_t last_heading_aid{};
 
-	bool headingAvailable(uint64_t sample, bool selected, float health)
+	static bool currentAid(uint64_t sample, uint64_t now, uint64_t mag, float health)
 	{
-		if (!(health > 0.f) || !std::isfinite(health) || sample < last_heading_aid) {
-			last_heading_aid = 0;
-			return false;
-		}
+		return mag && mag <= sample && sample <= now && now - mag <= 250000
+		       && std::isfinite(health) && health > 0.f;
+	}
 
-		if (selected) {
-			last_heading_aid = sample;
-		}
-
-		return last_heading_aid && sample - last_heading_aid <= 15000000ULL;
+	// The existing propagation horizon bounds earth-referenced navigation,
+	// not body rates, tilt or vertical control. It is not a MAX gain.
+	static bool horizontalReference(uint64_t sample, uint64_t last_aid, float health)
+	{
+		return last_aid && last_aid <= sample && sample - last_aid <= 15000000ULL
+		       && std::isfinite(health) && health > 0.f;
 	}
 
 	// Receiver accuracy plus disagreement, not a covariance. Board inputs
@@ -88,11 +105,59 @@ struct NavigationOutput {
 		l.eph = g.eph = static_cast<float>(double(gps_eph) + fabs(dt) * double(gps_speed_accuracy) + hypot(dn, de));
 	}
 
+	// PX4 can pair a pending global report with a newer local report.
+	// GLOBAL_POSITION_INT converts velocity to signed cm/s without checking
+	// validity. Keep the invalid flags and provide finite placeholders only
+	// on the public copy. Never substitute them in state, history or deltas.
+	static bool prepareVehiclePosition(vehicle_local_position_s &current, const vehicle_global_position_s &global_pos)
+	{
+		const auto representable = [](float speed) {
+			const float cms = speed * 100.f;
+			return cms >= -32768.f && cms <= 32767.f;
+		};
+
+		if (!current.xy_valid) { current.x = current.y = NAN; }
+		if (!current.z_valid) { current.z = NAN; }
+
+		if (!current.v_xy_valid || !representable(current.vx) || !representable(current.vy)) {
+			current.v_xy_valid = false;
+			current.vx = current.vy = 0.f;
+		}
+
+		if (!current.v_z_valid || !representable(current.vz)) {
+			current.v_z_valid = false;
+			current.vz = 0.f;
+		}
+
+		if (!std::isfinite(current.heading)) {
+			current.heading = 0.f;
+			current.heading_good_for_control = false;
+			return false;
+		}
+
+		return global_pos.lat_lon_valid && global_pos.alt_valid && current.v_xy_valid && current.v_z_valid
+		       && std::isfinite(global_pos.lat) && std::isfinite(global_pos.lon) && std::isfinite(global_pos.alt);
+	}
+
 	void update(uint64_t now, uint64_t sample, uint64_t session, const matrix::Quatd &q,
-		    const InertialPrediction &state, const NavigationErrors &nav, bool heading,
+		    const InertialPrediction &state, const NavigationErrors &nav, uint64_t mag, float health,
 		    const vehicle_imu_s *paired = nullptr, bool historical = false, uint64_t accel_end = 0)
 	{
-		if (!heading || !q.isAllFinite() || !state.position.isAllFinite() || !state.velocity.isAllFinite()) {
+		if (interrupted || epoch != session || sample < last_heading_aid) {
+			last_heading_aid = 0;
+		}
+
+		heading_aided = currentAid(sample, now, mag, health) && mag >= session && mag >= last_heading_aid && !historical;
+
+		if (heading_aided) {
+			last_heading_aid = mag;
+		}
+
+		const bool referenced = horizontalReference(sample, last_heading_aid, health);
+
+		if (!last_heading_aid || (!vehicle_enabled && !referenced)
+		    || !q.isAllFinite() || fabs(q.norm_squared() - 1.) > 1.e-6
+		    || !state.position.isAllFinite() || !state.velocity.isAllFinite()) {
 			interrupted = true;
 			return;
 		}
@@ -123,15 +188,23 @@ struct NavigationOutput {
 			o.q[i] = a.q[i] = static_cast<float>(q(i));
 		}
 
-		if (restart || !nav.origin.initialized) {
+		// Compare in the source domain. A fused multiply-subtract against the
+		// rounded published degrees can report motion of a stationary datum.
+		const bool changed_origin = reference && nav.origin.initialized
+					    && (fabs(reference_lat_rad - nav.origin.lat0) > 0.
+						|| fabs(reference_lon_rad - nav.origin.lon0) > 0.);
+
+		if (restart || changed_origin || !nav.origin.initialized) {
 			reference = 0;
 		}
 
 		if (!reference && nav.origin.initialized) {
 			reference = sample;
+			reference_lat_rad = nav.origin.lat0;
+			reference_lon_rad = nav.origin.lon0;
 		}
 
-		const bool horizontal = nav.xy.index >= 0 && reference;
+		const bool horizontal = referenced && nav.xy.index >= 0 && reference;
 		const bool vertical = nav.z.index >= 0 && (relative_height || nav.vertical_origin);
 		const bool xy = horizontal && nav.gains.xy_s > 0.f;
 		const bool z = vertical && nav.gains.z_s > 0.f;
@@ -166,14 +239,14 @@ struct NavigationOutput {
 			}
 		}
 
-		if (xy && had_xy && (restart || !l.xy_valid)) {
+		if (xy && had_xy && (restart || changed_origin || !l.xy_valid)) {
 			l.delta_xy[0] = north - l.x;
 			l.delta_xy[1] = east - l.y;
 			++l.xy_reset_counter;
 			reset = true;
 		}
 
-		if (vxy && had_vxy && (restart || !l.v_xy_valid)) {
+		if (vxy && had_vxy && (restart || changed_origin || !l.v_xy_valid)) {
 			l.delta_vxy[0] = vn - l.vx;
 			l.delta_vxy[1] = ve - l.vy;
 			++l.vxy_reset_counter;
@@ -233,7 +306,7 @@ struct NavigationOutput {
 		l.v_z_valid = vz;
 		l.heading = static_cast<float>(matrix::Euler<double>(q).psi());
 		l.heading_var = l.tilt_var = l.unaided_heading = NAN;
-		l.heading_good_for_control = heading_aided;
+		l.heading_good_for_control = vehicle_enabled && heading_aided;
 		l.dist_bottom = l.dist_bottom_var = NAN;
 		l.vxy_max = l.vz_max = l.hagl_min = l.hagl_max_z = l.hagl_max_xy = NAN;
 		l.eph = l.epv = l.evh = l.evv = g.eph = g.epv = NAN;
@@ -275,11 +348,25 @@ struct NavigationOutput {
 		a.timestamp = l.timestamp = g.timestamp = o.timestamp = now;
 		// A delayed control callback can miss even a normally published frame.
 		// Cache the exact tuple before waking it; never reconstruct IMU from a later read.
-		if (vehicle_enabled && paired && paired->timestamp_sample == sample && now >= sample && now - sample <= 2500) {
+		if (vehicle_enabled && paired && paired->timestamp_sample == sample && now >= sample && now - sample <= Timing::pair_age_us) {
 			kty_control_history_s packet{};
 			packet.timestamp = now;
 			packet.imu = *paired;
+			packet.epoch = session;
+			packet.clip_gyro_start = clip_gyro_start;
+			packet.clip_accel_start = clip_accel_start;
+			clip_gyro_start = clip_accel_start = 0;
+			// Boxcar means over the actual calibrated PX4 integration windows.
+			// Project once with the attitude in this very snapshot, not a later read.
+			const auto &imu = *paired;
+			if (!imu.delta_angle_dt || !imu.delta_velocity_dt) { return; }
+			for (int i = 0; i < 3; ++i) {
+				packet.rate_frd[i] = imu.delta_angle[i] * (1.e6f / imu.delta_angle_dt);
+			}
+			const matrix::Vector3d dv{imu.delta_velocity[0], imu.delta_velocity[1], imu.delta_velocity[2]};
+			packet.up_acceleration = float(-q.rotateVector(dv)(2) * (1.e6 / imu.delta_velocity_dt) - 9.80665);
 			packet.accel_end = accel_end;
+			packet.historical = historical;
 			packet.attitude = a;
 			packet.local = l;
 			history.publish(packet);
@@ -298,9 +385,14 @@ struct NavigationOutput {
 		// Mirror the exact epoch, timestamps, reset counters and uncertainty semantics.
 		// Commander still evaluates the actual navigation report.
 		if (vehicle_enabled) {
-			vehicle_attitude.publish(a);
-			vehicle_local.publish(l);
-			vehicle_global.publish(g);
+			if (vehicle_attitude.publish(a)) { last_public = sample; }
+			auto current = l;
+			const bool publish_global = prepareVehiclePosition(current, g);
+
+			if (vehicle_local.publish(current) && publish_global) {
+				vehicle_global.publish(g);
+			}
+
 			vehicle_odometry.publish(o);
 		}
 	}

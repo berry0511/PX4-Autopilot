@@ -16,11 +16,13 @@ struct HeadingFrames {
 	int initial{-1};
 	float health{-100.f}; // Tracking phase only; not a readiness decision.
 
+	static bool seedStrength(double strength) { return strength >= .3 && strength <= .9; }
+
 	void seedMagnetic(double yaw, double strength)
 	{
 		if (!initial_scan_done && !magnetic_seeded && !dao_connected) {
 			correction = up(-yaw);
-			health = strength < .3 || strength > .9 ? -100.f : 50.f;
+			health = seedStrength(strength) ? 50.f : -100.f;
 			magnetic_seeded = true;
 		}
 	}

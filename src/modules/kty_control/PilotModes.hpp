@@ -1,0 +1,333 @@
+#pragma once
+#include <lib/kty/Timing.hpp>
+#include "DirectLand.hpp"
+
+namespace kty
+{
+// Single pilot-input path. Only the caller can publish an allocation.
+class PilotModes
+{
+public:
+	enum class Guidance { Pilot, Takeoff, Hold, Land, Cancel, VerticalHold, Descend };
+	enum class Mode { Stabilized, Altitude, Position };
+	struct Pilot {
+		double roll{}, pitch{}, yaw{}, throttle{}; // normalized, centered
+	};
+	// MAX MFunc_NeutralZ = 5 on a 0..100 scale. Match the float RC
+	// boundary; remove the band without rescaling the remaining travel.
+	static constexpr double neutral = static_cast<double>(.1f);
+	static double stick(double value)
+	{
+		return value > neutral ? value - neutral : (value < -neutral ? value + neutral : 0.);
+	}
+
+	static bool idleStick(bool manual, double throttle)
+	{
+		return manual ? throttle < static_cast<double>(-.8f) : throttle <= neutral;
+	}
+
+	// Deadband-removed sticks. Use one physical velocity span for both
+	// the requested speed and the M32 error in 50-unit stick coordinates.
+	static void velocityIntent(HorizontalControl::Input &horizontal, double yaw, double pitch, double roll)
+	{
+		constexpr double pilot_speed = 100.; // cm/s
+		constexpr double velocity_per_unit = pilot_speed / 50.; // same span for demand and measured error
+		const matrix::Vector2<double> body{pitch, -roll};
+		const matrix::Vector2<double> intent = matrix::Dcm2<double>(yaw) * body * pilot_speed;
+		const double error = (intent - horizontal.velocity).norm() / velocity_per_unit;
+		horizontal.command = HorizontalControl::Command::Velocity;
+		horizontal.pilot_velocity = true;
+		horizontal.roll_limit = fmax(.05, fmin(50., error) * atan2(600. / 50., 980.665));
+		horizontal.goal = intent / fmax(1., body.norm());
+	}
+
+	struct Nav {
+		double north{}, east{}, vn{}, ve{}, down{}, vd{}, ad{}; // local NED, SI
+		bool xy{}, z{};
+		matrix::Vector2<double> disturbance{}; // ENU cm/s²
+	};
+
+	void recapture(const Nav &nav)
+	{
+		_anchor_down = nav.down;
+		_moving = false;
+		_lock_skip = 0;
+		_loop.recapture(-100. * nav.down, -100. * nav.vd, {100. * nav.ve, 100. * nav.vn});
+	}
+
+	// A recovered horizontal datum is not a new IMU or flight epoch.
+	// Discard even an automatic landing target in the old XY frame.
+	void resetHorizontal()
+	{
+		if (!_started || _mode != Mode::Position) { return; }
+		_loop.assist(true, false, 0., 0., {});
+		_mode = Mode::Altitude; // re-seed with the next validated XY velocity
+		_landing = false;
+		_relock_xy = true;
+		discardCommand();
+	}
+
+	// Ground climb only, after RC selection and allocation readback on
+	// this tick. An XY reset on a prior observer tick grants no authority.
+	void missingPilotRamp(bool continuing, double published)
+	{
+		if (!airborne()) { rejectCandidate(continuing ? published : 0.); }
+	}
+
+	bool airborne() const { return _started && _loop.airborne(); }
+	void discardCommand() { _loop.discardCommand(); _allocation_down = NAN; }
+	void rejectCandidate(double published) { _loop.rejectCandidate(published); _allocation_down = NAN; }
+	void reanchor(double published = 0., bool cache_pause = false) { _loop.reanchor(published, cache_pause); _allocation_down = NAN; }
+
+	void resumeAirborne(double published) { _loop.resumeAirborne(published); _allocation_down = NAN; }
+
+	void clear() { _started = _relock_xy = false; _guidance = Guidance::Pilot; _landing = false; _allocation_down = NAN; }
+
+	// NED velocity intent for the completed allocation, not the
+	// filtered vertical velocity or the output of the tracker.
+	float allocationDown() const { return _allocation_down; }
+
+	bool step(Mode mode, const Pilot &pilot, const Nav &nav, QuadRateLoop::Sample s, double yaw,
+		  QuadRateLoop::Trace &trace, uint64_t position_entry = 0,
+		  Guidance guidance = Guidance::Pilot, double height_cm = 0., bool finish_takeoff = false)
+	{
+		// Only a bin missing XY from before acquisition belongs to
+		// Altitude history. Do not skip a valid, fresh allocation or
+		// fall back on a missing XY sample at/after entry.
+		if (_started && _mode == Mode::Altitude && mode == Mode::Position
+		    && !nav.xy && s.time_us < position_entry) {
+			mode = Mode::Altitude;
+			guidance = Guidance::Pilot;
+			s.observer_only = true;
+		}
+
+		const auto previous_xy = trace.horizontal.mode;
+		const auto previous_z = trace.height.mode;
+		const bool z = mode != Mode::Stabilized;
+		const bool xy = mode == Mode::Position;
+		trace.reset();
+
+		if ((z && !nav.z) || (xy && (!nav.xy || !std::isfinite(nav.ve) || !std::isfinite(nav.vn)))
+		    || mode > Mode::Position ||
+		    !(fabs(pilot.roll) <= 1. && fabs(pilot.pitch) <= 1. && fabs(pilot.yaw) <= 1. && fabs(pilot.throttle) <= 1.)) {
+			clear();
+			return false;
+		}
+
+		if (!_started) {
+#ifdef KTY_PX4_ALLOCATION
+			_loop.setDynamics(s.dynamics);
+			if (s.airborne || !_loop.reset(true, z, xy, true)) {
+#else
+			if (s.airborne || !_loop.reset(true, z, xy, true,
+						       QuadAllocation::Spin::X500)) {
+#endif
+				clear();
+				return false;
+			}
+
+			_anchor_down = nav.down;
+			_moving = false;
+			_started = true;
+		} else if (mode != _mode) {
+			// A single observation without XY already invalidates LAND's
+			// old frame, even if no guidance step is due on that tick.
+			if (_mode == Mode::Position && !xy) {
+				_landing = false;
+				_relock_xy = true;
+			}
+			_loop.assist(z, xy, -100. * nav.down, -100. * nav.vd,
+				     {100. * nav.ve, 100. * nav.vn});
+			if (_mode == Mode::Stabilized || !z) {
+				_anchor_down = nav.down;
+				_moving = false;
+			}
+		}
+		_mode = mode;
+		if (!_loop.airborne() && (s.stopped || s.idle)) {
+			_anchor_down = nav.down;
+			_moving = false;
+		}
+
+		QuadRateLoop::AngleTarget t{};
+		t.gain_scale = s.environment;
+		t.yaw = yaw;
+		const double pitch = z ? stick(pilot.pitch) : pilot.pitch;
+		const double roll = z ? stick(pilot.roll) : pilot.roll;
+		t.yaw_command = fabs(pilot.yaw) > (z ? neutral : .05) ? AngleTracker::YawCommand::Rate : AngleTracker::YawCommand::Lock;
+		t.angles = {roll * M_PI / 6., pitch * M_PI / 6., -pilot.yaw * M_PI / 2.};
+		t.pre_rp = t.pre_yaw = s.airborne;
+		HeightControl::Input height{};
+		// A late bin cannot consume a pilot edge or the first Z lock.
+		const bool due = _loop.controlDue() && !s.observer_only && !s.stopped;
+		if (!z) {
+			t.throttle = (pilot.throttle + 1.) * 50.;
+
+		} else {
+			// Both assisted modes own Z through HeightControl, never direct throttle.
+			height.position = -100. * nav.down;
+			height.velocity = -100. * nav.vd;
+			height.acceleration = -100. * nav.ad;
+			height.home = height.goal = -100. * _anchor_down;
+
+			const double climb = stick(pilot.throttle);
+
+			if (fabs(climb) > 0.) {
+				height.command = HeightControl::Command::Velocity;
+				height.goal = 100. * climb;
+				if (due) {
+					_moving = true;
+					_lock_skip = 0;
+				}
+
+			} else if (_moving && due) {
+				// MAX M32 sends ZLock at 50 Hz. Each call re-anchors
+				// tracker position, even after braking. Leave the inner
+				// controller running between requests; never delay release.
+				if (_lock_skip == 0) {
+					height.command = HeightControl::Command::Lock;
+					_lock_skip = Timing::control_hz / 50 - 1;
+
+				} else {
+					height.command = HeightControl::Command::Continue;
+					--_lock_skip;
+				}
+			}
+		}
+
+		HorizontalControl::Input horizontal{};
+		horizontal.wind = nav.disturbance;
+		horizontal.position = {nav.east * 100., nav.north * 100.};
+		horizontal.velocity = {nav.ve * 100., nav.vn * 100.};
+
+		if (guidance == Guidance::Pilot && xy && (fabs(pitch) > 0. || fabs(roll) > 0.)) {
+			velocityIntent(horizontal, yaw, pitch, roll);
+
+		} else if (xy) {
+			// MAX XYLock brakes on entry. Once captured, repeated
+			// requests leave the horizontal controller's target intact.
+			horizontal.command = HorizontalControl::Command::Lock;
+		}
+
+		// Mode changes select guidance, not a different rate loop, flight
+		// detector or integrator. Latch changes only on a control tick.
+		// Navigation recovery is not another takeoff request. Resolve a
+		// ground interruption exactly like a cancelled ramp, including the
+		// torque on a tilted vehicle and the next observer-only tick.
+		if (guidance == Guidance::Takeoff && !_loop.airborne()
+		    && (_guidance == Guidance::VerticalHold || _guidance == Guidance::Descend || _guidance == Guidance::Cancel)) {
+			guidance = Guidance::Cancel;
+		}
+
+		if (guidance == Guidance::VerticalHold || guidance == Guidance::Descend) {
+			if (mode != Mode::Altitude) { return false; }
+
+			// No horizontal measurement, no earth-frame target. Keep the
+			// existing attitude and Z loops, using the actual vertical state.
+			t.angles.zero();
+			t.yaw_command = AngleTracker::YawCommand::Lock;
+			if (due) {
+				_moving = false;
+				_landing = false;
+			}
+			height.command = HeightControl::Command::Velocity;
+			height.goal = guidance == Guidance::Descend ? DirectLand::velocity(height.position - height.home) : 0.;
+
+		} else if (guidance != Guidance::Pilot) {
+			if (!xy) { return false; }
+
+			const bool entering = _guidance == Guidance::Pilot || _guidance == Guidance::VerticalHold
+					      || _guidance == Guidance::Descend;
+			if (entering) { _yaw_goal = yaw; }
+
+			t.angles = {0., 0., _yaw_goal};
+			t.yaw_command = AngleTracker::YawCommand::Lock;
+			height.command = HeightControl::Command::Continue;
+			horizontal.command = HorizontalControl::Command::Continue;
+			if (due) { _moving = false; }
+
+			if ((guidance == Guidance::Cancel || guidance == Guidance::Land) && !_landing && !_loop.airborne()) {
+				horizontal.command = HorizontalControl::Command::Lock;
+				height.command = HeightControl::Command::Velocity;
+				height.goal = DirectLand::velocity(height.position - height.home);
+
+			} else if (guidance == Guidance::Land || guidance == Guidance::Cancel) {
+				if (!_landing && !_land.enter(_loop.airborne(), true, 0.)) { return false; }
+				_landing = true;
+				DirectLand::Input in{};
+				in.enabled = in.automatic = true;
+				in.xy_hold = !_relock_xy && previous_xy == HorizontalControl::Command::Position;
+				in.z_hold = previous_z == HeightControl::Command::Position;
+				in.xy = horizontal.position;
+				in.z = height.position;
+				in.home = height.home;
+				if (due && !_land.guide(in).apply(horizontal, height, t)) { return false; }
+
+			} else if (_guidance == Guidance::Pilot && guidance == Guidance::Takeoff && !_loop.airborne()) {
+				// Returning from vertical-only guidance is not a new takeoff.
+				height.command = HeightControl::Command::Takeoff;
+				height.goal = height_cm;
+
+			} else if (_landing || entering || _guidance == Guidance::Land || _guidance == Guidance::Cancel
+				   || (guidance == Guidance::Hold && _guidance == Guidance::Takeoff && !finish_takeoff)) {
+				// Even if XY loss invalidated LAND's target, its last
+				// committed vertical descent still needs to be braked.
+				horizontal.command = HorizontalControl::Command::Lock;
+				height.command = HeightControl::Command::Lock;
+				if (due) { _landing = false; }
+			}
+		} else if (_guidance != Guidance::Pilot) {
+			if (due && z && height.command == HeightControl::Command::Position) {
+				height.command = HeightControl::Command::Lock;
+				_moving = true;
+			}
+			if (due) { _landing = false; }
+		}
+
+		if (due) {
+			if (xy && _relock_xy && horizontal.command == HorizontalControl::Command::Continue) {
+				horizontal.command = HorizontalControl::Command::Lock;
+			}
+			_relock_xy = false;
+			_guidance = guidance;
+		}
+
+		if (!_loop.stepAngles(s, t, trace, z ? &height : nullptr, xy ? &horizontal : nullptr)) {
+			clear();
+			return false;
+		}
+
+		if (trace.allocation_time == s.time_us) {
+#ifdef KTY_PX4_ALLOCATION
+			const bool ramp_cancel = (guidance == Guidance::Cancel || guidance == Guidance::Land) && !_landing;
+			const bool vertical_ground = (guidance == Guidance::VerticalHold || guidance == Guidance::Descend)
+						     && !trace.flight.airborne;
+			if (ramp_cancel || vertical_ground) {
+				DirectLand::resolveRampCancel(trace);
+				_loop.retainResolvedCommand(trace);
+			}
+#endif
+			_allocation_down = NAN;
+
+			if (z && !s.stopped) {
+				_allocation_down = height.command == HeightControl::Command::Velocity
+						   ? static_cast<float>(-.01 * height.goal) : 0.f;
+			}
+		}
+
+		return true;
+	}
+
+private:
+	Guidance _guidance{Guidance::Pilot};
+	bool _landing{};
+	double _yaw_goal{};
+	DirectLand _land{};
+	float _allocation_down{NAN};
+	QuadRateLoop _loop{};
+	double _anchor_down{};
+	Mode _mode{Mode::Stabilized};
+	bool _started{}, _moving{}, _relock_xy{};
+	uint8_t _lock_skip{};
+};
+}

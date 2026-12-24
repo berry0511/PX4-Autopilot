@@ -36,7 +36,7 @@ def inspect(path):
              "vehicle_local_position", "debug_array", "vehicle_status", "vehicle_imu"]
     u = ULog(path, message_name_filter_list=names)
     result = {"ulog_dropouts": len(u.dropouts), "parameters": {
-        k: u.initial_parameters.get(k) for k in ("GPS_1_PROTOCOL", "SER_GPS1_BAUD", "KTY_PVT_STD_ID",
+        k: u.initial_parameters.get(k) for k in ("KTY_N10_CFG", "GPS_1_CONFIG", "SER_GPS1_BAUD", "KTY_PVT_STD_ID",
                                                 "SDLOG_MODE", "GPS_DUMP_COMM", "IMU_INTEG_RATE")}}
     raw = bytearray()
     rows = []
@@ -64,6 +64,10 @@ def inspect(path):
             else:
                 item["receiver_end_markers"] = sum(not d["has_pvt"][i] for i in ii)
                 item["epochs"] = len({int(d["receiver_epoch"][i]) for i in ii})
+                if "pdop_raw" in d:
+                    pdop = [int(d["pdop_raw"][i]) for i in ii if d["has_pvt"][i]
+                            and d["fix_type"][i] == 3 and 0 < d["pdop_raw"][i] < 65535]
+                    item["pdop_raw_range"] = [min(pdop), max(pdop)] if pdop else None
         elif name == "vehicle_local_position":
             for key in ("xy_valid", "z_valid", "heading_good_for_control"):
                 item[key] = int(sum(d[key]))

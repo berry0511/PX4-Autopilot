@@ -34,6 +34,9 @@
 #include "mixer_module.hpp"
 
 #include <uORB/Publication.hpp>
+#if defined(CONFIG_MODULES_KTY_CONTROL)
+#include <lib/kty/MotorCurve.hpp>
+#endif
 #include <px4_platform_common/log.h>
 
 using namespace time_literals;
@@ -95,6 +98,16 @@ MixingOutput::MixingOutput(const char *param_prefix, uint8_t max_num_outputs, Ou
 	}
 
 	updateParams();
+#if defined(CONFIG_MODULES_KTY_CONTROL)
+	// Same airframe lifetime as CA geometry and the KTY motor model.
+	_startup_thrust_factor = _param_thr_mdl_fac.get();
+	if (param_get(param_find("KTY_MOT_FULL"), &_startup_motor_full) != PX4_OK
+	    || !kty::validMotorCurve(_startup_thrust_factor, _startup_motor_full)) {
+		PX4_ERR("invalid motor curve");
+		_startup_motor_full = NAN;
+	}
+	_fixed_sim_outputs = !strcmp(_param_prefix, "SIM_GZ_EC") || !strcmp(_param_prefix, "HIL_ACT");
+#endif
 
 	_outputs_pub.advertise();
 }
@@ -135,12 +148,6 @@ void MixingOutput::initParamHandles(const uint8_t instance_start)
 void MixingOutput::printStatus() const
 {
 	PX4_INFO("Param prefix: %s", _param_prefix);
-#if defined(CONFIG_ARCH_BOARD_PX4_SITL) && defined(CONFIG_MODULES_KTY_CONTROL)
-	if (_kty_stop) {
-		PX4_INFO("Motor source: kty_actuator_motors (stop only)");
-	}
-
-#endif
 	perf_print_counter(_control_latency_perf);
 
 	if (_wq_switched) {
@@ -159,6 +166,11 @@ void MixingOutput::printStatus() const
 void MixingOutput::updateParams()
 {
 	ModuleParams::updateParams();
+#if defined(CONFIG_MODULES_KTY_CONTROL)
+	// Dedicated virtual motor endpoints are defined by the startup
+	// profile. Do not remap or reverse them on unrelated param updates.
+	if (_fixed_sim_outputs) { return; }
+#endif
 
 	bool function_changed = false;
 
@@ -273,9 +285,10 @@ bool MixingOutput::updateSubscriptions(bool allow_wq_switch)
 
 	cleanupFunctions();
 
-	FunctionProviderBase::Context context{_interface, _param_thr_mdl_fac.reference()};
-#if defined(CONFIG_ARCH_BOARD_PX4_SITL) && defined(CONFIG_MODULES_KTY_CONTROL)
-	context.kty_stop = _kty_stop;
+#if defined(CONFIG_MODULES_KTY_CONTROL)
+	const FunctionProviderBase::Context context{_interface, _startup_thrust_factor, _startup_motor_full};
+#else
+	const FunctionProviderBase::Context context{_interface, _param_thr_mdl_fac.reference()};
 #endif
 	int provider_indexes[MAX_ACTUATORS] {};
 	int next_provider = 0;
@@ -430,7 +443,16 @@ void MixingOutput::unregister()
 bool MixingOutput::update()
 {
 	// check arming state
+#if defined(CONFIG_MODULES_KTY_CONTROL)
+	const bool stopped = _armed.kill || _armed.force_motor_stop;
+#endif
 	if (_armed_sub.update(&_armed)) {
+#if defined(CONFIG_MODULES_KTY_CONTROL)
+		if (stopped && !_armed.kill && !_armed.force_motor_stop) {
+			_stop_released = _armed.timestamp;
+		}
+
+#endif
 		_armed.in_esc_calibration_mode &= _support_esc_calibration;
 
 		if (_ignore_lockdown) {
@@ -443,7 +465,7 @@ bool MixingOutput::update()
 	}
 
 	// only used for sitl with lockstep
-	bool has_updates = _subscription_callback && _subscription_callback->updated();
+	bool has_updates = _armed.kill || _armed.force_motor_stop || (_subscription_callback && _subscription_callback->updated());
 
 	// update topics
 	for (int i = 0; i < MAX_ACTUATORS && _function_allocated[i]; ++i) {
@@ -451,16 +473,28 @@ bool MixingOutput::update()
 	}
 
 	if (_has_backup_schedule) {
-#if defined(CONFIG_ARCH_BOARD_MICOAIR_H743_V2) && defined(CONFIG_MODULES_KTY_CONTROL)
-		// Service the motor command expiry even if the KTY publisher dies.
-		_interface.ScheduleDelayed(5_ms);
+#if defined(CONFIG_MODULES_KTY_CONTROL)
+		// Keep allocator callbacks as the only normal trigger. Bound the wait
+		// for a stop if control or allocation falls silent while armed.
+		_interface.ScheduleDelayed(_armed.armed ? 6_ms : 50_ms);
 #else
 		_interface.ScheduleDelayed(50_ms);
 #endif
 	}
 
 	// check for actuator test
+#if defined(CONFIG_MODULES_KTY_CONTROL)
+	_actuator_test.update(_max_num_outputs, _startup_thrust_factor, _startup_motor_full);
+
+	// Drain test messages even when stopped, but don't carry an override
+	// through arming, a stop, or its release edge.
+	if (stopped || _armed.kill || _armed.force_motor_stop || _armed.armed) {
+		_actuator_test.reset();
+	}
+
+#else
 	_actuator_test.update(_max_num_outputs, _param_thr_mdl_fac.get());
+#endif
 
 	// get output values
 	float outputs[MAX_ACTUATORS];
@@ -473,6 +507,26 @@ bool MixingOutput::update()
 
 			if (_armed.armed || (_armed.prearmed && _functions[i]->allowPrearmControl())) {
 				outputs[i] = _functions[i]->value(_function_assignment[i]);
+#if defined(CONFIG_MODULES_KTY_CONTROL)
+				// A timer wake may precede the first allocation of a new arm.
+				// A retained sample (including an allocator re-publication) must
+				// never restore above-idle authority from the previous arm.
+				if (_armed.armed && !_armed.in_esc_calibration_mode && PX4_ISFINITE(outputs[i])
+				    && _function_assignment[i] >= OutputFunction::Motor1 && _function_assignment[i] <= OutputFunction::MotorMax) {
+					hrt_abstime sample{};
+
+					const bool sampled = _functions[i]->getLatestSampleTimestamp(sample);
+					const bool invalid = !sampled || sample > hrt_absolute_time();
+
+					if (_stop_released && _stop_released >= _armed.armed_time && (invalid || sample <= _stop_released)) {
+						// Same arm: no replay or idle until a post-release measurement.
+						outputs[i] = NAN;
+
+					} else if (!_armed.armed_time || invalid || sample < _armed.armed_time) {
+						outputs[i] = -1.f; // forward-only KTY motors: uniform armed idle
+					}
+				}
+#endif
 
 			} else {
 				outputs[i] = NAN;
@@ -537,6 +591,16 @@ MixingOutput::limitAndUpdateOutputs(float outputs[MAX_ACTUATORS], bool has_updat
 		}
 	}
 
+	// Final motor-only interlock: even a retained allocator sample or a configured
+	// termination value must not drive a motor. Preserve non-motor failsafe outputs.
+	if (_armed.force_motor_stop) {
+		for (int i = 0; i < _max_num_outputs; ++i) {
+			if (_function_assignment[i] >= OutputFunction::Motor1 && _function_assignment[i] <= OutputFunction::MotorMax) {
+				_current_output_value[i] = _disarmed_value[i];
+			}
+		}
+	}
+
 	/* now return the outputs to the driver */
 	if (_interface.updateOutputs(_current_output_value, _max_num_outputs, has_updates)) {
 		actuator_outputs_s actuator_outputs{};
@@ -553,12 +617,13 @@ float MixingOutput::output_limit_calc_single(int i, float value) const
 		return _disarmed_value[i];
 	}
 
+#if defined(CONFIG_MODULES_KTY_CONTROL)
+	// KTY motor profiles are forward-only even if the persisted reverse
+	// mask changes after boot. Preserve reversal for non-motor channels.
+	const bool motor = _function_assignment[i] >= OutputFunction::Motor1 && _function_assignment[i] <= OutputFunction::MotorMax;
+	if (!motor && (_reverse_output_mask & (1 << i))) {
+#else
 	if (_reverse_output_mask & (1 << i)) {
-#if defined(CONFIG_ARCH_BOARD_MICOAIR_H743_V2) && defined(CONFIG_MODULES_KTY_CONTROL)
-		if (_function_assignment[i] >= OutputFunction::Motor1 && _function_assignment[i] <= OutputFunction::MotorMax) {
-			return _disarmed_value[i];
-		}
-
 #endif
 		value = -1.f * value;
 	}

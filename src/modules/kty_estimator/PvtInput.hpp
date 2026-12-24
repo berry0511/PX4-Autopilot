@@ -1,4 +1,5 @@
 #pragma once
+#include <lib/kty/Timing.hpp>
 #include <stdint.h>
 #include <cmath>
 namespace kty
@@ -8,7 +9,7 @@ struct PvtInput {
 	static bool freshFlight(uint64_t sample, uint64_t published, uint64_t epoch, uint64_t last_imu, uint64_t now)
 	{
 		return epoch && sample >= epoch && sample <= last_imu && last_imu <= now
-		       && sample <= published && published <= now && now - sample <= 2500;
+		       && sample <= published && published <= now && now - sample <= Timing::pair_age_us;
 	}
 
 	struct Result {
@@ -178,7 +179,14 @@ struct PvtInput {
 			local.changed = epoch;
 		}
 
-		// Integer UBX coordinates: reject malformed values before initializing a map.
+		// N10 marks rejected wire observations with fix_type=0. Never seed
+		// or integrate their altitude or velocity, even with a small vAcc.
+		if (!p.fix_type) {
+			resetTracking();
+			return;
+		}
+
+		// Reject malformed coordinates before initializing a map.
 		if (p.latitude_e7 < -900000000 || p.latitude_e7 > 900000000 ||
 		    p.longitude_e7 < -1800000000 || p.longitude_e7 > 1800000000) {
 			resetTracking();

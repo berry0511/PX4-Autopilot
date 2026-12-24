@@ -64,6 +64,10 @@ public:
 	// WorkItems sorted by name
 	bool operator<=(const WorkItem &rhs) const { return (strcmp(ItemName(), rhs.ItemName()) <= 0); }
 
+	// Startup-only query: a caller which synchronously waits for a
+	// one-shot must not wait on an unattached item. Not a lifetime lock.
+	bool hasWorkQueue() const { return _wq != nullptr; }
+
 	inline void ScheduleNow()
 	{
 		if (_wq != nullptr) {

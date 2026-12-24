@@ -1,0 +1,8 @@
+sensor_gps 0 0
+sensor_gps 0 1
+kty_gnss_pvt 0 0
+kty_gnss_pvt 0 1
+debug_array 0 0
+kty_mag_status 0 0
+kty_attitude_loss 0 0
+kty_pilot_status 0 0

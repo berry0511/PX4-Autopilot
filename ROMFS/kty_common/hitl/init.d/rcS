@@ -1,0 +1,112 @@
+#!/bin/sh
+# H743 HITL only. No SD boot overrides, physical sensors, output drivers or passthrough.
+set +e
+set R /
+. ${R}etc/init.d/rc.filepaths
+ver all
+echo "KTY HITL - Gazebo X500 over USB only"
+set STORAGE_AVAILABLE no
+if [ -b /dev/mmcsd0 ]
+then
+	if mount -t vfat /dev/mmcsd0 /fs/microsd
+	then
+		set STORAGE_AVAILABLE yes
+	fi
+fi
+set KTY_PLATFORM yes
+if ! param select $PARAM_FILE
+then
+	set KTY_PLATFORM no
+fi
+if [ $STORAGE_AVAILABLE = yes ]
+then
+	if ! param load-or-init
+	then
+		set KTY_PLATFORM no
+	fi
+else
+	echo "WARN [kty] no HITL parameter persistence or logging"
+fi
+param set SYS_USB_AUTO 2
+param set USB_MAV_MODE 2
+param set MAV_PROTO_VER 2
+param set SYS_AUTOSTART 1001
+. ${R}etc/init.d/airframes/1001_rc_quad_x.hil
+param set IMU_GYRO_RATEMAX 250
+param set IMU_INTEG_RATE 250
+param set SENS_IMU_MODE 0
+param set SENS_MAG_MODE 1
+param set-default SDLOG_MODE 2
+param set-default SDLOG_BACKEND 1
+dataman start -r
+send_event start
+load_mon start
+if ! param compare SYS_HITL 1
+then
+	set KTY_PLATFORM no
+fi
+if ! param compare SYS_AUTOSTART 1001
+then
+	set KTY_PLATFORM no
+fi
+if ! param compare IMU_GYRO_RATEMAX 250
+then
+	set KTY_PLATFORM no
+fi
+if ! param compare IMU_INTEG_RATE 250
+then
+	set KTY_PLATFORM no
+fi
+if ! sensors start -h
+then
+	set KTY_PLATFORM no
+fi
+if ! rc_update start
+then
+	set KTY_PLATFORM no
+fi
+if ! manual_control start
+then
+	set KTY_PLATFORM no
+fi
+if ! commander start -h
+then
+	set KTY_PLATFORM no
+fi
+if ! pwm_out_sim start -m hil
+then
+	set KTY_PLATFORM no
+fi
+if [ $KTY_PLATFORM = yes ]
+then
+	set KTY_EST_ARGS -b
+	. ${R}etc/init.d/rc.kty_apps
+else
+	echo "ERROR [kty] HITL startup incomplete"
+fi
+rc_input start
+# A dedicated ground-station port. Do not source the full hardware rc.serial
+# or forward HIL traffic. Keep the USB simulator available if TELEM1 fails.
+param set MAV_0_CONFIG 101
+param set MAV_0_MODE 0
+param set MAV_0_FORWARD 0
+param set MAV_0_FLOW_CTRL 0
+param set MAV_0_RADIO_CTL 0
+param set-default MAV_0_RATE 0
+if ! mavlink start -d /dev/ttyS0 -b p:SER_TEL1_BAUD -m p:MAV_0_MODE -r p:MAV_0_RATE -Z -x
+then
+	echo "ERROR [kty] UART1 MAVLink unavailable"
+fi
+if ! cdcacm_autostart start
+then
+	mavlink start -d /dev/ttyACM0
+fi
+navigator start
+if [ $STORAGE_AVAILABLE = yes ]
+then
+	set LOGGER_ARGS ""
+	set LOGGER_BUF 64
+	. ${R}etc/init.d/rc.logging
+fi
+param lock
+mavlink boot_complete

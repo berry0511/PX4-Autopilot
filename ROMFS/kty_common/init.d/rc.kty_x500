@@ -1,0 +1,37 @@
+#!/bin/sh
+# Shared X500 design data (FRD, m, N at full speed, Nm/N).
+# Control allocation is normalized by PX4; CT includes the full-speed scale.
+param set CA_ROTOR0_PX 0.174
+param set CA_ROTOR0_PY 0.174
+param set CA_ROTOR0_CT 8.54858
+param set CA_ROTOR0_KM 0.016
+param set CA_ROTOR1_PX -0.174
+param set CA_ROTOR1_PY -0.174
+param set CA_ROTOR1_CT 8.54858
+param set CA_ROTOR1_KM 0.016
+param set CA_ROTOR2_PX 0.174
+param set CA_ROTOR2_PY -0.174
+param set CA_ROTOR2_CT 8.54858
+param set CA_ROTOR2_KM -0.016
+param set CA_ROTOR3_PX -0.174
+param set CA_ROTOR3_PY 0.174
+param set CA_ROTOR3_CT 8.54858
+param set CA_ROTOR3_KM -0.016
+
+# Nominal principal inertias, motor response and output range.
+param set KTY_JXX 0.024
+param set KTY_JYY 0.024
+param set KTY_JZZ 0.044
+param set KTY_MOT_TAU 0.01875
+param set KTY_MOT_IDLE 0.15
+param set KTY_MOT_QUAD 1
+param set CA_AIRFRAME 0
+param set CA_ROTOR_COUNT 4
+param set CA_R_REV 0
+# Motor dynamics belong to the simulator, not persisted per-motor slew.
+param set CA_R0_SLEW 0
+param set CA_R1_SLEW 0
+param set CA_R2_SLEW 0
+param set CA_R3_SLEW 0
+param set THR_MDL_FAC 0
+param set KTY_MOT_FULL 1

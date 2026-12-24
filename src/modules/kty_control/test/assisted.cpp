@@ -1,10 +1,9 @@
-#include "../BenchModes.hpp"
-#include "../MotorSession.hpp"
+#include "../PilotModes.hpp"
 #include <cassert>
 #include <cstdio>
 #include <initializer_list>
 
-using Modes = kty::BenchModes;
+using Modes = kty::PilotModes;
 using Mode = Modes::Mode;
 using Loop = kty::QuadRateLoop;
 
@@ -40,7 +39,7 @@ static void fly(double hover, bool position, bool descend, int phase)
 		nav.ad = -.01 * accel;
 		const auto mode = position != (tick >= 8600 && tick < 12200) ? Mode::Position : Mode::Altitude;
 		const bool translate = mode == Mode::Position && (tick >= 9000 && tick < 9500);
-		assert(modes.step(mode, {0., translate ? .4 : 0., 0., throttle}, nav, sample, M_PI_2, trace, true));
+		assert(modes.step(mode, {0., translate ? .4 : 0., 0., throttle}, nav, sample, M_PI_2, trace));
 		if (trace.allocation_time == sample.time_us) {
 			down = throttle > .1 ? -.4f : lower ? .2f : 0.f;
 		}
@@ -67,7 +66,7 @@ static void fly(double hover, bool position, bool descend, int phase)
 				if (release < 0) { release = tick; }
 				h.command = (tick - release) % 16 == 0 ? Command::Lock : Command::Continue;
 			}
-			assert(reference.advance(h, trace.vertical, 1., in_flight, previous, expected));
+			assert(reference.advance(h, trace.vertical, 1., in_flight, previous, .07f, expected));
 			assert(trace.height.mode == expected.mode);
 			assert(fabs(trace.height.trajectory.value - expected.trajectory.value) < 1.e-8);
 			assert(fabs(trace.height.throttle - expected.throttle) < 1.e-8);
@@ -120,7 +119,7 @@ static void translate(double hover, double heading, int phase)
 		const double yaw = 2. * atan2(q(3), q(0));
 		s.tilt = Q{matrix::Euler<double>{0., 0., -yaw}} * q;
 		const V up = q.rotateVector(V{0., 0., 1.});
-		// Same expression as KtyBench; rotating a unit vector can round above one.
+		// Same expression as KtyControl; rotating a unit vector can round above one.
 		s.cosine = 1. - 2. * (q(1) * q(1) + q(2) * q(2));
 		const V acc = lift ? up * (980.665 * drive / hover) - V{0., 0., 980.665} : V{};
 		s.up_acceleration = acc(2);
@@ -157,7 +156,7 @@ static void translate(double hover, double heading, int phase)
 		s.idle = Modes::idleStick(false, throttle);
 		const auto prior = out.horizontal.mode;
 		const Modes::Pilot pilot{right ? .4 : .08, forward ? .4 : -.08, .08, throttle};
-		assert(modes.step(nav.xy ? Mode::Position : Mode::Altitude, pilot, nav, s, yaw, out, true));
+		assert(modes.step(nav.xy ? Mode::Position : Mode::Altitude, pilot, nav, s, yaw, out));
 		if (i < 1600) { assert(out.allocation.collective == 0.); }
 		if (out.flight.airborne) { detected = true; }
 		assert(!out.flight.crash && (!detected || out.flight.airborne));

@@ -419,6 +419,36 @@ endif()
 #=============================================================================
 # message, and airframe generation
 #
+# These sources publish both raw vectors from one measurement. Physical
+# IMUs may run on independent clocks and must not use exact pairing.
+if(PX4_CONFIG MATCHES "^(px4_sitl_kty|micoair_h743-v2_kty_(sih|hitl))$")
+	add_compile_definitions(KTY_SIM_IMU)
+endif()
+
+# VehicleIMU, estimator and control must use one cadence for the USB HIL target.
+if(PX4_CONFIG STREQUAL "micoair_h743-v2_kty_hitl")
+	if(NOT CONFIG_BOARD_ROMFSROOT STREQUAL "kty_common/hitl")
+		message(FATAL_ERROR "HITL must not use hardware startup")
+	endif()
+	add_compile_definitions(KTY_H743_HITL)
+endif()
+
+if(CONFIG_MODULES_KTY_ESTIMATOR OR CONFIG_DRIVERS_GNSS_KTY_N10)
+	if(NOT EXTERNAL_MODULES_LOCATION STREQUAL "" AND NOT EXTERNAL_MODULES_LOCATION STREQUAL "${PX4_SOURCE_DIR}/KTY")
+		message(FATAL_ERROR "KTY requires its own external message directory")
+	endif()
+	set(EXTERNAL_MODULES_LOCATION "${PX4_SOURCE_DIR}/KTY")
+endif()
+if(CONFIG_MODULES_KTY_ESTIMATOR)
+	option(KTY_SITL_RECEIPTS "Include diagnostic estimator/control input receipts (SITL only)" OFF)
+	if(KTY_SITL_RECEIPTS)
+		if(NOT PX4_BOARD STREQUAL "px4_sitl")
+			message(FATAL_ERROR "KTY receipts are SITL diagnostics only")
+		endif()
+		add_compile_definitions(KTY_SITL_RECEIPTS)
+	endif()
+endif()
+
 include(px4_metadata)
 
 add_subdirectory(msg EXCLUDE_FROM_ALL)

@@ -36,7 +36,6 @@
 #include "FunctionProviderBase.hpp"
 
 #include <uORB/topics/actuator_motors.h>
-#include <drivers/drv_hrt.h>
 
 /**
  * Functions: Motor1 ... MotorMax
@@ -50,13 +49,9 @@ public:
 	static_assert(actuator_motors_s::ACTUATOR_FUNCTION_MOTOR1 == (int)OutputFunction::Motor1, "Unexpected motor idx");
 
 	FunctionMotors(const Context &context) :
-#if defined(CONFIG_ARCH_BOARD_PX4_SITL) && defined(CONFIG_MODULES_KTY_CONTROL)
-		_topic(&context.work_item, context.kty_stop ? ORB_ID(kty_actuator_motors) : ORB_ID(actuator_motors)),
-		_stop_only(context.kty_stop),
-#else
 		_topic(&context.work_item, ORB_ID(actuator_motors)),
-#endif
-		_thrust_factor(context.thrust_factor)
+		_thrust_factor(context.thrust_factor),
+		_motor_full(context.motor_full)
 	{
 		for (int i = 0; i < actuator_motors_s::NUM_CONTROLS; ++i) {
 			_data.control[i] = NAN;
@@ -68,31 +63,11 @@ public:
 	void update() override
 	{
 		if (_topic.update(&_data)) {
-			updateValues(_data.reversible_flags, _thrust_factor, _data.control, actuator_motors_s::NUM_CONTROLS);
+			updateValues(_data.reversible_flags, _thrust_factor, _data.control, actuator_motors_s::NUM_CONTROLS, _motor_full);
 		}
-
-#if defined(CONFIG_ARCH_BOARD_MICOAIR_H743_V2) && defined(CONFIG_MODULES_KTY_CONTROL)
-		// The callback can stop while the output driver keeps scheduling.
-		// Invalidate the entire held frame before reading individual channels.
-		if (!_data.timestamp_sample || _data.timestamp_sample > _data.timestamp
-		    || _data.timestamp - _data.timestamp_sample > 2500
-		    || hrt_absolute_time() - _data.timestamp_sample > 10000) {
-			for (float &c : _data.control) { c = NAN; }
-		}
-
-#endif
 	}
 
-	float value(OutputFunction func) override
-	{
-#if defined(CONFIG_ARCH_BOARD_PX4_SITL) && defined(CONFIG_MODULES_KTY_CONTROL)
-		if (_stop_only) {
-			return NAN;
-		}
-
-#endif
-		return _data.control[(int)func - (int)OutputFunction::Motor1];
-	}
+	float value(OutputFunction func) override { return _data.control[(int)func - (int)OutputFunction::Motor1]; }
 
 #if defined(CONFIG_DRIVERS_UAVCANNODE)
 	bool allowPrearmControl() const override { return true; }
@@ -104,7 +79,7 @@ public:
 
 	bool getLatestSampleTimestamp(hrt_abstime &t) const override { t = _data.timestamp_sample; return t != 0; }
 
-	static inline void updateValues(uint32_t reversible, float thrust_factor, float *values, int num_values)
+	static inline void updateValues(uint32_t reversible, float thrust_factor, float *values, int num_values, float motor_full = 1.f)
 	{
 		if (thrust_factor > FLT_EPSILON && thrust_factor <= 1.f) {
 			// thrust factor
@@ -133,25 +108,35 @@ public:
 		}
 
 		for (int i = 0; i < num_values; ++i) {
+#if defined(CONFIG_MODULES_KTY_CONTROL)
+			// Reject a mismatched allocator/test profile even on a partial restart.
+			if (reversible & (1u << i)) {
+				values[i] = NAN;
+				continue;
+			}
+#endif
 			if ((reversible & (1u << i)) == 0) {
 				if (values[i] < -FLT_EPSILON) {
 					values[i] = NAN;
 
 				} else {
 					// remap from [0, 1] to [-1, 1]
-					values[i] = values[i] * 2.f - 1.f;
+					// Scale above idle exactly once, before the driver's endpoint map.
+					values[i] = values[i] * motor_full * 2.f - 1.f;
 				}
 			}
 		}
 	}
 
+#if defined(CONFIG_MODULES_KTY_CONTROL)
+	bool reversible(OutputFunction) const override { return false; }
+#else
 	bool reversible(OutputFunction func) const override { return _data.reversible_flags & (1u << ((int)func - (int)OutputFunction::Motor1)); }
+#endif
 
 private:
 	uORB::SubscriptionCallbackWorkItem _topic;
-#if defined(CONFIG_ARCH_BOARD_PX4_SITL) && defined(CONFIG_MODULES_KTY_CONTROL)
-	const bool _stop_only;
-#endif
 	actuator_motors_s _data{};
 	const float &_thrust_factor;
+	const float _motor_full;
 };

@@ -1,6 +1,8 @@
 #pragma once
 
-#include "TrackingDifferentiator.hpp"
+#include "HeadingFrames.hpp"
+#include "GyroHistory.hpp"
+#include <uORB/topics/vehicle_status.h>
 #include <uORB/topics/vehicle_magnetometer.h>
 
 namespace kty
@@ -10,9 +12,12 @@ struct MagneticInputs {
 	struct Slot {
 		vehicle_magnetometer_s sample{};
 		TrackingDifferentiator tracker{};
+		matrix::Vector3d measured{};
 		double last_angle{}, last_strength{.6}, score{-1000.};
+		double strength_rate{};
+		uint64_t score_timestamp_sample{};
 		double low{-10.}, high{10.};
-		bool initialized{};
+		bool initialized{}, stale{};
 
 		void updateScore(double angle, double strength, double dt)
 		{
@@ -25,13 +30,16 @@ struct MagneticInputs {
 			high = rate > high ? rate : high + alpha * (rate - high);
 			const double spread = (high - low) * (180. / M_PI) * 5.;
 			const double change = (strength - last_strength) * frequency * 20.;
+			strength_rate = change / 20.;
+			score_timestamp_sample = sample.timestamp_sample;
 			const double penalty = strength < .2 || strength > 1.2 ? 1. : 0.;
 			score = 1. - (penalty + spread * spread + change * change);
 			last_angle = angle;
 			last_strength = strength;
 		}
 
-		void update(const vehicle_magnetometer_s *next, const matrix::Quatd &relative, double dt, double gain)
+		void update(const vehicle_magnetometer_s *next, const matrix::Quatd &relative, double dt, double gain,
+			    const GyroHistory *history = nullptr)
 		{
 			if (!next || !matrix::Vector3f{next->magnetometer_ga}.isAllFinite()) {
 				if (sample.timestamp_sample) {
@@ -41,23 +49,132 @@ struct MagneticInputs {
 				return;
 			}
 
-			const auto &m = next->magnetometer_ga;
-			const auto field = relative.rotateVector(matrix::Vector3d{m[0], m[1], m[2]});
+			const bool changed = sample.device_id != next->device_id
+					     || sample.calibration_count != next->calibration_count;
+			if (changed) { *this = {}; }
 
-			if (sample.device_id != next->device_id || sample.calibration_count != next->calibration_count) {
-				*this = {};
-				tracker.value = field;
+			// A held FRD observation belongs to one orientation, not every
+			// subsequent gyro tick. Hold the vector in the inertial frame.
+			if (sample.timestamp_sample != next->timestamp_sample) {
+				matrix::Quatd past{};
+				// The half-rate history may still be one write behind.
+				// Retry this report without renewing the previous measurement.
+				if (history && !history->magneticRotation(next->timestamp_sample, past)) {
+					return;
+				}
+
+				const auto &m = next->magnetometer_ga;
+				const matrix::Vector3d body{m[0], m[1], m[2]};
+				measured = history ? past.rotateVector(body) : relative.rotateVector(body);
+				if (changed) { tracker.value = measured; }
+				sample = *next;
 			}
 
-			sample = *next;
-
-			if (!tracker.update(field, dt, gain)) {
+			if (!tracker.update(measured, dt, gain)) {
 				*this = {};
 			}
 		}
 	};
 
+	// KTY cold start only. Never promote a score or re-align a published solution.
+	// MAX scans once, so defer a bad scan instead of latching a failed seed.
+	struct Startup {
+		enum Reason { Ready, NoField, Strength, Authority, Changed, Settling, Tilt };
+		bool waiting{}, armed_once{};
+		uint64_t first{}, last{};
+		uint32_t device{};
+		int index{-1};
+		uint8_t calibration{};
+		matrix::Vector3d direction{};
+		double raw{}, filtered{};
+
+		// A steep field can rotate 90 degrees in yaw with very little
+		// change in its 3-D direction. Compare the actual seed plane too.
+		static bool aligned(const matrix::Vector3d &a, const matrix::Vector3d &b, double cosine)
+		{
+			const double length = hypot(a(0), a(1)) * hypot(b(0), b(1));
+			return length > 0. && a(0) * b(0) + a(1) * b(1) >= cosine * length;
+		}
+
+		Reason wait(Reason reason)
+		{
+			waiting = true;
+			first = last = 0;
+			return reason;
+		}
+
+		Reason check(const Slot (&slots)[3], const matrix::Quatd &alignment, [[maybe_unused]] const matrix::Quatd &integral,
+			     uint64_t now, const vehicle_status_s &status, bool tilt)
+		{
+			raw = filtered = 0.;
+			armed_once |= status.arming_state == vehicle_status_s::ARMING_STATE_ARMED || status.armed_time
+				      || status.latest_arming_reason || status.latest_disarming_reason;
+
+			if (!tilt) {
+				return wait(Tilt);
+			}
+
+			int i = 0;
+			while (i < 3 && !slots[i].sample.timestamp_sample) {
+				++i;
+			}
+
+			if (i == 3) {
+				return wait(NoField);
+			}
+
+			const auto &s = slots[i].sample;
+			const auto stamp = s.timestamp_sample;
+			const auto field = alignment.rotateVector(slots[i].tracker.value);
+			const auto input = alignment.rotateVector(slots[i].measured);
+			raw = input.norm();
+			filtered = field.norm();
+
+			if (slots[i].stale || !s.device_id || stamp > now || now - stamp > 250000 || !(hypot(field(0), field(1)) > 1.e-6)
+			    || !(hypot(input(0), input(1)) > 1.e-6)) {
+				return wait(NoField);
+			}
+
+			if (!HeadingFrames::seedStrength(raw) || !HeadingFrames::seedStrength(filtered)) {
+				return wait(Strength);
+			}
+
+			if (armed_once || status.arming_state != vehicle_status_s::ARMING_STATE_DISARMED
+			    || !status.timestamp || status.timestamp > now || now - status.timestamp > 1000000) {
+				return wait(Authority);
+			}
+
+			if (last && (device != s.device_id || calibration != s.calibration_count || index != i
+				     || stamp < last || stamp - last > 250000)) {
+				return wait(Changed);
+			}
+
+			if (!first) {
+				first = stamp;
+				device = s.device_id;
+				calibration = s.calibration_count;
+				index = i;
+				direction = input / raw;
+			}
+
+			// Duplicates never advance the dwell. In the gyro-relative frame a
+			// recovered field must stay within 10 degrees of the first direction.
+			constexpr double cos3 = .998629535;
+			constexpr double cos5 = .996194698;
+
+			if (!aligned(input, field, cos3) || !aligned(direction, input, cos5) || !aligned(direction, field, cos5)
+			    || (waiting && (direction.dot(input) < .984807753 * raw || direction.dot(field) < .984807753 * filtered))) {
+				return wait(Changed);
+			}
+
+			last = stamp;
+			return waiting && stamp - first < 1000000 ? Settling : Ready;
+		}
+	};
+
 	int32_t ids[3]{};
+	// Bit i blocks an explicitly bound but uncalibrated/disabled role.
+	unsigned blocked{};
 	Slot slots[3]{};
 	vehicle_magnetometer_s reports[4]{};
 
@@ -97,7 +214,7 @@ struct MagneticInputs {
 		}
 	}
 
-	void update(const matrix::Quatd &relative, uint64_t now, double dt, double gain)
+	void update(const matrix::Quatd &relative, uint64_t now, double dt, double gain, const GyroHistory *history = nullptr)
 	{
 		for (auto &r : reports) {
 			if (!r.timestamp_sample || r.timestamp_sample > now || now - r.timestamp_sample > 2000000ULL) {
@@ -107,6 +224,11 @@ struct MagneticInputs {
 
 		for (int i = 0; i < 3; ++i) {
 			vehicle_magnetometer_s *match = nullptr;
+
+			if (blocked & (1u << i)) {
+				slots[i] = {};
+				continue;
+			}
 
 			if (ids[i]) {
 				for (auto &r : reports) {
@@ -131,7 +253,18 @@ struct MagneticInputs {
 				match = nullptr;
 			}
 
-			slots[i].update(match, relative, dt, gain);
+			// Freeze short gaps; never score or select an expired sample.
+			// Preserve the original two-second history budget for reacquisition.
+			if (match && now - match->timestamp_sample > 250000) {
+				slots[i].stale = true;
+				continue;
+			}
+
+			slots[i].stale = false;
+			slots[i].update(match, relative, dt, gain, history);
+			// Pending history cannot renew the age of a held observation.
+			const auto held = slots[i].sample.timestamp_sample;
+			slots[i].stale = held && (held > now || now - held > 250000);
 		}
 	}
 };

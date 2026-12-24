@@ -317,8 +317,17 @@ ControlAllocator::Run()
 		if (_handled_motor_failure_bitmask == 0) {
 			// We don't update the geometry after an actuator failure, as it could lead to unexpected results
 			// (e.g. a user could add/remove motors, such that the bitmask isn't correct anymore)
+#if defined(CONFIG_MODULES_KTY_CONTROL)
+			// KTY uses the startup airframe configuration for both the
+			// allocation matrix and the inverse projection of motor reports.
+			// Keep live airmode updates, not asynchronous geometry changes.
+			for (int i = 0; i < _num_control_allocation; ++i) {
+				_control_allocation[i]->updateParameters();
+			}
+#else
 			updateParams();
 			parameters_updated();
+#endif
 		}
 	}
 

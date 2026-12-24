@@ -1,0 +1,5 @@
+menuconfig DRIVERS_GNSS_KTY_N10
+	bool "kty_n10 passive serial GNSS"
+	default n
+	---help---
+		Receive N10 single-antenna PVT without probing or configuring the receiver.

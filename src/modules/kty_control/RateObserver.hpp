@@ -1,5 +1,6 @@
 #pragma once
 
+#include <lib/kty/Timing.hpp>
 #include "ObserverSection.hpp"
 #include "RateSpectrum.hpp"
 
@@ -10,7 +11,7 @@ class RateObserver
 {
 public:
 	struct Profile {
-		double hz{800.}, lag{.07f}, effectiveness{5.5}, rate_hz{12.}, disturbance_hz{7.};
+		double hz{Timing::observer_hz}, lag{.07f}, effectiveness{5.5}, rate_hz{12.}, disturbance_hz{7.};
 		double center[2]{}, width[2]{};
 
 		static Profile yaw(double frequency)
@@ -106,15 +107,19 @@ public:
 	}
 
 	// MAX model-domain allocation result, not a motor command or a PWM value.
-	bool feedback(double realized, double gain_scale)
+	bool feedback(double realized, double gain_scale, bool valid_input = true)
 	{
 		if (!_pending || !std::isfinite(realized) || !(gain_scale > 0.) || !std::isfinite(gain_scale)) {
 			return invalidate();
 		}
 
 		_scale = gain_scale;
+		// No allocation measurement: correct from gyro, do not repeatedly
+		// inject a stale torque or infer that the motor stopped.
 		_rate += _dt * (_power + _disturbance);
-		_power += _alpha * (_gain * gain_scale * realized - _power);
+		if (valid_input) {
+			_power += _alpha * (_gain * gain_scale * realized - _power);
+		}
 		_pending = false;
 
 		if (!std::isfinite(_rate) || !std::isfinite(_power)) {
