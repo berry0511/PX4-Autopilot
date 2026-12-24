@@ -3,6 +3,8 @@
 #include "MagneticInputs.hpp"
 #include "HeadingNotice.hpp"
 #include <uORB/topics/kty_mag_status.h>
+#include <uORB/topics/actuator_armed.h>
+#include <uORB/topics/vehicle_land_detected.h>
 #include <uORB/topics/kty_vertical_status.h>
 #include <uORB/topics/parameter_update.h>
 #include <lib/conversion/rotation.h>
@@ -413,6 +415,9 @@ private:
 		}
 	}
 
+	uORB::Subscription _north_arm{ORB_ID(actuator_armed)};
+	uORB::Subscription _north_land{ORB_ID(vehicle_land_detected)};
+	bool _site_checked{};
 	float _declination{NAN}, _dip{NAN}, _strength{NAN};
 
 	void updateNorth(double dt)
@@ -424,21 +429,35 @@ private:
 		const auto &slot = _positions[0];
 		const auto &fix = slot.result;
 
-		if (!PX4_ISFINITE(_declination) && fix.available && slot.receipt && slot.state.last
+		if (!_site_checked && fix.available && slot.receipt && slot.state.last
 		    && hrt_elapsed_time(&slot.receipt) <= 250000 && fabs(fix.lat) <= 90. && fabs(fix.lon) <= 180.) {
 			const float lat = static_cast<float>(fix.lat);
 			const float lon = static_cast<float>(fix.lon);
 			_dip = get_mag_inclination_degrees(lat, lon);
 			_strength = get_mag_strength_gauss(lat, lon);
-			_declination = get_mag_declination_degrees(lat, lon);
+			_site_checked = true;
+			if (kty::HeadingFrames::continuousCell(lat, lon, get_mag_declination_degrees)
+			    && fabsf(_dip) < 85.f && _strength > 0.f && PX4_ISFINITE(_strength)) {
+				_declination = get_mag_declination_degrees(lat, lon);
+			}
 		}
 
-		if (!PX4_ISFINITE(_declination) || fabsf(_dip) >= 85.f) { return; }
+		if (!PX4_ISFINITE(_declination) || fabs(double(_declination) - _frames.declination_deg) < 1.e-8) { return; }
 
 		_boot_status_sub.update(&_boot_status);
-		const bool disarmed = _boot_status.arming_state == vehicle_status_s::ARMING_STATE_DISARMED
-				      && _boot_status.timestamp && hrt_elapsed_time(&_boot_status.timestamp) <= 1250000;
-		_frames.alignNorth(_declination, dt, disarmed);
+		actuator_armed_s arm{};
+		vehicle_land_detected_s land{};
+
+		if (_boot_status.arming_state != vehicle_status_s::ARMING_STATE_DISARMED
+		    || !_boot_status.timestamp || hrt_elapsed_time(&_boot_status.timestamp) > 1250000
+		    || !_north_land.copy(&land) || !land.timestamp || hrt_elapsed_time(&land.timestamp) > 1250000
+		    || !land.landed || land.freefall || !_north_arm.copy(&arm)
+		    || !arm.timestamp || hrt_elapsed_time(&arm.timestamp) > 1250000
+		    || arm.armed || arm.armed_time || arm.termination || arm.kill || arm.in_esc_calibration_mode) {
+			return;
+		}
+
+		_frames.alignNorth(_declination, dt, true);
 	}
 
 	void reportHeading(uint64_t now)
@@ -1183,6 +1202,7 @@ private:
 			_frames = {};
 			_frames.declination_deg = prior_declination;
 			_frames.absolute = kty::HeadingFrames::up(-prior_declination * (M_PI / 180.));
+			_site_checked = false;
 			_declination = _dip = _strength = NAN;
 
 			if (_history) {
@@ -1469,6 +1489,7 @@ private:
 
 	void resetBaro()
 	{
+		if (_z_log.steps) { ++_z_log.baro_resets; }
 		_air = {};
 		_baro_start = 0;
 		_interval = 0.;
@@ -1584,7 +1605,9 @@ private:
 		_dv_pred += pred_v - start_v;
 		_dz_update += _prediction.position(2) - pred_z;
 		_dv_update += _prediction.velocity(2) - pred_v;
-		if (z.steps && z.source != nav.z.index) { ++z.source_changes; }
+		if (z.steps && z.primary != source) { ++z.source_changes; }
+		z.primary = static_cast<int8_t>(source);
+		if (result.z.captured) { ++z.captures; }
 		z.source = static_cast<int8_t>(nav.z.index);
 		++z.steps;
 		if (result.z.correct) { ++z.corrections; }

@@ -19,3 +19,6 @@ float32[3] bias_flu_m_s2
 int8 source # selected MAX index; -1 if no current qualified output
 bool corrected
 bool captured
+uint32 captures # cumulative within prediction epoch
+uint32 baro_resets
+int8 primary # raw vertical primary before published validity checks

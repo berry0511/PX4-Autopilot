@@ -95,3 +95,9 @@ live survey. This is not MAX's movement-based heading observer.
 kty_vertical_status accounts prediction and correction separately, not
 a new height estimator. Z response, motion alignment, post-landing torque
 and independent physical compass checks remain open. No release.
+
+North reference follow-up: reject native table cells spanning 180 degrees
+or more, high dip, missing/stale ground or arming reports. This guard does
+not replace the magnetic residual or declare true heading valid. A late
+reference can remain incomplete during flight. Vertical diagnostics include
+primary/capture/barometer reset counters independent of output qualification.

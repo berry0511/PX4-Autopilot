@@ -20,6 +20,27 @@ struct HeadingFrames {
 	// magnetic axes; rotate only the common navigation frame.
 	double declination_deg{};
 
+	// The native 10-degree table interpolates degrees, not unit vectors.
+	// Do not apply a cell that straddles the declination branch cut.
+	template<typename Lookup>
+	static bool continuousCell(float lat, float lon, Lookup lookup)
+	{
+		if (!(fabsf(lat) <= 90.f && fabsf(lon) <= 180.f)) { return false; }
+
+		const float y = fminf(80.f, floorf(lat / 10.f) * 10.f);
+		const float x = fminf(170.f, floorf(lon / 10.f) * 10.f);
+		float lo = 180.f, hi = -180.f;
+
+		for (unsigned corner = 0; corner < 4; ++corner) {
+			const float d = lookup(y + ((corner & 2) ? 10.f : 0.f), x + ((corner & 1) ? 10.f : 0.f));
+			if (!(fabsf(d) <= 180.f)) { return false; }
+			lo = fminf(lo, d);
+			hi = fmaxf(hi, d);
+		}
+
+		return hi - lo < 180.f;
+	}
+
 	void alignNorth(double target_deg, double dt, bool disarmed)
 	{
 		if (!disarmed || dao_connected || !std::isfinite(target_deg) || fabs(target_deg) > 180.
