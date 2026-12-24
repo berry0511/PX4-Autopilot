@@ -359,6 +359,18 @@ private:
 				_failure_kind = sample < _arm_time ? 1u : (sample > now ? 2u : 3u);
 			}
 
+			// Reject the computation, not the last successful publication.
+			// Never renew its deadline, simulate actuator feedback or skip
+			// a withdrawal. Reacquisition has its own bounded retry path.
+			if (expired && _driving && !_resume_sample && !_skipped_once
+			    && _trace.flight.airborne && v.takeoff_time >= _arm_time && v.takeoff_time <= _sent
+			    && _sent_nav == v.nav_state && !skipElapsed(hrt_absolute_time())) {
+				_modes.rejectCandidate(_sent_throttle);
+				_trace.allocation_time = 0;
+				_skipped.fetch_add(1);
+				return;
+			}
+
 			// No publication, no fresh timestamp, no rollback of the divider.
 			// Only a continuing ground climb may miss one commit. Stop on
 			// the next miss or any loss of the original ramp context.
@@ -387,6 +399,7 @@ private:
 		_resume_retried = false;
 		_stall_reported = false;
 		_sent = sample;
+		_sent_nav = v.nav_state;
 		_sent_throttle = _trace.throttle;
 		_skipped_once = false;
 		_ramp_sequence = _climb && !_trace.flight.airborne;
@@ -1056,6 +1069,7 @@ private:
 	px4::atomic<unsigned> _zeros{0}, _zero_errors{0};
 	uint64_t _next_zero{};
 	uint64_t _sent{}, _resume_sample{};
+	uint8_t _sent_nav{};
 	uint32_t _history_bins{}, _commit_expired{};
 	bool _driving{};
 	kty::ObserverClock _clock{};

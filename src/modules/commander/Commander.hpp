@@ -82,6 +82,7 @@
 #include <uORB/topics/vehicle_land_detected.h>
 #if defined(CONFIG_MODULES_KTY_CONTROL)
 #include <uORB/topics/kty_flight_state.h>
+#include <lib/kty/Timing.hpp>
 #endif
 #include <uORB/topics/vtol_vehicle_status.h>
 
@@ -311,6 +312,9 @@ private:
 	uORB::Subscription					_vehicle_command_mode_executor_sub{ORB_ID(vehicle_command_mode_executor)};
 	uORB::Subscription					_vehicle_land_detected_sub{ORB_ID(vehicle_land_detected)};
 #if defined(CONFIG_MODULES_KTY_CONTROL)
+	void checkKtyCommandAge();
+	bool _kty_stalled{};
+	hrt_abstime _kty_warned{};
 	uORB::Subscription _kty_flight_state_sub{ORB_ID(kty_flight_state)};
 #endif
 	uORB::Subscription					_vtol_vehicle_status_sub{ORB_ID(vtol_vehicle_status)};

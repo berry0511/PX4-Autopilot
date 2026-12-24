@@ -2013,6 +2013,7 @@ void Commander::run()
 		landDetectorUpdate();
 #if defined(CONFIG_MODULES_KTY_CONTROL)
 		_user_mode_intention.retryTakeoffCancel();
+		checkKtyCommandAge();
 #endif
 
 		safetyButtonUpdate();
@@ -2358,6 +2359,40 @@ void Commander::landDetectorUpdate()
 	}
 #endif
 }
+
+#if defined(CONFIG_MODULES_KTY_CONTROL)
+void Commander::checkKtyCommandAge()
+{
+	// Sample the receipt issued *after* both setpoints, independently of
+	// the controller's work queue. Motor re-publication is not progress.
+	const auto takeoff = _vehicle_status.takeoff_time;
+
+	if (!isArmed() || !takeoff || takeoff < _vehicle_status.armed_time || _vehicle_land_detected.landed
+	    || !_vehicle_control_mode.flag_control_rates_enabled || !_vehicle_control_mode.flag_control_allocation_enabled
+	    || _actuator_armed.kill || _actuator_armed.lockdown || _actuator_armed.termination
+	    || _actuator_armed.in_esc_calibration_mode) {
+		_kty_stalled = false;
+		_kty_warned = 0;
+		return;
+	}
+
+	kty_flight_state_s state{};
+	const bool received = _kty_flight_state_sub.copy(&state);
+	const auto now = hrt_absolute_time();
+	const bool fresh = received && state.timestamp_sample >= takeoff && state.timestamp_sample <= state.timestamp
+			   && state.timestamp <= now && now - state.timestamp_sample < kty::Timing::progress_limit_us;
+
+	// A diagnostic deadline, not authority to cut thrust or deploy a chute.
+	if (!fresh && !_kty_stalled && (!_kty_warned || now - _kty_warned >= 1_s)) {
+		_kty_warned = now;
+		mavlink_log_critical(&_mavlink_log_pub, "KTY: control receipt overdue");
+		events::send(events::ID("commander_kty_command_overdue"), events::Log::Critical,
+			     "KTY control receipt overdue");
+	}
+
+	_kty_stalled = !fresh;
+}
+#endif
 
 void Commander::reportTakeoff(hrt_abstime sample)
 {
