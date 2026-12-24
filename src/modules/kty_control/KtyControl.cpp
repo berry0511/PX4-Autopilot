@@ -922,7 +922,10 @@ private:
 		} else if (previous_mode == _mode && _mode == Modes::Mode::Position
 			   && (_xy != l.xy_reset_counter || _vxy != l.vxy_reset_counter)) {
 			// A queue tail can include the recovery without the invalid sample.
-			_modes.resetHorizontal();
+			const bool keep_ramp = _driving && _running && _ramp_sequence && !_modes.airborne()
+					       && _guidance == Guidance::Pilot && have_input && m.data_source == _source
+					       && double(m.throttle) > Modes::neutral && !overdue(now);
+			_modes.resetHorizontal(keep_ramp ? _sent_throttle : 0.);
 			_trace.allocation_time = 0;
 			_ramp_sequence = false;
 			_wind.reset();

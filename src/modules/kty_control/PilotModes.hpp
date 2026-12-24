@@ -57,14 +57,16 @@ public:
 
 	// A recovered horizontal datum is not a new IMU or flight epoch.
 	// Discard even an automatic landing target in the old XY frame.
-	void resetHorizontal()
+	void resetHorizontal(double published_ramp)
 	{
 		if (!_started || _mode != Mode::Position) { return; }
 		_loop.assist(true, false, 0., 0., {});
 		_mode = Mode::Altitude; // re-seed with the next validated XY velocity
 		_landing = false;
 		_relock_xy = true;
-		discardCommand();
+		// Discard XY, torque and timing. A missing allocation may hold only
+		// the last published scalar from the continuing ground climb.
+		rejectCandidate(published_ramp);
 	}
 
 	bool airborne() const { return _started && _loop.airborne(); }

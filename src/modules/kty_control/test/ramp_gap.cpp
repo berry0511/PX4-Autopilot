@@ -1,4 +1,4 @@
-#include "../QuadRateLoop.hpp"
+#include "../PilotModes.hpp"
 #include <cassert>
 #include <cstdio>
 
@@ -69,8 +69,49 @@ static void resumeBoundary()
 	printf("PASS %u Hz resume phase and no catch-up\n", Time::observer_hz);
 }
 
+// sess152: even a genuine XY relock coincident with a missing reply
+// must neither advance nor zero a continuing vertical launch.
+static void relockRamp()
+{
+	using Modes = kty::PilotModes;
+	Modes modes;
+	Modes::Nav nav{};
+	nav.xy = nav.z = true;
+	Loop::Sample s{};
+	Loop::Trace trace{};
+	s.cosine = 1.;
+	double sent = 0.;
+	unsigned held = 0;
+
+	for (unsigned i = 1; i <= 2 * Time::observer_hz; ++i) {
+		s.time_us += Time::period_us;
+		const bool cancel = i > 2 * Time::observer_hz - Time::control_divisor;
+		s.idle = cancel;
+		s.applied.missing = cancel || i % (Time::observer_hz / 10) == 0;
+		s.applied.collective = s.applied.missing ? 0. : sent;
+		modes.resetHorizontal(cancel ? 0. : sent);
+		assert(modes.step(Modes::Mode::Position, {0., 0., 0., cancel ? 0. : .55}, nav, s, 0., trace));
+
+		if (trace.allocation_time != s.time_us) { continue; }
+
+		if (cancel) {
+			assert(sent > 38. && fabs(trace.throttle) < 1.e-8 && trace.request.norm() < 1.e-8);
+		} else {
+			const double increment = s.applied.missing ? 0. : 20. / Time::control_hz;
+			assert(fabs(trace.throttle - sent - increment) < 1.e-6);
+			if (s.applied.missing) { ++held; }
+		}
+
+		sent = trace.throttle;
+	}
+
+	assert(held == 19 && fabs(sent) < 1.e-8);
+	printf("PASS %u Hz XY resets + 19 missing replies + idle cancellation\n", Time::observer_hz);
+}
+
 int main()
 {
+	relockRamp();
 	resumeBoundary();
 	reject();
 	Loop loop;

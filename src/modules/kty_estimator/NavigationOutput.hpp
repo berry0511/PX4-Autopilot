@@ -50,6 +50,7 @@ struct NavigationOutput {
 	vehicle_attitude_s a{};
 	vehicle_odometry_s o{};
 	uint64_t epoch{}, reference{};
+	double reference_lat_rad{}, reference_lon_rad{};
 	uint64_t clip_gyro_start{}, clip_accel_start{};
 	bool heading_aided{};
 	bool had_xy{}, had_z{}, had_vxy{}, had_vz{}, interrupted{};
@@ -187,15 +188,20 @@ struct NavigationOutput {
 			o.q[i] = a.q[i] = static_cast<float>(q(i));
 		}
 
+		// Compare in the source domain. A fused multiply-subtract against the
+		// rounded published degrees can report motion of a stationary datum.
 		const bool changed_origin = reference && nav.origin.initialized
-					    && (fabs(l.ref_lat - nav.origin.lat0 * (180. / M_PI)) > 0.
-						|| fabs(l.ref_lon - nav.origin.lon0 * (180. / M_PI)) > 0.);
+					    && (fabs(reference_lat_rad - nav.origin.lat0) > 0.
+						|| fabs(reference_lon_rad - nav.origin.lon0) > 0.);
+
 		if (restart || changed_origin || !nav.origin.initialized) {
 			reference = 0;
 		}
 
 		if (!reference && nav.origin.initialized) {
 			reference = sample;
+			reference_lat_rad = nav.origin.lat0;
+			reference_lon_rad = nav.origin.lon0;
 		}
 
 		const bool horizontal = referenced && nav.xy.index >= 0 && reference;
