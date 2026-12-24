@@ -146,7 +146,11 @@ bool DShot::updateOutputs(float *outputs, unsigned num_outputs, unsigned num_con
 
 	_armed_prev = armed;
 
-	if (!armed) {
+	if (_mixing_output.armed().force_motor_stop) {
+		// Do not replace a latched stop frame with pending ESC configuration.
+		update_motor_outputs(hw_outputs, num_outputs);
+
+	} else if (!armed) {
 		// Select next command to send (if any)
 		if (_telemetry.telemetryResponseFinished() &&
 		    _current_command.finished() && _telemetry.commandResponseFinished()) {

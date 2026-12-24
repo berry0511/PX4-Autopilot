@@ -317,6 +317,7 @@ private:
 	void checkKtyCommandAge();
 	void checkKtyAttitudeLoss();
 	hrt_abstime _kty_stop_arm{};
+	hrt_abstime _kty_arm_sample{};
 	uORB::Subscription _kty_loss_sub{ORB_ID(kty_attitude_loss)};
 	uORB::Subscription _kty_attitude_sub{ORB_ID(vehicle_attitude)};
 	bool _kty_stalled{};

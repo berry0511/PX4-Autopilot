@@ -1081,6 +1081,8 @@ private:
 					    && _output->clip_gyro_start && _output->clip_accel_start == _previous_acc_end
 					    && _output->clip_gyro_start < _last_clip && _last_clip < _last.timestamp_sample
 					    && _last.timestamp_sample - _last_clip == _last.delta_angle_dt
+					    && imu.timestamp_sample - _output->clip_gyro_start < kty::Timing::progress_limit_us
+					    && accel_stamp - _previous_acc_end < kty::Timing::progress_limit_us
 					    && imu.timestamp_sample - _output->clip_gyro_start <= 12000
 					    && accel_stamp > _previous_acc_end && accel_stamp - _previous_acc_end <= 12000;
 

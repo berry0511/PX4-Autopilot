@@ -147,7 +147,7 @@ private:
 		return _armed.copy(&a) && _control_mode.copy(&mode)
 		       && mode.flag_armed && mode.flag_control_rates_enabled && mode.flag_control_allocation_enabled
 		       && v.arming_state == Status::ARMING_STATE_ARMED && a.armed
-		       && !a.kill && !a.lockdown && !a.termination && !a.in_esc_calibration_mode;
+		       && !a.force_motor_stop && !a.kill && !a.lockdown && !a.termination && !a.in_esc_calibration_mode;
 	}
 
 	// The native land detector latches the last descent command. Mirror

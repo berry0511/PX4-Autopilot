@@ -48,3 +48,9 @@ latches motor disarmed values in MixingOutput until disarm. Non-motor
 failsafes, manual kill, termination and parachute requests remain separate.
 No immediate interlock on a silent publisher death without a withdrawal.
 Not a measured rotor stop; in-air activation causes loss of lift. Not for flight.
+
+A fresh non-withdrawn attitude is required even on fast re-arm. Explicit
+withdrawals include the last pre-arm solution; silent dropout requires
+native attitude invalidity plus >1 s of staleness. KTY arming updates
+wake automatic output scheduling and DShot prioritizes motor stop over
+pending configuration. Physical latency and frame delivery unverified.

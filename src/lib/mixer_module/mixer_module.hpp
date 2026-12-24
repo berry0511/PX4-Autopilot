@@ -260,7 +260,11 @@ private:
 	hrt_abstime _output_time_armed{0};
 	const bool _output_ramp_up; ///< if true, motors will ramp up from disarmed to min_output after arming
 
+#if defined(CONFIG_MODULES_KTY_CONTROL)
+	uORB::SubscriptionCallbackWorkItem _armed_sub;
+#else
 	uORB::Subscription _armed_sub{ORB_ID(actuator_armed)};
+#endif
 
 	uORB::PublicationMulti<actuator_outputs_s> _outputs_pub{ORB_ID(actuator_outputs)};
 

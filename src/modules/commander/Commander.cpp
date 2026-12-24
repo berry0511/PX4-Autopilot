@@ -679,6 +679,28 @@ transition_result_t Commander::arm(arm_disarm_reason_t calling_reason, bool run_
 		return TRANSITION_DENIED;
 	}
 
+#if defined(CONFIG_MODULES_KTY_CONTROL)
+	// Never let the RC grace period (or force arm) grant motor authority
+	// without a fresh, non-withdrawn solution. Retain the arm-edge sample:
+	// a loss before the first post-arm publication still belongs to us.
+	vehicle_attitude_s attitude{};
+	kty_attitude_loss_s loss{};
+	const bool available = _kty_attitude_sub.copy(&attitude);
+	const bool withdrawn = _kty_loss_sub.copy(&loss) && loss.timestamp_sample >= attitude.timestamp_sample;
+	const hrt_abstime now = hrt_absolute_time();
+
+	if (!available || withdrawn || !attitude.timestamp_sample || attitude.timestamp_sample > attitude.timestamp
+	    || attitude.timestamp > now || now - attitude.timestamp_sample > 100_ms
+	    || !(fabsf(matrix::Quatf{attitude.q}.norm() - 1.f) <= 1.e-5f)) {
+		events::send(events::ID("commander_kty_arm_no_attitude"), events::Log::Critical,
+			     "Arming denied: no fresh attitude estimate");
+		tune_negative(true);
+		return TRANSITION_DENIED;
+	}
+
+	_kty_arm_sample = attitude.timestamp_sample;
+#endif
+
 	// allow a grace period for re-arming: preflight checks don't need to pass during that time, for example for accidental in-air disarming
 	if (calling_reason == arm_disarm_reason_t::rc_switch
 	    && ((_last_disarmed_timestamp != 0) && (hrt_elapsed_time(&_last_disarmed_timestamp) < 5_s))) {
@@ -2373,23 +2395,26 @@ void Commander::checkKtyAttitudeLoss()
 		_kty_stop_arm = 0;
 	}
 
-	// Never convert lack of heading, navigation aid, or a missed control cycle into a kill.
-	// The estimator must explicitly abandon this arming's latest public attitude.
-	kty_attitude_loss_s loss{};
-
-	if (arm && !_kty_stop_arm && !_actuator_armed.in_esc_calibration_mode && _kty_loss_sub.copy(&loss)
-	    && loss.timestamp_sample >= arm && loss.timestamp >= loss.timestamp_sample) {
-		const hrt_abstime now = hrt_absolute_time();
+	if (arm && !_kty_stop_arm && !_actuator_armed.in_esc_calibration_mode) {
+		kty_attitude_loss_s loss{};
 		vehicle_attitude_s attitude{};
+		const bool reported = _kty_loss_sub.copy(&loss);
+		const bool available = _kty_attitude_sub.copy(&attitude);
+		const hrt_abstime now = hrt_absolute_time();
+		const bool withdrawn = reported && _kty_arm_sample && loss.timestamp_sample >= _kty_arm_sample
+				       && available && attitude.timestamp_sample == loss.timestamp_sample
+				       && attitude.timestamp >= attitude.timestamp_sample && attitude.timestamp <= loss.timestamp
+				       && now >= loss.timestamp && now - loss.timestamp >= kty::Timing::progress_limit_us;
+		// A silent producer is not an explicit withdrawal. Require native
+		// invalidity AND the native stale threshold, not a missed IMU tick.
+		const bool silent = _failsafe_flags.attitude_invalid && now >= arm && now - arm > 1_s
+				    && (!available || (now >= attitude.timestamp && now - attitude.timestamp > 1_s));
 
-		if (now >= loss.timestamp && now - loss.timestamp >= kty::Timing::progress_limit_us
-		    && _kty_attitude_sub.copy(&attitude) && attitude.timestamp_sample == loss.timestamp_sample
-		    && attitude.timestamp >= attitude.timestamp_sample && attitude.timestamp <= loss.timestamp
-		    && !_kty_attitude_sub.updated()) {
+		if ((withdrawn || silent) && !_kty_attitude_sub.updated()) {
 			_kty_stop_arm = arm;
-			PX4_ERR("KTY: attitude withdrawn; motors stopped until disarm");
+			PX4_ERR("KTY: attitude lost; motor stop latched");
 			events::send(events::ID("commander_kty_attitude_stop"), events::Log::Critical,
-				     "Attitude withdrawn: motor stop latched until disarm");
+				     "Attitude lost: motor stop latched until disarm");
 		}
 	}
 
