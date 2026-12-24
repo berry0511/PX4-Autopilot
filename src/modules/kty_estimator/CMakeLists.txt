@@ -7,7 +7,7 @@ px4_add_module(
 	MAIN kty_estimator
 	SRCS KtyEstimator.cpp
 	MODULE_CONFIG parameters.yaml
-	DEPENDS px4_work_queue
+	DEPENDS px4_work_queue world_magnetic_model
 )
 if(PX4_BOARD_LABEL STREQUAL "kty_sih")
 	target_compile_definitions(modules__kty_estimator PRIVATE KTY_H743_SIH)

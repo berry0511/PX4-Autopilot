@@ -6,6 +6,7 @@ endif()
 set(kty_messages
 	KtyAttitudeLoss.msg
 	KtyMagStatus.msg
+	KtyVerticalStatus.msg
 	KtyImu.msg
 	KtyControlHistory.msg
 	KtyFlightState.msg

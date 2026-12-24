@@ -82,3 +82,16 @@ write is not rolled back; inspect the ESC separately before any reuse.
 For KTY, inhibit ESC configuration while armed even if demand is zero.
 Discard cached actuator-test overrides at stop and release; deny tests
 while stopped. Does not suppress fresh flight commands on RC release.
+
+## sess159 local navigation investigation — no flight or hardware qualification
+The first admitted site provides a PX4 geomagnetic-table reference. Apply
+declination once in the common NED absolute frame, never to the gyro or
+per-source magnetic residual. Before initial magnetic seed this is direct;
+late changes slew only with fresh disarmed status, at most 1 degree/s.
+No in-flight first-fix step. A late or high-dip fix may leave a partially
+aligned or magnetic heading; heading aid is NOT true-north certification.
+Inspect applied vs model angles. WMM-2020 table epoch 2024.41257 is not a
+live survey. This is not MAX's movement-based heading observer.
+kty_vertical_status accounts prediction and correction separately, not
+a new height estimator. Z response, motion alignment, post-landing torque
+and independent physical compass checks remain open. No release.

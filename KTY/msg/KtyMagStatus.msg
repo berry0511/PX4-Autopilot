@@ -24,3 +24,9 @@ uint8 INITIALIZING = 3
 uint8 LOW_SCORE = 4
 uint8 ALTERNATE = 5
 uint8 STALE = 6
+bool model_valid # reference for this estimator epoch, not proof of magnetic health
+float32 declination_deg # WMM, east positive, NaN without accepted fix
+float32 applied_declination_deg # actual geographic correction
+float32 expected_dip_deg # positive down
+float32 expected_ga
+float32[3] dip_deg # tracked measurement, NaN when unavailable

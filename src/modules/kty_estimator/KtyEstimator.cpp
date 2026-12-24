@@ -3,10 +3,12 @@
 #include "MagneticInputs.hpp"
 #include "HeadingNotice.hpp"
 #include <uORB/topics/kty_mag_status.h>
+#include <uORB/topics/kty_vertical_status.h>
 #include <uORB/topics/parameter_update.h>
 #include <lib/conversion/rotation.h>
 #include <drivers/drv_sensor.h>
 #include "HeadingFrames.hpp"
+#include <world_magnetic_model/geo_mag_declination.h>
 #include "PvtInput.hpp"
 #include "PvtLever.hpp"
 #include "PositionTrack.hpp"
@@ -411,6 +413,34 @@ private:
 		}
 	}
 
+	float _declination{NAN}, _dip{NAN}, _strength{NAN};
+
+	void updateNorth(double dt)
+	{
+		if (!_output || !_output->vehicle_enabled || _frames.dao_connected) { return; }
+
+		// One site per IMU epoch. No model lookup on unqualified packets,
+		// no resetting the reference on receiver dropouts.
+		const auto &slot = _positions[0];
+		const auto &fix = slot.result;
+
+		if (!PX4_ISFINITE(_declination) && fix.available && slot.receipt && slot.state.last
+		    && hrt_elapsed_time(&slot.receipt) <= 250000 && fabs(fix.lat) <= 90. && fabs(fix.lon) <= 180.) {
+			const float lat = static_cast<float>(fix.lat);
+			const float lon = static_cast<float>(fix.lon);
+			_dip = get_mag_inclination_degrees(lat, lon);
+			_strength = get_mag_strength_gauss(lat, lon);
+			_declination = get_mag_declination_degrees(lat, lon);
+		}
+
+		if (!PX4_ISFINITE(_declination) || fabsf(_dip) >= 85.f) { return; }
+
+		_boot_status_sub.update(&_boot_status);
+		const bool disarmed = _boot_status.arming_state == vehicle_status_s::ARMING_STATE_DISARMED
+				      && _boot_status.timestamp && hrt_elapsed_time(&_boot_status.timestamp) <= 1250000;
+		_frames.alignNorth(_declination, dt, disarmed);
+	}
+
 	void reportHeading(uint64_t now)
 	{
 		if (!_output || !_output->vehicle_enabled || now < _next_notice) { return; }
@@ -441,6 +471,11 @@ private:
 		_next_mag_debug = now + 500000;
 		kty_mag_status_s d{};
 		d.timestamp = now;
+		d.model_valid = PX4_ISFINITE(_declination);
+		d.declination_deg = _declination;
+		d.applied_declination_deg = static_cast<float>(_frames.declination_deg);
+		d.expected_dip_deg = _dip;
+		d.expected_ga = _strength;
 		d.selected = static_cast<int8_t>(selected);
 		d.health = _frames.health;
 		d.heading_aided = aided;
@@ -459,6 +494,13 @@ private:
 			d.timestamp_sample[i] = m.timestamp_sample;
 			d.field_ga[i] = matrix::Vector3f{v[0], v[1], v[2]}.norm();
 			d.tracked_ga[i] = float(slot.tracker.value.norm());
+			d.dip_deg[i] = NAN;
+
+			if (slot.initialized && !slot.stale && m.timestamp_sample && !(_fields.blocked & (1u << i))
+			    && d.tracked_ga[i] > 0.f) {
+				const auto field = _alignment.rotateVector(slot.tracker.value);
+				d.dip_deg[i] = float(atan2(field(2), hypot(field(0), field(1))) * (180. / M_PI));
+			}
 			d.score[i] = float(slot.score);
 			d.score_timestamp_sample[i] = slot.score_timestamp_sample;
 			d.spread_deg_s[i] = float((slot.high - slot.low) * (180. / M_PI));
@@ -1136,7 +1178,12 @@ private:
 				_mag_start.wait(Startup::Changed);
 			}
 
+			// Do not change north during an in-flight estimator restart.
+			const double prior_declination = _frames.declination_deg;
 			_frames = {};
+			_frames.declination_deg = prior_declination;
+			_frames.absolute = kty::HeadingFrames::up(-prior_declination * (M_PI / 180.));
+			_declination = _dip = _strength = NAN;
 
 			if (_history) {
 				_history->reset();
@@ -1474,14 +1521,24 @@ private:
 		return now;
 	}
 
+	// Account all integration windows, even when the logger samples at 10 Hz.
+	// Never feed these counters back into the state or selection.
+	uORB::Publication<kty_vertical_status_s> _z_report{ORB_ID(kty_vertical_status)};
+	kty_vertical_status_s _z_log{};
+	double _sum_gyro{}, _sum_accel{}, _dz_pred{}, _dv_pred{}, _dz_update{}, _dv_update{};
+
 	// The same MAX bank owns prediction, delayed observations, Z then XY
 	// feedback and the single decimated history write. No GPS requirement for Z.
-	bool navigate(double dt, double force_dt, const matrix::Quatd &attitude, const matrix::Vector3d &force)
+	bool navigate(uint64_t sample, double dt, double force_dt, const matrix::Quatd &attitude, const matrix::Vector3d &force)
 	{
 		auto &nav = *_errors;
 		const auto now = updateBaro();
+		const double start_z = _prediction.position(2);
+		const double start_v = _prediction.velocity(2);
 		if (!_cycle.predictPx4(nav, _prediction, attitude, force, dt, force_dt)) { return false; }
 
+		const double pred_z = _prediction.position(2);
+		const double pred_v = _prediction.velocity(2);
 		const double hz = 1. / dt;
 		kty::GlobalPvtGate::Packet p{};
 		p.readable = p.available = _baro_start && _interval > 0.;
@@ -1514,6 +1571,43 @@ private:
 		const bool baro_ready = result.z.correct && _gate[2].outer && vertical.acquired
 					&& qualified && _peer[2].stability.axis[2].present;
 		nav.z.index = baro_ready ? source : -1;
+
+		auto &z = _z_log;
+		if (!z.steps) {
+			z.epoch = sample;
+			_sum_gyro = _sum_accel = _dz_pred = _dv_pred = _dz_update = _dv_update = 0.;
+		}
+
+		_sum_gyro += dt;
+		_sum_accel += force_dt;
+		_dz_pred += pred_z - start_z;
+		_dv_pred += pred_v - start_v;
+		_dz_update += _prediction.position(2) - pred_z;
+		_dv_update += _prediction.velocity(2) - pred_v;
+		if (z.steps && z.source != nav.z.index) { ++z.source_changes; }
+		z.source = static_cast<int8_t>(nav.z.index);
+		++z.steps;
+		if (result.z.correct) { ++z.corrections; }
+
+		if (now - z.timestamp >= 100000) {
+			z.timestamp = now;
+			z.timestamp_sample = sample;
+			z.baro_sample = _air.timestamp_sample;
+			z.pvt_receipt = _positions[0].receipt;
+			z.dt_gyro_s = float(_sum_gyro);
+			z.dt_accel_s = float(_sum_accel);
+			z.position_m = float(_prediction.position(2) * .01);
+			z.velocity_m_s = float(_prediction.velocity(2) * .01);
+			z.predicted_m = float(_dz_pred * .01);
+			z.predicted_m_s = float(_dv_pred * .01);
+			z.feedback_m = float(_dz_update * .01);
+			z.feedback_m_s = float(_dv_update * .01);
+			z.captured = result.z.captured;
+			z.corrected = result.z.correct;
+			for (int j = 0; j < 3; ++j) { z.bias_flu_m_s2[j] = float(vertical.feedback.body_bias(j) * .01); }
+			_z_report.publish(z);
+		}
+
 		_output->relative_height = true;
 		const int selected = _cycle.horizontal.selected - 6;
 		nav.xy.index = -1;
@@ -1549,6 +1643,7 @@ private:
 
 	void resetPrediction()
 	{
+		_z_log = {};
 		if (_output) {
 			_output->interrupted = true;
 			_output->last_heading_aid = 0;
@@ -1690,6 +1785,7 @@ private:
 		// MAX calls MS_AttitudeHeading before selecting the position correction.
 		// Consume this tick's heading, but project heading inputs with the prior tilt.
 		if (tilt_valid) {
+			updateNorth(imu.delta_angle_dt * 1.e-6);
 			trackHeading(sample, imu.delta_angle_dt * 1.e-6);
 			_slot.store(_frames.selection.selected);
 
@@ -1772,7 +1868,7 @@ private:
 
 		if (_feedback) {
 			if (_output) {
-				if (!navigate(imu.delta_angle_dt * 1.e-6, dt, _frames.attitude(_alignment * integral), specific_frd)) {
+				if (!navigate(sample, imu.delta_angle_dt * 1.e-6, dt, _frames.attitude(_alignment * integral), specific_frd)) {
 					resetPrediction();
 					return;
 				}

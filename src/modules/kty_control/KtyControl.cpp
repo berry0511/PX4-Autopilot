@@ -54,7 +54,12 @@ public:
 		{
 			px4::WorkItemSingleShot init(*p, [](void *arg) {
 				auto &control = *static_cast<KtyControl *>(arg);
-				control._configured = control._native.configure();
+				float span{};
+
+				if (param_get(param_find("KTY_XY_SPEED"), &span) == PX4_OK && span >= .5f && span <= 3.f) {
+					control._modes.speed_cm_s = double(span) * 100.;
+					control._configured = control._native.configure();
+				}
 			}, p);
 			// Both attachments are immutable until this startup block exits.
 			if (p->hasWorkQueue() && init.hasWorkQueue()) {
@@ -66,7 +71,7 @@ public:
 		}
 
 		if (!p->_configured) {
-			PX4_ERR("check geometry, motor curve, reverse/3D masks, KTY_B_* and KTY_VREF");
+			PX4_ERR("check geometry, curve, 3D masks, KTY_B_*, KTY_VREF and KTY_XY_SPEED");
 			delete p;
 			return PX4_ERROR;
 		}

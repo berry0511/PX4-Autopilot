@@ -16,6 +16,28 @@ struct HeadingFrames {
 	int initial{-1};
 	float health{-100.f}; // Tracking phase only; not a readiness decision.
 
+	// NED declination is east-positive. Keep the residual tracker in
+	// magnetic axes; rotate only the common navigation frame.
+	double declination_deg{};
+
+	void alignNorth(double target_deg, double dt, bool disarmed)
+	{
+		if (!disarmed || dao_connected || !std::isfinite(target_deg) || fabs(target_deg) > 180.
+		    || !(dt > 0. && dt <= .02)) { return; }
+
+		double delta = remainder(target_deg - declination_deg, 360.);
+
+		if (magnetic_seeded) {
+			// Late first fix: slew at most one degree per second before arming.
+			delta = fmax(-dt, fmin(dt, delta));
+		}
+
+		if (fabs(delta) > 1.e-9) {
+			declination_deg = remainder(declination_deg + delta, 360.);
+			absolute = up(-declination_deg * (M_PI / 180.));
+		}
+	}
+
 	static bool seedStrength(double strength) { return strength >= .3 && strength <= .9; }
 
 	void seedMagnetic(double yaw, double strength)

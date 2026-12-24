@@ -28,10 +28,10 @@ public:
 
 	// Deadband-removed sticks. Use one physical velocity span for both
 	// the requested speed and the M32 error in 50-unit stick coordinates.
-	static void velocityIntent(HorizontalControl::Input &horizontal, double yaw, double pitch, double roll)
+	static void velocityIntent(HorizontalControl::Input &horizontal, double yaw, double pitch, double roll,
+				   double pilot_speed = 100.)
 	{
-		constexpr double pilot_speed = 100.; // cm/s
-		constexpr double velocity_per_unit = pilot_speed / 50.; // same span for demand and measured error
+		const double velocity_per_unit = pilot_speed / 50.; // same span for demand and measured error
 		const matrix::Vector2<double> body{pitch, -roll};
 		const matrix::Vector2<double> intent = matrix::Dcm2<double>(yaw) * body * pilot_speed;
 		const double error = (intent - horizontal.velocity).norm() / velocity_per_unit;
@@ -40,6 +40,8 @@ public:
 		horizontal.roll_limit = fmax(.05, fmin(50., error) * atan2(600. / 50., 980.665));
 		horizontal.goal = intent / fmax(1., body.norm());
 	}
+
+	double speed_cm_s{100.};
 
 	struct Nav {
 		double north{}, east{}, vn{}, ve{}, down{}, vd{}, ad{}; // local NED, SI
@@ -201,7 +203,7 @@ public:
 		horizontal.velocity = {nav.ve * 100., nav.vn * 100.};
 
 		if (guidance == Guidance::Pilot && xy && (fabs(pitch) > 0. || fabs(roll) > 0.)) {
-			velocityIntent(horizontal, yaw, pitch, roll);
+			velocityIntent(horizontal, yaw, pitch, roll, speed_cm_s);
 
 		} else if (xy) {
 			// MAX XYLock brakes on entry. Once captured, repeated

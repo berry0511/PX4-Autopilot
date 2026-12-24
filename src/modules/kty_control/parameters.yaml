@@ -2,6 +2,19 @@ module_name: kty_control
 parameters:
 - group: KTY Airframe
   definitions:
+    KTY_XY_SPEED:
+      description:
+        short: Position mode pilot horizontal velocity span
+        long: |
+          Vector limit in m/s, before stick deadband loss. Full single-axis
+          travel reaches 90 percent. No effect on autonomous flight.
+      type: float
+      unit: m/s
+      min: 0.5
+      max: 3.0
+      default: 1.0
+      decimal: 1
+      reboot_required: true
     KTY_JXX:
       description:
         short: Roll inertia about CG in kg m^2 (all inertias zero selects MAX reference profile)
