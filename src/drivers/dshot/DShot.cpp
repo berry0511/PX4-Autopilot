@@ -122,7 +122,7 @@ void DShot::Run()
 	// An asynchronous first trigger can collide with an unfinished bidirectional
 	// transfer. Repeat STOP independently of incoming allocation callbacks.
 	// Never replace the periodic fallback timer when callback registration failed.
-	if (_mixing_output.armed().force_motor_stop && _mixing_output.hasBackupSchedule()) {
+	if ((_mixing_output.armed().kill || _mixing_output.armed().force_motor_stop) && _mixing_output.hasBackupSchedule()) {
 		ScheduleDelayed(2000);
 	}
 #endif
@@ -154,8 +154,8 @@ bool DShot::updateOutputs(float *outputs, unsigned num_outputs, unsigned num_con
 
 	_armed_prev = armed;
 
-	if (_mixing_output.armed().force_motor_stop) {
-		// Do not replace a latched stop frame with pending ESC configuration.
+	if (_mixing_output.armed().kill || _mixing_output.armed().force_motor_stop) {
+		// Do not replace a stop frame with pending ESC configuration.
 		update_motor_outputs(hw_outputs, num_outputs);
 
 	} else if (!armed) {

@@ -67,3 +67,9 @@ sess152: use original coordinates for XY reset detection; preserve only the
 published collective across horizontal relock during a live pilot ramp.
 Align radial error with the pilot speed span and filter the ENU force
 entering disturbance estimation. No release or hardware validation.
+
+CH8 candidate: restore allocator-driven mixer scheduling, bound armed fallback
+and keep native zero setpoints fresh under KTY-owned RC kill. RC kill and
+latched attitude loss both prioritize repeated DShot STOP over configuration.
+No landing override, no change to RC release semantics. Pin timing, ESC
+acceptance, RPM, sound and physical stop remain unverified; no flight release.

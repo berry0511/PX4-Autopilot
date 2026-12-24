@@ -111,7 +111,7 @@ public:
 		PX4_INFO("rejected tuples %u, timing %u", _rejected.load(), _timing.load());
 		PX4_INFO("vertical intent publish failures %u", _intent_errors.load());
 		PX4_INFO("setpoint pairs %u, output clears %u", _frames.load(), _clears.load());
-		PX4_INFO("disarmed zero pairs %u, failures %u, target %u Hz", _zeros.load(), _zero_errors.load(), kty::Timing::control_hz);
+		PX4_INFO("inactive zero pairs %u, failures %u, target %u Hz", _zeros.load(), _zero_errors.load(), kty::Timing::control_hz);
 		PX4_INFO("peak us: gyro to history %u, history to read %u, observer to commit %u",
 			 _sensor_peak.load(), _read_peak.load(), _compute_peak.load());
 		PX4_INFO("peak batch %u, skipped ramp %u, airborne %u", _batch_peak.load(), _skipped.load(), _air_skipped.load());
@@ -260,7 +260,7 @@ private:
 
 	// Keep the native torque -> allocator -> mixer callbacks alive even
 	// before navigation or RC is available. This does not create a flight sample.
-	void disarmedOutput(uint64_t now)
+	void zeroOutput(uint64_t now)
 	{
 		if (_running || _driving) {
 			_next_zero = 0;
@@ -273,11 +273,14 @@ private:
 		vehicle_control_mode_s mode{};
 		actuator_armed_s a{};
 
-		if (!_vehicle.copy(&v) || v.arming_state != Status::ARMING_STATE_DISARMED
+		// Keep the zero pair fresh during RC kill, including after disarm.
+		// Preserve the normal ownership checks; never invent an IMU receipt.
+		if (!_vehicle.copy(&v)
 		    || v.accepts_offboard_setpoints || v.nav_state == Status::NAVIGATION_STATE_OFFBOARD
-		    || !_control_mode.copy(&mode) || mode.flag_armed || mode.flag_control_offboard_enabled
-		    || !mode.flag_control_allocation_enabled || !_armed.copy(&a) || a.armed
-		    || a.kill || a.lockdown || a.termination || a.in_esc_calibration_mode) {
+		    || !_control_mode.copy(&mode) || mode.flag_control_offboard_enabled
+		    || !mode.flag_control_allocation_enabled || !_armed.copy(&a)
+		    || a.lockdown || a.termination || a.in_esc_calibration_mode
+		    || (!a.kill && (v.arming_state != Status::ARMING_STATE_DISARMED || mode.flag_armed || a.armed))) {
 			_next_zero = 0;
 			return;
 		}
@@ -670,7 +673,7 @@ private:
 			_debug.publish(d);
 		}
 
-		disarmedOutput(hrt_absolute_time());
+		zeroOutput(hrt_absolute_time());
 #ifdef CONFIG_ARCH_BOARD_PX4_SITL
 		// Retain an independent wake for clear-only and disarmed duties.
 		uint64_t next = wake + kty::ObserverClock::period;

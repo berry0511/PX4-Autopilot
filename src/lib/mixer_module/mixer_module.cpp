@@ -74,9 +74,6 @@ MixingOutput::MixingOutput(const char *param_prefix, uint8_t max_num_outputs, Ou
 			   SchedulingPolicy scheduling_policy, bool support_esc_calibration, bool ramp_up, const uint8_t instance_start) :
 	ModuleParams(&interface),
 	_output_ramp_up(ramp_up),
-#if defined(CONFIG_MODULES_KTY_CONTROL)
-	_armed_sub(&interface, ORB_ID(actuator_armed)),
-#endif
 	_scheduling_policy(scheduling_policy),
 	_support_esc_calibration(support_esc_calibration),
 	_max_num_outputs(max_num_outputs < MAX_ACTUATORS ? max_num_outputs : MAX_ACTUATORS),
@@ -117,9 +114,6 @@ MixingOutput::MixingOutput(const char *param_prefix, uint8_t max_num_outputs, Ou
 
 MixingOutput::~MixingOutput()
 {
-#if defined(CONFIG_MODULES_KTY_CONTROL)
-	_armed_sub.unregisterCallback();
-#endif
 	perf_free(_control_latency_perf);
 	px4_sem_destroy(&_lock);
 
@@ -357,13 +351,6 @@ bool MixingOutput::updateSubscriptions(bool allow_wq_switch)
 	}
 
 	if (_scheduling_policy == SchedulingPolicy::Auto) {
-#if defined(CONFIG_MODULES_KTY_CONTROL)
-		// The allocator may be silent at withdrawal. Wake the output work item
-		// on Commander publication too; keep ordinary fallback scheduling.
-		if (!all_disabled && !_armed_sub.registerCallback()) {
-			PX4_ERR("arming callback unavailable");
-		}
-#endif
 		if (_subscription_callback) {
 			if (_subscription_callback->registerCallback()) {
 				PX4_DEBUG("Scheduling via callback");
@@ -448,9 +435,6 @@ void MixingOutput::setAllDisarmedValues(uint16_t value)
 
 void MixingOutput::unregister()
 {
-#if defined(CONFIG_MODULES_KTY_CONTROL)
-	_armed_sub.unregisterCallback();
-#endif
 	if (_subscription_callback) {
 		_subscription_callback->unregisterCallback();
 	}
@@ -472,7 +456,7 @@ bool MixingOutput::update()
 	}
 
 	// only used for sitl with lockstep
-	bool has_updates = _armed.force_motor_stop || (_subscription_callback && _subscription_callback->updated());
+	bool has_updates = _armed.kill || _armed.force_motor_stop || (_subscription_callback && _subscription_callback->updated());
 
 	// update topics
 	for (int i = 0; i < MAX_ACTUATORS && _function_allocated[i]; ++i) {
@@ -480,7 +464,13 @@ bool MixingOutput::update()
 	}
 
 	if (_has_backup_schedule) {
+#if defined(CONFIG_MODULES_KTY_CONTROL)
+		// Keep allocator callbacks as the only normal trigger. Bound the wait
+		// for a stop if control or allocation falls silent while armed.
+		_interface.ScheduleDelayed(_armed.armed ? 6_ms : 50_ms);
+#else
 		_interface.ScheduleDelayed(50_ms);
+#endif
 	}
 
 	// check for actuator test
@@ -502,7 +492,7 @@ bool MixingOutput::update()
 			if (_armed.armed || (_armed.prearmed && _functions[i]->allowPrearmControl())) {
 				outputs[i] = _functions[i]->value(_function_assignment[i]);
 #if defined(CONFIG_MODULES_KTY_CONTROL)
-				// Commander can wake us before the first allocation of a new arm.
+				// A timer wake may precede the first allocation of a new arm.
 				// A retained sample (including an allocator re-publication) must
 				// never restore above-idle authority from the previous arm.
 				if (_armed.armed && !_armed.in_esc_calibration_mode && PX4_ISFINITE(outputs[i])
