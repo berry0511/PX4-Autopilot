@@ -165,6 +165,7 @@ public:
 
 	const actuator_armed_s &armed() const { return _armed; }
 #if defined(CONFIG_MODULES_KTY_CONTROL)
+	hrt_abstime stopReleasedAt() const { return _stop_released; }
 	bool hasBackupSchedule() const { return _has_backup_schedule; }
 #endif
 	bool isActuatorTestRunning() const { return _actuator_test.inTestMode(); }
@@ -263,6 +264,9 @@ private:
 	hrt_abstime _output_time_armed{0};
 	const bool _output_ramp_up; ///< if true, motors will ramp up from disarmed to min_output after arming
 
+#if defined(CONFIG_MODULES_KTY_CONTROL)
+	hrt_abstime _stop_released{};
+#endif
 	uORB::Subscription _armed_sub{ORB_ID(actuator_armed)};
 
 	uORB::PublicationMulti<actuator_outputs_s> _outputs_pub{ORB_ID(actuator_outputs)};

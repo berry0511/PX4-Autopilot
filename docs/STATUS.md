@@ -73,3 +73,8 @@ and keep native zero setpoints fresh under KTY-owned RC kill. RC kill and
 latched attitude loss both prioritize repeated DShot STOP over configuration.
 No landing override, no change to RC release semantics. Pin timing, ESC
 acceptance, RPM, sound and physical stop remain unverified; no flight release.
+
+Follow-up: reject same-arm pre-release motor samples, cancel interrupted
+DShot configuration and reject stale actuator/programming requests. A fresh
+command can restart motors after RC release while armed. An interrupted ESC
+write is not rolled back; inspect the ESC separately before any reuse.

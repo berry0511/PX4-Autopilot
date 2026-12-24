@@ -155,7 +155,11 @@ bool DShot::updateOutputs(float *outputs, unsigned num_outputs, unsigned num_con
 	_armed_prev = armed;
 
 	if (_mixing_output.armed().kill || _mixing_output.armed().force_motor_stop) {
-		// Do not replace a stop frame with pending ESC configuration.
+		// Do not defer an interrupted command or write across a stop.
+		_current_command.clear();
+		_dshot_programming_active = false;
+		_programming_state = ProgrammingState::Idle;
+		_settings_written_mask[0] = _settings_written_mask[1] = 0;
 		update_motor_outputs(hw_outputs, num_outputs);
 
 	} else if (!armed) {
@@ -198,6 +202,12 @@ void DShot::select_next_command()
 				PX4_ERR("esc_eeprom_write lost, generation %u -> %u", last_generation, current_generation);
 			}
 
+#if defined(CONFIG_MODULES_KTY_CONTROL)
+			if (_mixing_output.stopReleasedAt() && _esc_eeprom_write.timestamp <= _mixing_output.stopReleasedAt()) {
+				return;
+			}
+
+#endif
 			if (_esc_eeprom_write.index != 255 && _esc_eeprom_write.index >= DSHOT_MAX_MOTORS) {
 				PX4_ERR("esc_eeprom_write: invalid index %u", _esc_eeprom_write.index);
 
@@ -893,6 +903,16 @@ void DShot::handle_configure_actuator(const vehicle_command_s &command)
 	command_ack.result = vehicle_command_ack_s::VEHICLE_CMD_RESULT_UNSUPPORTED;
 
 	if ((motor_index >= 0) && (motor_index < DSHOT_MAX_MOTORS)) {
+#if defined(CONFIG_MODULES_KTY_CONTROL)
+		if (_mixing_output.armed().kill || _mixing_output.armed().force_motor_stop
+		    || (_mixing_output.stopReleasedAt() && command.timestamp <= _mixing_output.stopReleasedAt())) {
+			command_ack.result = vehicle_command_ack_s::VEHICLE_CMD_RESULT_TEMPORARILY_REJECTED;
+			command_ack.timestamp = hrt_absolute_time();
+			_command_ack_pub.publish(command_ack);
+			return;
+		}
+
+#endif
 		int type = lroundf(command.param1);
 		PX4_DEBUG("motor_index: %i type: %i", motor_index, type);
 		_current_command.clear();

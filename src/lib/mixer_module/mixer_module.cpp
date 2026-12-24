@@ -443,7 +443,16 @@ void MixingOutput::unregister()
 bool MixingOutput::update()
 {
 	// check arming state
+#if defined(CONFIG_MODULES_KTY_CONTROL)
+	const bool stopped = _armed.kill || _armed.force_motor_stop;
+#endif
 	if (_armed_sub.update(&_armed)) {
+#if defined(CONFIG_MODULES_KTY_CONTROL)
+		if (stopped && !_armed.kill && !_armed.force_motor_stop) {
+			_stop_released = _armed.timestamp;
+		}
+
+#endif
 		_armed.in_esc_calibration_mode &= _support_esc_calibration;
 
 		if (_ignore_lockdown) {
@@ -499,8 +508,14 @@ bool MixingOutput::update()
 				    && _function_assignment[i] >= OutputFunction::Motor1 && _function_assignment[i] <= OutputFunction::MotorMax) {
 					hrt_abstime sample{};
 
-					if (!_armed.armed_time || !_functions[i]->getLatestSampleTimestamp(sample)
-					    || sample < _armed.armed_time || sample > hrt_absolute_time()) {
+					const bool sampled = _functions[i]->getLatestSampleTimestamp(sample);
+					const bool invalid = !sampled || sample > hrt_absolute_time();
+
+					if (_stop_released && _stop_released >= _armed.armed_time && (invalid || sample <= _stop_released)) {
+						// Same arm: no replay or idle until a post-release measurement.
+						outputs[i] = NAN;
+
+					} else if (!_armed.armed_time || invalid || sample < _armed.armed_time) {
 						outputs[i] = -1.f; // forward-only KTY motors: uniform armed idle
 					}
 				}
