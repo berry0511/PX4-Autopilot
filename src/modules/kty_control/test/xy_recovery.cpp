@@ -32,7 +32,7 @@ static void fly(int event)
 			assert(modes.airborne() && z > 50.);
 			held = z;
 			if (event == 1) {
-				modes.resetHorizontal(0.);
+				modes.resetHorizontal();
 				nav.east = 30.;
 			}
 		}

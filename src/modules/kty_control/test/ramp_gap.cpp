@@ -1,6 +1,7 @@
 #include "../PilotModes.hpp"
 #include <cassert>
 #include <cstdio>
+#include <initializer_list>
 
 using Loop = kty::QuadRateLoop;
 using Time = kty::Timing;
@@ -89,7 +90,8 @@ static void relockRamp()
 		s.idle = cancel;
 		s.applied.missing = cancel || i % (Time::observer_hz / 10) == 0;
 		s.applied.collective = s.applied.missing ? 0. : sent;
-		modes.resetHorizontal(cancel ? 0. : sent);
+		modes.resetHorizontal();
+		if (s.applied.missing) { modes.missingPilotRamp(!cancel, sent); }
 		assert(modes.step(Modes::Mode::Position, {0., 0., 0., cancel ? 0. : .55}, nav, s, 0., trace));
 
 		if (trace.allocation_time != s.time_us) { continue; }
@@ -109,8 +111,41 @@ static void relockRamp()
 	printf("PASS %u Hz XY resets + 19 missing replies + idle cancellation\n", Time::observer_hz);
 }
 
+// XY resets between two control outputs must not transfer an old RC
+// source's ramp to the new source on a missing allocation.
+static void switchSource()
+{
+	using Modes = kty::PilotModes;
+	for (const bool changed : {false, true}) {
+		Modes modes;
+		Modes::Nav nav{};
+		nav.xy = nav.z = true;
+		Loop::Sample s{};
+		Loop::Trace tr{};
+		s.cosine = 1.;
+		double sent = 0.;
+		const unsigned last = 101 * Time::control_divisor;
+
+		for (unsigned i = 1; i <= last; ++i) {
+			s.time_us += Time::period_us;
+			if (i == last - Time::control_divisor + 1) { modes.resetHorizontal(); }
+			s.applied.missing = i == last;
+			s.applied.collective = s.applied.missing ? 0. : sent;
+			if (s.applied.missing) { modes.missingPilotRamp(!changed, sent); }
+			assert(modes.step(Modes::Mode::Position, {0., 0., 0., .55}, nav, s, 0., tr));
+			if (i == last) {
+				assert(tr.allocation_time == s.time_us && sent > 4.);
+				assert(fabs(tr.throttle - (changed ? 0. : sent)) < 1.e-6);
+			}
+			if (tr.allocation_time == s.time_us) { sent = tr.throttle; }
+		}
+	}
+	printf("PASS %u Hz relock before feedback gap: valid ramp only, no cross-source hold\n", Time::observer_hz);
+}
+
 int main()
 {
+	switchSource();
 	relockRamp();
 	resumeBoundary();
 	reject();

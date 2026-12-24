@@ -925,7 +925,7 @@ private:
 			const bool keep_ramp = _driving && _running && _ramp_sequence && !_modes.airborne()
 					       && _guidance == Guidance::Pilot && have_input && m.data_source == _source
 					       && double(m.throttle) > Modes::neutral && !overdue(now);
-			_modes.resetHorizontal(keep_ramp ? _sent_throttle : 0.);
+			_modes.resetHorizontal();
 			_trace.allocation_time = 0;
 			_ramp_sequence = keep_ramp; // another XY reset may precede the next control tick
 			_wind.reset();
@@ -1040,6 +1040,11 @@ private:
 		nav.disturbance = _wind.update(s.measurement, !s.stopped && _modes.airborne(),
 					      {specific(1), specific(0), -specific(2)}, {up(1), up(0), -up(2)});
 		_native.feedback(s, entered);
+
+		if (s.applied.missing && _guidance == Guidance::Pilot && _mode != Modes::Mode::Stabilized) {
+			_modes.missingPilotRamp(_driving && _running && _climb && _ramp_sequence && !s.stopped, _sent_throttle);
+		}
+
 		if (!_modes.step(_mode, pilot, nav, s, yaw, _trace, _position_entry, _guidance, double(_height) * 100., _finish_takeoff)) { return false; }
 
 		if (_trace.allocation_time == s.time_us) {

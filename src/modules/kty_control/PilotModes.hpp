@@ -26,8 +26,8 @@ public:
 		return manual ? throttle < static_cast<double>(-.8f) : throttle <= neutral;
 	}
 
-	// Deadband-removed sticks. The pilot envelope scales the requested
-	// velocity, not the physical speed represented by one M32 error unit.
+	// Deadband-removed sticks. Use one physical velocity span for both
+	// the requested speed and the M32 error in 50-unit stick coordinates.
 	static void velocityIntent(HorizontalControl::Input &horizontal, double yaw, double pitch, double roll)
 	{
 		constexpr double pilot_speed = 100.; // cm/s
@@ -57,16 +57,21 @@ public:
 
 	// A recovered horizontal datum is not a new IMU or flight epoch.
 	// Discard even an automatic landing target in the old XY frame.
-	void resetHorizontal(double published_ramp)
+	void resetHorizontal()
 	{
 		if (!_started || _mode != Mode::Position) { return; }
 		_loop.assist(true, false, 0., 0., {});
 		_mode = Mode::Altitude; // re-seed with the next validated XY velocity
 		_landing = false;
 		_relock_xy = true;
-		// Discard XY, torque and timing. A missing allocation may hold only
-		// the last published scalar from the continuing ground climb.
-		rejectCandidate(published_ramp);
+		discardCommand();
+	}
+
+	// Ground climb only, after RC selection and allocation readback on
+	// this tick. An XY reset on a prior observer tick grants no authority.
+	void missingPilotRamp(bool continuing, double published)
+	{
+		if (!airborne()) { rejectCandidate(continuing ? published : 0.); }
 	}
 
 	bool airborne() const { return _started && _loop.airborne(); }
