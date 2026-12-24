@@ -47,6 +47,7 @@ public:
 		double north{}, east{}, vn{}, ve{}, down{}, vd{}, ad{}; // local NED, SI
 		bool xy{}, z{};
 		matrix::Vector2<double> disturbance{}; // ENU cm/s²
+		double motion_enu{}; // map rotation, not measured airframe rotation
 	};
 
 	void recapture(const Nav &nav)
@@ -164,6 +165,7 @@ public:
 		QuadRateLoop::AngleTarget t{};
 		t.gain_scale = s.environment;
 		t.yaw = yaw;
+		t.motion_enu = nav.motion_enu;
 		const double pitch = z ? stick(pilot.pitch) : pilot.pitch;
 		const double roll = z ? stick(pilot.roll) : pilot.roll;
 		t.yaw_command = fabs(pilot.yaw) > (z ? neutral : .05) ? AngleTracker::YawCommand::Rate : AngleTracker::YawCommand::Lock;
@@ -250,7 +252,7 @@ public:
 
 			const bool entering = _guidance == Guidance::Pilot || _guidance == Guidance::VerticalHold
 					      || _guidance == Guidance::Descend;
-			if (entering) { _yaw_goal = yaw; }
+			if (entering) { _yaw_goal = yaw - nav.motion_enu; }
 
 			t.angles = {0., 0., _yaw_goal};
 			t.yaw_command = AngleTracker::YawCommand::Lock;

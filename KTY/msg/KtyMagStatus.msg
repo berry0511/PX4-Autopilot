@@ -30,3 +30,10 @@ float32 applied_declination_deg # actual geographic correction
 float32 expected_dip_deg # positive down
 float32 expected_ga
 float32[3] dip_deg # tracked measurement, NaN when unavailable
+float32 motion_ned_deg # cumulative east-positive dynamic correction, separate from WMM
+float32 motion_residual_rad # ENU residual; zero when not weighted
+float32 motion_weight
+float32 imu_jerk_xy # cm/s^3
+float32 pvt_jerk_xy # cm/s^3
+uint32 motion_updates # qualified steps since estimator startup
+uint64 last_motion_sample # most recent qualified IMU time, not an aid validity flag

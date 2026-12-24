@@ -19,6 +19,7 @@ struct HeadingFrames {
 	// NED declination is east-positive. Keep the residual tracker in
 	// magnetic axes; rotate only the common navigation frame.
 	double declination_deg{};
+	double motion_enu{}; // motion-only alignment, radians about Up
 
 	// The native 10-degree table interpolates degrees, not unit vectors.
 	// Do not apply a cell that straddles the declination branch cut.
@@ -55,7 +56,7 @@ struct HeadingFrames {
 
 		if (fabs(delta) > 1.e-9) {
 			declination_deg = remainder(declination_deg + delta, 360.);
-			absolute = up(-declination_deg * (M_PI / 180.));
+			absolute = up(motion_enu - declination_deg * (M_PI / 180.));
 		}
 	}
 

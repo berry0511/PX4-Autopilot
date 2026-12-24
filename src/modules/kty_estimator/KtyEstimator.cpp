@@ -10,6 +10,7 @@
 #include <lib/conversion/rotation.h>
 #include <drivers/drv_sensor.h>
 #include "HeadingFrames.hpp"
+#include "MotionHeading.hpp"
 #include <world_magnetic_model/geo_mag_declination.h>
 #include "PvtInput.hpp"
 #include "PvtLever.hpp"
@@ -495,6 +496,13 @@ private:
 		d.applied_declination_deg = static_cast<float>(_frames.declination_deg);
 		d.expected_dip_deg = _dip;
 		d.expected_ga = _strength;
+		d.motion_ned_deg = float(-_frames.motion_enu * (180. / M_PI));
+		d.motion_residual_rad = float(_motion.residual);
+		d.motion_weight = float(_motion.weight);
+		d.imu_jerk_xy = float(_motion.imu_rate);
+		d.pvt_jerk_xy = float(_motion.pvt_rate);
+		d.motion_updates = _motion.updates;
+		d.last_motion_sample = _motion.last_update;
 		d.selected = static_cast<int8_t>(selected);
 		d.health = _frames.health;
 		d.heading_aided = aided;
@@ -587,7 +595,33 @@ private:
 		return false;
 	}
 
-	// Heading comes from calibrated magnetic inputs only.
+	// The absolute heading refinement is independent of magnetic aid
+	// selection. Neither a motion update nor its absence changes admission.
+	void refineNorth(uint64_t sample, double dt, const matrix::Vector3d &specific)
+	{
+		const auto &track = _position_tracks[0];
+		const auto &slot = _positions[0];
+		const auto now = hrt_absolute_time();
+		if (!_output || !_output->vehicle_enabled || !_mid || !_frames.initial_scan_done
+		    || !track.group || !usablePvt(0) || track.epoch != slot.epoch || track.stamp != slot.state.last
+		    || !(_accuracy[0][1] > 0.f && _accuracy[0][1] <= .5f)) {
+			_motion.interrupt();
+			return;
+		}
+
+		actuator_armed_s arm{};
+		vehicle_land_detected_s land{};
+		const bool flying = sample <= now && now - sample <= kty::Timing::pair_age_us
+				    && _north_arm.copy(&arm) && arm.timestamp && arm.timestamp <= now && now - arm.timestamp <= 1250000
+				    && arm.armed && arm.armed_time && arm.armed_time < sample && !arm.kill && !arm.termination
+				    && !arm.force_motor_stop && !arm.in_esc_calibration_mode
+				    && _north_land.copy(&land) && land.timestamp && land.timestamp <= now && now - land.timestamp <= 1250000
+				    && !land.landed && !land.maybe_landed && !land.ground_contact && !land.freefall;
+		_motion.step(_frames, sample, track.started, dt, track.delay,
+			     {specific(1) * 100., specific(0) * 100., 0.}, track.acceleration, flying);
+	}
+
+	// Magnetic residuals stay in the pre-absolute frame.
 	void trackHeading([[maybe_unused]] uint64_t sample, double dt)
 	{
 		kty::HeadingSelection::Source sources[kty::HeadingSelection::count]{};
@@ -675,6 +709,7 @@ private:
 #endif
 	}
 
+	kty::MotionHeading _motion{};
 	kty::AccMidHistory *_mid{};
 	kty::PositionSelection _position_selection{};
 	bool _selected_latched{};
@@ -1199,9 +1234,12 @@ private:
 
 			// Do not change north during an in-flight estimator restart.
 			const double prior_declination = _frames.declination_deg;
+			const double prior_motion = _frames.motion_enu;
+			_motion.interrupt();
 			_frames = {};
+			_frames.motion_enu = prior_motion;
 			_frames.declination_deg = prior_declination;
-			_frames.absolute = kty::HeadingFrames::up(-prior_declination * (M_PI / 180.));
+			_frames.absolute = kty::HeadingFrames::up(prior_motion - prior_declination * (M_PI / 180.));
 			_site_checked = false;
 			_declination = _dip = _strength = NAN;
 
@@ -1287,6 +1325,7 @@ private:
 #endif
 		// Trapezoid integration shares one boundary sample with the next window.
 		if (bad_force || quarantine) {
+			_motion.interrupt();
 			_clip_accel_end = accel_stamp;
 			// Keep the rate tracker on the same validated gyro as the quaternion.
 			_restart = _restart || !_gyro.update(gyro, gyro_dt, _gain);
@@ -1809,6 +1848,7 @@ private:
 		// Consume this tick's heading, but project heading inputs with the prior tilt.
 		if (tilt_valid) {
 			updateNorth(imu.delta_angle_dt * 1.e-6);
+			refineNorth(sample, dt, (_frames.correction * _alignment * integral).rotateVector(specific_frd));
 			trackHeading(sample, imu.delta_angle_dt * 1.e-6);
 			_slot.store(_frames.selection.selected);
 
@@ -1850,6 +1890,7 @@ private:
 		const double weight = _health.weight(score, sample - _epoch);
 
 		if (!tilt_valid) {
+			_motion.interrupt();
 			resetPrediction();
 			return;
 		}
@@ -1921,7 +1962,7 @@ private:
 #endif
 				const bool historical = buffered() && (backlog || sample > now || now - sample > kty::Timing::pair_age_us);
 				_output->update(now, sample, _epoch, _frames.attitude(_alignment * integral),
-						_prediction, *_errors, mag, _frames.health, buffered() ? &imu : nullptr, historical, accel_end);
+						_prediction, *_errors, mag, _frames.health, buffered() ? &imu : nullptr, historical, accel_end, _frames.motion_enu);
 			}
 		}
 

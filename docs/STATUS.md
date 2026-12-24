@@ -118,3 +118,10 @@ between receivers with the same source identifier is not independently observabl
 The landing RC path rejects MAVLink channel overrides and requires a matching receiver
 frame at or beyond the end of the dwell. A retained but aging stick cannot close the window.
 Simulated receiver transport tests are distinct from unmodified SITL override tests.
+
+Local candidate: single-role PVT / inertial horizontal TD4 derivative
+alignment in the absolute navigation frame, separate from magnetic health
+and the WMM site correction. Map alignment is not an airframe yaw change.
+Loss of coverage freezes learning, not a new heading validity source.
+Physical calibration, magnetic interference and flight accuracy unresolved.
+No flight qualification.

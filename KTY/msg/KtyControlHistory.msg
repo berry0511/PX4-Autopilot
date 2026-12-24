@@ -7,6 +7,7 @@ uint64 accel_end # [us] calibrated acceleration endpoint
 uint64 clip_gyro_start # [us] previous good endpoint before bounded acceleration quarantine, otherwise zero
 uint64 clip_accel_start # [us] corresponding independent acceleration endpoint
 bool historical # never actuate from a catch-up frame
+float32 motion_enu_rad # concurrent dynamic alignment, not a body rotation
 VehicleImu imu
 VehicleAttitude attitude
 VehicleLocalPosition local

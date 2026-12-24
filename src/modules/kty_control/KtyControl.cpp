@@ -1093,6 +1093,7 @@ private:
 		const matrix::Vector3d dv{imu.delta_velocity[0], imu.delta_velocity[1], imu.delta_velocity[2]};
 		const auto specific = q.rotateVector(dv) * (1.e8 / imu.delta_velocity_dt);
 		const auto up = q.rotateVector(matrix::Vector3d{0., 0., -1.});
+		nav.motion_enu = _h.motion_enu_rad;
 		nav.disturbance = _wind.update(s.measurement, !s.stopped && !_landing.active(_arm_time) && _modes.airborne(),
 					      {specific(1), specific(0), -specific(2)}, {up(1), up(0), -up(2)});
 		_native.feedback(s, entered);
