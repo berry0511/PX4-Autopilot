@@ -53,6 +53,12 @@ struct MagneticInputs {
 			// subsequent gyro tick. Hold the vector in the inertial frame.
 			if (sample.timestamp_sample != next->timestamp_sample) {
 				const auto *past = history ? history->atReceipt(next->timestamp_sample, 0.) : nullptr;
+				// The half-rate history may still be one write behind.
+				// Retry this report without renewing the previous measurement.
+				if (history && (!past || next->timestamp_sample - past->time_us > 10000)) {
+					return;
+				}
+
 				const auto &m = next->magnetometer_ga;
 				const matrix::Vector3d body{m[0], m[1], m[2]};
 				measured = past ? matrix::Quatd{past->rotation}.rotateVector(body) : relative.rotateVector(body);
@@ -93,7 +99,7 @@ struct MagneticInputs {
 			return reason;
 		}
 
-		Reason check(const Slot (&slots)[3], const matrix::Quatd &alignment, const matrix::Quatd &integral,
+		Reason check(const Slot (&slots)[3], const matrix::Quatd &alignment, [[maybe_unused]] const matrix::Quatd &integral,
 			     uint64_t now, const vehicle_status_s &status, bool tilt)
 		{
 			raw = filtered = 0.;
@@ -116,12 +122,11 @@ struct MagneticInputs {
 			const auto &s = slots[i].sample;
 			const auto stamp = s.timestamp_sample;
 			const auto field = alignment.rotateVector(slots[i].tracker.value);
-			const auto &v = s.magnetometer_ga;
-			const auto input = alignment.rotateVector(integral.rotateVector(matrix::Vector3d{v[0], v[1], v[2]}));
+			const auto input = alignment.rotateVector(slots[i].measured);
 			raw = input.norm();
 			filtered = field.norm();
 
-			if (!s.device_id || stamp > now || now - stamp > 250000 || !(hypot(field(0), field(1)) > 1.e-6)
+			if (slots[i].stale || !s.device_id || stamp > now || now - stamp > 250000 || !(hypot(field(0), field(1)) > 1.e-6)
 			    || !(hypot(input(0), input(1)) > 1.e-6)) {
 				return wait(NoField);
 			}
@@ -253,6 +258,9 @@ struct MagneticInputs {
 
 			slots[i].stale = false;
 			slots[i].update(match, relative, dt, gain, history);
+			// Pending history cannot renew the age of a held observation.
+			const auto held = slots[i].sample.timestamp_sample;
+			slots[i].stale = held && (held > now || now - held > 250000);
 		}
 	}
 };

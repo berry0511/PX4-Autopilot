@@ -2,6 +2,7 @@
 #include "../MagneticInputs.hpp"
 #include <cassert>
 #include <cstdio>
+#include <initializer_list>
 
 using namespace kty;
 
@@ -21,6 +22,20 @@ int main()
 	}
 	assert(state.velocity.norm() < 1.e-8);
 	assert(!cycle.predictPx4(errors, state, {}, {}, .0015, NAN));
+
+	// Adjacent gyro windows need not have equal widths. Each signed
+	// force impulse must contribute two halves, not two different weights.
+	for (double skew : {-.0001, .0001}) {
+		state = {};
+		for (unsigned i = 0; i <= 1000; ++i) {
+			const double force = (i % 2) ? -1. : 2.;
+			const matrix::Vector3d body{force, force, -9.80665 - force};
+			const double gyro = .0015 + ((i % 2) ? skew : -skew);
+			assert(cycle.predictPx4(errors, state, {}, body, gyro, (i % 2) ? .002 : .001));
+			if (!i) { state.velocity.zero(); }
+		}
+		assert(state.velocity.norm() < 1.e-8);
+	}
 
 	GlobalPvtGate gate{};
 	GlobalPvtGate::Packet p{};
@@ -62,5 +77,19 @@ int main()
 	assert(fabs(m.slots[0].tracker.value(1)) < 1.e-9);
 	m.update(turned, 1250001, .00125, .5, &history);
 	assert(m.slots[0].stale);
+	// Pending report: no use of the current orientation on a history miss.
+	field.timestamp_sample = 1250100;
+	m.update(turned, 1250200, .00125, .5, &history);
+	assert(m.slots[0].sample.timestamp_sample != field.timestamp_sample && m.slots[0].stale);
+	history.push(1250000, {});
+	history.push(1250100, {});
+	m.update(turned, 1250300, .00125, .5, &history);
+	assert(m.slots[0].sample.timestamp_sample == field.timestamp_sample);
+	assert(fabs(m.slots[0].measured(1)) < 1.e-9);
+	vehicle_status_s status{};
+	status.timestamp = 1250300;
+	status.arming_state = vehicle_status_s::ARMING_STATE_DISARMED;
+	MagneticInputs::Startup startup{};
+	assert(startup.check(m.slots, {}, turned, 1250300, status, true) == MagneticInputs::Startup::Ready);
 	puts("PASS hold inputs: impulse, relative Z admission, XY continuity, magnetic sample attitude / expiry");
 }

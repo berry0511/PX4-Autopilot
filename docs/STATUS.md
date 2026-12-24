@@ -13,3 +13,12 @@ The H743 navigation adapter now admits datum-relative qualified XYZ PVT
 after baro capture and accounts for asynchronous force windows. Magnetic
 updates retain sample orientation. Dual-rate input unit tests passed;
 position, heading and real impact performance remain unqualified.
+
+Independent read-only review of 1afad3cefa found a variable gyro-period
+impulse error and magnetic history misses during startup. Pair the previous
+half impulse with its own period. Wait for bounded gyro history coverage
+before accepting a new magnetic vector; use it consistently at startup.
+Host input regressions cover both changes. Retain qualified relative N10
+height and XY; direct velocity experiments remain outside the product.
+Unresolved: support loss, impact navigation accuracy, source transitions
+and physical heading/position hold. No flight or release qualification.
