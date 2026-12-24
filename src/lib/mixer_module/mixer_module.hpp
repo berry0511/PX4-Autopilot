@@ -164,6 +164,9 @@ public:
 	void setMaxTopicUpdateRate(unsigned max_topic_update_interval_us);
 
 	const actuator_armed_s &armed() const { return _armed; }
+#if defined(CONFIG_MODULES_KTY_CONTROL)
+	bool hasBackupSchedule() const { return _has_backup_schedule; }
+#endif
 	bool isActuatorTestRunning() const { return _actuator_test.inTestMode(); }
 
 	void setAllFailsafeValues(uint16_t value);

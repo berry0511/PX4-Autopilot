@@ -59,3 +59,6 @@ KTY motor authority is tied to the Commander arming epoch. Retained finite
 allocations older than this arm cannot command more than uniform armed idle.
 A latched stop overrides idle; DShot schedules backup stop attempts at 2 ms.
 No measured wire latency, rotor feedback or physical qualification.
+
+DShot's 2 ms stop retries only override the one-shot backup with active
+motor callbacks. Preserve the periodic fallback timer on callback failure.
