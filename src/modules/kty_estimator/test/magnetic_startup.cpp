@@ -24,7 +24,9 @@ int main()
 		m.device_id = 123;
 		m.magnetometer_ga[0] = x;
 		m.magnetometer_ga[1] = y;
-		slot.tracker.value = matrix::Vector3d{x, y, 0.};
+		// Identity sample attitude: the two inputs start in the same frame.
+		slot.measured = matrix::Vector3d{x, y, 0.};
+		slot.tracker.value = slot.measured;
 		return check();
 	};
 	assert(check() == Start::NoField);
@@ -35,12 +37,14 @@ int main()
 	// Less than ten degrees apart in 3D, but perpendicular headings.
 	m.magnetometer_ga[0] = .03f;
 	m.magnetometer_ga[2] = .4f;
+	slot.measured = matrix::Vector3d{.03, 0., .4};
 	slot.tracker.value = matrix::Vector3d{0., .03, .4};
 	assert(check() == Start::Changed);
 	slot.tracker.value = matrix::Vector3d{.03, 0., .4};
 	assert(check() == Start::Settling);
 	m.magnetometer_ga[0] = 0.f;
 	m.magnetometer_ga[1] = .03f;
+	slot.measured = matrix::Vector3d{0., .03, .4};
 	slot.tracker.value = matrix::Vector3d{0., .03, .4};
 	assert(check() == Start::Changed);
 	m.magnetometer_ga[2] = 0.f;
