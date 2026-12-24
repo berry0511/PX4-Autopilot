@@ -2373,24 +2373,35 @@ void Commander::checkKtyCommandAge()
 	    || _actuator_armed.in_esc_calibration_mode) {
 		_kty_stalled = false;
 		_kty_warned = 0;
+		_kty_last_sample = 0;
 		return;
 	}
 
 	kty_flight_state_s state{};
 	const bool received = _kty_flight_state_sub.copy(&state);
 	const auto now = hrt_absolute_time();
-	const bool fresh = received && state.timestamp_sample >= takeoff && state.timestamp_sample <= state.timestamp
-			   && state.timestamp <= now && now - state.timestamp_sample < kty::Timing::progress_limit_us;
+	// A zero receipt is a withdrawal, not a new control sample. Never
+	// date progress from the invalidation or a repeated publication.
+	if (_kty_last_sample < takeoff) { _kty_last_sample = takeoff; }
+
+	if (received && state.timestamp_sample > _kty_last_sample && state.timestamp_sample <= state.timestamp
+	    && state.timestamp <= now) {
+		_kty_last_sample = state.timestamp_sample;
+	}
+
+	if (now < _kty_last_sample || now - _kty_last_sample < kty::Timing::progress_limit_us) {
+		_kty_stalled = false;
+		return;
+	}
 
 	// A diagnostic deadline, not authority to cut thrust or deploy a chute.
-	if (!fresh && !_kty_stalled && (!_kty_warned || now - _kty_warned >= 1_s)) {
+	if (!_kty_stalled && (!_kty_warned || now - _kty_warned >= 1_s)) {
 		_kty_warned = now;
+		_kty_stalled = true;
 		mavlink_log_critical(&_mavlink_log_pub, "KTY: control receipt overdue");
 		events::send(events::ID("commander_kty_command_overdue"), events::Log::Critical,
 			     "KTY control receipt overdue");
 	}
-
-	_kty_stalled = !fresh;
 }
 #endif
 

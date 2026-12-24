@@ -315,6 +315,7 @@ private:
 	void checkKtyCommandAge();
 	bool _kty_stalled{};
 	hrt_abstime _kty_warned{};
+	hrt_abstime _kty_last_sample{};
 	uORB::Subscription _kty_flight_state_sub{ORB_ID(kty_flight_state)};
 #endif
 	uORB::Subscription					_vtol_vehicle_status_sub{ORB_ID(vtol_vehicle_status)};

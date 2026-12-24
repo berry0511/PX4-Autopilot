@@ -110,7 +110,7 @@ public:
 		PX4_INFO("disarmed zero pairs %u, failures %u, target %u Hz", _zeros.load(), _zero_errors.load(), kty::Timing::control_hz);
 		PX4_INFO("peak us: gyro to history %u, history to read %u, observer to commit %u",
 			 _sensor_peak.load(), _read_peak.load(), _compute_peak.load());
-		PX4_INFO("peak batch %u, skipped isolated ramp deadlines %u", _batch_peak.load(), _skipped.load());
+		PX4_INFO("peak batch %u, skipped ramp %u, airborne %u", _batch_peak.load(), _skipped.load(), _air_skipped.load());
 		return PX4_OK;
 	}
 
@@ -367,7 +367,7 @@ private:
 			    && _sent_nav == v.nav_state && !skipElapsed(hrt_absolute_time())) {
 				_modes.rejectCandidate(_sent_throttle);
 				_trace.allocation_time = 0;
-				_skipped.fetch_add(1);
+				_air_skipped.fetch_add(1);
 				return;
 			}
 
@@ -1039,7 +1039,7 @@ private:
 	uint64_t _pilot_stamp{};
 	uint64_t _candidate_start{}, _read_delay{};
 	float _failure_read{}, _failure_compute{}, _failure_age{};
-	px4::atomic<unsigned> _sensor_peak{0}, _read_peak{0}, _compute_peak{0}, _batch_peak{0}, _skipped{0};
+	px4::atomic<unsigned> _sensor_peak{0}, _read_peak{0}, _compute_peak{0}, _batch_peak{0}, _skipped{0}, _air_skipped{0};
 	Guidance _guidance{};
 	float _height{};
 	unsigned _first_failure{}, _failure_kind{};
