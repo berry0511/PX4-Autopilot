@@ -34,8 +34,27 @@ int main()
 	rc.signal_lost = true;
 	assert(!LandingIdle::lowStick(m, rc, touchdown));
 	rc.signal_lost = false;
+	LandingIdle change{};
+	input_rc_s raw{};
+	raw.input_source = 6;
+	raw.channel_count = 4;
+	raw.timestamp_last_signal = touchdown;
+	assert(!change.receiverReady(raw, rc, m, touchdown));
+	assert(!change.receiverReady(raw, rc, m, touchdown));
+	m.timestamp_sample = raw.timestamp_last_signal = rc.timestamp = touchdown + step;
+	assert(change.receiverReady(raw, rc, m, rc.timestamp));
+	raw.input_source = 7;
+	assert(!change.receiverReady(raw, rc, m, rc.timestamp));
+	assert(!change.receiverReady(raw, rc, m, rc.timestamp));
+	m.timestamp_sample = raw.timestamp_last_signal = rc.timestamp = touchdown + 2 * step;
+	assert(change.receiverReady(raw, rc, m, rc.timestamp));
+	raw.rc_failsafe = true;
+	assert(!change.receiverReady(raw, rc, m, rc.timestamp));
+	assert(!LandingIdle::authorized(true, 18, 18));
+	assert(!LandingIdle::authorized(false, 2, 18));
+	assert(LandingIdle::authorized(false, 18, 18));
 	m.data_source = m.SOURCE_MAVLINK_0;
-	assert(!LandingIdle::lowStick(m, rc, touchdown));
+	assert(!LandingIdle::lowStick(m, rc, rc.timestamp));
 
 	for (unsigned fault = 0; fault <= 23; ++fault) {
 		LandingIdle hold{};

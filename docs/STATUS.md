@@ -111,3 +111,7 @@ not motor stop. RC kill, loss-stop and termination retain priority. Reflight req
 and a new arm. A persistent false landing or a bounce after capture cannot be recovered by
 reapplying throttle in the same arm. This does not address impacts before landing confirmation.
 No hardware deployment. See engineering/reports/land-1224-latch for validation and limitations.
+Block new capture on failsafe or substituted navigation. After an observed RC source/count
+change, require a subsequent valid manual sample and matching fresh channels. Exception:
+short hops with no post-lift free-flight land report will not qualify; an unreported switch
+between receivers with the same source identifier is not independently observable.

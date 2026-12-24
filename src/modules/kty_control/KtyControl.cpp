@@ -328,7 +328,8 @@ private:
 	bool landingIdle(kty::LandingIdle &candidate, const Status &v, uint64_t sample)
 	{
 		if (candidate.active(_arm_time)) { return true; }
-		if (!v.takeoff_time || v.takeoff_time <= _arm_time) {
+		if (!v.takeoff_time || v.takeoff_time <= _arm_time
+		    || !kty::LandingIdle::authorized(v.failsafe, v.nav_state_user_intention, v.nav_state)) {
 			candidate.interrupt();
 			return false;
 		}
@@ -341,9 +342,10 @@ private:
 			if (_guidance == Guidance::Pilot && _mode != Modes::Mode::Stabilized) {
 				manual_control_setpoint_s m{};
 				rc_channels_s rc{};
-				descent = _manual.copy(&m) && _rc.copy(&rc) && m.data_source == _source
+				input_rc_s raw{};
+				descent = _manual.copy(&m) && _rc.copy(&rc) && _raw_rc.copy(&raw) && m.data_source == _source
 					  && m.timestamp_sample == _pilot_stamp && m.timestamp_sample >= _arm_time
-					  && kty::LandingIdle::lowStick(m, rc, hrt_absolute_time());
+					  && candidate.receiverReady(raw, rc, m, hrt_absolute_time());
 
 			} else if (v.nav_state == Status::NAVIGATION_STATE_AUTO_LAND && _guidance == Guidance::Land) {
 				descent = _modes.allocationDown() > 0.f;
@@ -1017,6 +1019,7 @@ private:
 		// Invalidate both commands even when the divider is not due.
 		_climb = _running && _guidance == Guidance::Pilot && _mode != Modes::Mode::Stabilized
 			 && pilot.throttle > Modes::neutral;
+		if (_source != m.data_source) { _landing.interrupt(); }
 		if (!_climb || _source != m.data_source) { _ramp_sequence = false; }
 		_source = m.data_source;
 		_pilot_stamp = m.timestamp_sample;
@@ -1159,6 +1162,7 @@ private:
 	// Single writer on INS2. Keep the epoch restriction across in-process
 	// stop/start; never clear it on a mode change, kill or clock reset.
 	inline static kty::LandingIdle _landing{};
+	uORB::Subscription _raw_rc{ORB_ID(input_rc)};
 	uORB::Subscription _rc{ORB_ID(rc_channels)};
 	uORB::Subscription _land{ORB_ID(vehicle_land_detected)};
 	uORB::Subscription _params{ORB_ID(parameter_update)};

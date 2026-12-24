@@ -4,6 +4,7 @@
 #include <cstdint>
 #include <uORB/topics/manual_control_setpoint.h>
 #include <uORB/topics/rc_channels.h>
+#include <uORB/topics/input_rc.h>
 #include <uORB/topics/vehicle_land_detected.h>
 
 namespace kty
@@ -12,7 +13,36 @@ namespace kty
 // landing decision. Only a later Commander arming epoch can lift it.
 struct LandingIdle {
 	uint64_t epoch{}, airborne_stamp{}, last{}, since{}, captured_arm{};
-	uint8_t mode{};
+	uint8_t mode{}, receiver{}, channels{};
+	uint64_t receiver_since{};
+
+	// rc_channels can update before rc_update accepts the new receiver.
+	// A matching old low stick is not evidence of post-change authority.
+	bool receiverReady(const input_rc_s &raw, const rc_channels_s &rc,
+			   const manual_control_setpoint_s &m, uint64_t now)
+	{
+		if (!raw.timestamp_last_signal || raw.timestamp_last_signal > now
+		    || now - raw.timestamp_last_signal >= 200000 || raw.rc_lost || raw.rc_failsafe
+		    || raw.channel_count < 4 || raw.input_source == input_rc_s::RC_INPUT_SOURCE_UNKNOWN) {
+			receiver_since = 0;
+			return false;
+		}
+
+		if (!receiver_since || raw.input_source != receiver || raw.channel_count != channels) {
+			receiver = raw.input_source;
+			channels = raw.channel_count;
+			receiver_since = raw.timestamp_last_signal;
+			return false;
+		}
+
+		return rc.channel_count == channels && rc.timestamp <= raw.timestamp_last_signal
+		       && m.timestamp_sample > receiver_since && lowStick(m, rc, now);
+	}
+
+	static bool authorized(bool failsafe, uint8_t intended, uint8_t actual)
+	{
+		return !failsafe && intended == actual;
+	}
 
 	bool active(uint64_t arm) const { return captured_arm && arm == captured_arm; }
 	void interrupt() { last = since = 0; }
