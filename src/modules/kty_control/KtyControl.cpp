@@ -927,7 +927,7 @@ private:
 					       && double(m.throttle) > Modes::neutral && !overdue(now);
 			_modes.resetHorizontal(keep_ramp ? _sent_throttle : 0.);
 			_trace.allocation_time = 0;
-			_ramp_sequence = false;
+			_ramp_sequence = keep_ramp; // another XY reset may precede the next control tick
 			_wind.reset();
 		}
 
