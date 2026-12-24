@@ -78,3 +78,7 @@ Follow-up: reject same-arm pre-release motor samples, cancel interrupted
 DShot configuration and reject stale actuator/programming requests. A fresh
 command can restart motors after RC release while armed. An interrupted ESC
 write is not rolled back; inspect the ESC separately before any reuse.
+
+For KTY, inhibit ESC configuration while armed even if demand is zero.
+Discard cached actuator-test overrides at stop and release; deny tests
+while stopped. Does not suppress fresh flight commands on RC release.

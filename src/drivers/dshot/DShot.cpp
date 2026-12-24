@@ -154,7 +154,14 @@ bool DShot::updateOutputs(float *outputs, unsigned num_outputs, unsigned num_con
 
 	_armed_prev = armed;
 
+#if defined(CONFIG_MODULES_KTY_CONTROL)
+	// Zero output is not proof of disarm, especially while waiting for the
+	// first fresh post-kill sample. Never configure ESCs during flight.
+	if (_mixing_output.armed().armed || _mixing_output.armed().kill || _mixing_output.armed().force_motor_stop) {
+		_config_blocked_through = hrt_absolute_time();
+#else
 	if (_mixing_output.armed().kill || _mixing_output.armed().force_motor_stop) {
+#endif
 		// Do not defer an interrupted command or write across a stop.
 		_current_command.clear();
 		_dshot_programming_active = false;
@@ -203,7 +210,8 @@ void DShot::select_next_command()
 			}
 
 #if defined(CONFIG_MODULES_KTY_CONTROL)
-			if (_mixing_output.stopReleasedAt() && _esc_eeprom_write.timestamp <= _mixing_output.stopReleasedAt()) {
+			if (_esc_eeprom_write.timestamp <= _config_blocked_through
+			    || _esc_eeprom_write.timestamp <= _mixing_output.stopReleasedAt()) {
 				return;
 			}
 
@@ -904,8 +912,8 @@ void DShot::handle_configure_actuator(const vehicle_command_s &command)
 
 	if ((motor_index >= 0) && (motor_index < DSHOT_MAX_MOTORS)) {
 #if defined(CONFIG_MODULES_KTY_CONTROL)
-		if (_mixing_output.armed().kill || _mixing_output.armed().force_motor_stop
-		    || (_mixing_output.stopReleasedAt() && command.timestamp <= _mixing_output.stopReleasedAt())) {
+		if (_mixing_output.armed().armed || _mixing_output.armed().kill || _mixing_output.armed().force_motor_stop
+		    || command.timestamp <= _config_blocked_through || command.timestamp <= _mixing_output.stopReleasedAt()) {
 			command_ack.result = vehicle_command_ack_s::VEHICLE_CMD_RESULT_TEMPORARILY_REJECTED;
 			command_ack.timestamp = hrt_absolute_time();
 			_command_ack_pub.publish(command_ack);

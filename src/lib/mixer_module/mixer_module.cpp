@@ -485,6 +485,13 @@ bool MixingOutput::update()
 	// check for actuator test
 #if defined(CONFIG_MODULES_KTY_CONTROL)
 	_actuator_test.update(_max_num_outputs, _startup_thrust_factor, _startup_motor_full);
+
+	// Drain test messages even when stopped, but don't carry an override
+	// through arming, a stop, or its release edge.
+	if (stopped || _armed.kill || _armed.force_motor_stop || _armed.armed) {
+		_actuator_test.reset();
+	}
+
 #else
 	_actuator_test.update(_max_num_outputs, _param_thr_mdl_fac.get());
 #endif
