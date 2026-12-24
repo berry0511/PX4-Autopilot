@@ -125,3 +125,4 @@ and the WMM site correction. Map alignment is not an airframe yaw change.
 Loss of coverage freezes learning, not a new heading validity source.
 Physical calibration, magnetic interference and flight accuracy unresolved.
 No flight qualification.
+- Motion follow-up: discard motion history when not flying; rewarm in air. Consume a delayed receiver velocity difference once, at a covering IMU tick. Ground and delayed-PVT boundary checks added. Local software candidate only; no flight clearance.

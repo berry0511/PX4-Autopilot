@@ -39,5 +39,23 @@ int main()
 			for (int i = 17 * hz; i < 23 * hz; ++i) { one(i, 3, true); }
 			assert(motion.updates == n && f.motion_enu == frozen && !motion.weight);
 		}
+		M history;
+		kty::HeadingFrames frames;
+		frames.seedMagnetic(0., .5);
+		// Endpoints on either side of the branch cut. PVT is one tick in the future
+		// on delivery, and changes only at 10 Hz. Delay includes half a GNSS period.
+		for (int i = 0; i < 26 * hz; ++i) {
+			const uint64_t t = 1000000 + i * us;
+			const int j = i / (hz / 10);
+			const double v = 350. * sin(.1 * j);
+			const double force = 350. * cos(i * dt);
+			const double p = M_PI / 180.;
+			const auto old = history.updates;
+			history.observe(frames, t, 2, dt, .05, {-force * cos(p), force * sin(p), 0.},
+					1000000 + j * 100000 + us, {-v * cos(p), -v * sin(p), 0.}, i >= hz * 4, i < 23 * hz);
+			if (i < hz * 7 || i >= 23 * hz || i % (hz / 10) == 0) { assert(history.updates == old); }
+		}
+		printf("%d Hz sparse wrap %.5f updates %u\n", hz, frames.motion_enu * 180. / M_PI, history.updates);
+		assert(history.updates && fabs(frames.motion_enu * 180. / M_PI - 2.) < .1);
 	}
 }

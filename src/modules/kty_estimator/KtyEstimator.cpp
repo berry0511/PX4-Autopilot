@@ -611,14 +611,18 @@ private:
 
 		actuator_armed_s arm{};
 		vehicle_land_detected_s land{};
-		const bool flying = sample <= now && now - sample <= kty::Timing::pair_age_us
-				    && _north_arm.copy(&arm) && arm.timestamp && arm.timestamp <= now && now - arm.timestamp <= 1250000
+		const bool live = sample <= now && now - sample <= kty::Timing::pair_age_us
+#if defined(CONFIG_ARCH_BOARD_PX4_SITL)
+				  && !_backlog && !_imu.updated()
+#endif
+				  ;
+		const bool flying = _north_arm.copy(&arm) && arm.timestamp && arm.timestamp <= now && now - arm.timestamp <= 1250000
 				    && arm.armed && arm.armed_time && arm.armed_time < sample && !arm.kill && !arm.termination
 				    && !arm.force_motor_stop && !arm.in_esc_calibration_mode
 				    && _north_land.copy(&land) && land.timestamp && land.timestamp <= now && now - land.timestamp <= 1250000
 				    && !land.landed && !land.maybe_landed && !land.ground_contact && !land.freefall;
-		_motion.step(_frames, sample, track.started, dt, track.delay,
-			     {specific(1) * 100., specific(0) * 100., 0.}, track.acceleration, flying);
+		_motion.observe(_frames, sample, track.started, dt, track.delay,
+				{specific(1) * 100., specific(0) * 100., 0.}, track.stamp, track.previous, flying, live);
 	}
 
 	// Magnetic residuals stay in the pre-absolute frame.

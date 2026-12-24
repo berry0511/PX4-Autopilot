@@ -18,7 +18,8 @@ class MotionHeading
 
 	TimestampedRingBuffer<Sample, 224> _history;
 	TrackingDifferentiator _imu{}, _pvt{};
-	uint64_t _session{}, _last{}, _start{};
+	uint64_t _session{}, _last{}, _start{}, _receipt{};
+	V _velocity{};
 
 public:
 	double weight{}, residual{}, imu_rate{}, pvt_rate{};
@@ -31,7 +32,7 @@ public:
 			_history.reset();
 			_imu = {};
 			_pvt = {};
-			_session = _last = 0;
+			_session = _last = _receipt = 0;
 		}
 
 		weight = residual = imu_rate = pvt_rate = 0.;
@@ -46,12 +47,49 @@ public:
 		return fmin(1.5, .01 * (m - 20.)) * 1.5 * match * match;
 	}
 
-	// The single qualified PVT role supplies a velocity impulse on the
-	// accelerometer clock. Never derive course from velocity or reuse an impulse.
-	void step(HeadingFrames &frames, uint64_t now, uint64_t session, double dt, double delay,
-		  const V &specific, const V &impulse, bool flying)
+	// The qualified receiver can arrive after the IMU sample being processed.
+	// Wait for a covering tick, then difference exactly once. Never use a
+	// velocity from before admission, including the first tick after liftoff.
+	void observe(HeadingFrames &frames, uint64_t sample, uint64_t session, double dt, double delay,
+		     const V &specific, uint64_t stamp, const V &velocity, bool flying, bool live)
 	{
-		if (!session || !now || !(dt > 0. && dt <= .02) || !(delay >= 0. && delay <= .25)
+		if (!flying || !stamp || !session || !sample || !velocity.isAllFinite() || !(dt > 0. && dt <= .02)
+		    || (_receipt && stamp < _receipt) || (stamp > sample && stamp - sample > 20000)) {
+			interrupt();
+			return;
+		}
+
+		if (_session != session || sample <= _last || sample - _last > 20000) {
+			interrupt();
+		}
+
+		if (sample >= stamp && sample - stamp > 250000) {
+			interrupt();
+			return;
+		}
+
+		V impulse{};
+
+		if (_session && stamp >= _start && stamp <= sample && stamp != _receipt) {
+			if (_receipt && stamp - _receipt <= 250000) {
+				impulse = (velocity - _velocity) * (1. / dt);
+
+			} else if (_receipt) {
+				interrupt();
+				return;
+			}
+
+			_velocity = velocity;
+			_receipt = stamp;
+		}
+
+		step(frames, sample, session, dt, delay, specific, impulse, flying, live && stamp <= sample && _receipt);
+	}
+
+	void step(HeadingFrames &frames, uint64_t now, uint64_t session, double dt, double delay,
+		  const V &specific, const V &impulse, bool flying, bool live = true)
+	{
+		if (!flying || !session || !now || !(dt > 0. && dt <= .02) || !(delay >= 0. && delay <= .25)
 		    || !frames.magnetic_seeded || frames.dao_connected || !specific.isAllFinite() || !impulse.isAllFinite()) {
 			interrupt();
 			return;
@@ -74,7 +112,7 @@ public:
 		_history.push({now, _imu.rate(0), _imu.rate(1)});
 		const double steps = delay / dt;
 
-		if (!flying || now - _start < 3000000 || !(steps < _history.entries())) { return; }
+		if (!live || now - _start < 3000000 || !(steps < _history.entries())) { return; }
 
 		const unsigned index = (_history.get_newest_index() + _history.kSize - unsigned(steps)) % _history.kSize;
 		const auto &past = _history[index];
