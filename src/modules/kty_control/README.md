@@ -139,8 +139,15 @@ same physical lag is used for the three incremental fits, not for yaw
 observation. Existing nondefault values now also apply with zero inertias.
 Check stored values before migration. Invalid lag rejects configuration.
 
-Three zero inertias select the reference baseline (5.5, 5.5, 1), not a
-learning disable. Both profiles use the same bounded three-axis residual
+Three zero inertias select the reference baseline KTY_B_ROLL,
+KTY_B_PITCH, KTY_B_YAW (defaults 5.5, 5.5, 1). These are positive angular
+accelerations per internal differential unit, not PID gains or motor lag.
+The input checks (0.1 to 100) are numerical guards, not flight-qualified
+limits. Known inertias retain physical derivation; the two baselines are
+never multiplied. KTY_VREF stays optional and independent (default off).
+Change on the ground and reboot. Check active base values with
+kty_control status; data[44..46] show effective values, not stored parameters.
+Both profiles use the same bounded three-axis residual
 estimator on fresh, interior, ordered allocation receipts in eligible free
 flight. Normalize integrated drive and gyro change by the same elapsed
 block duration so sampling jitter alone cannot qualify a constant input. Reference gain uses unit slope; changing the output curve does

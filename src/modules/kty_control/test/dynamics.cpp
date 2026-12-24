@@ -10,6 +10,20 @@ using Time = kty::Timing;
 int main()
 {
 	using Dynamics = Loop::Dynamics;
+	Dynamics ref{};
+	assert(ref.gain(0) == 5.5 && ref.gain(1) == 5.5 && ref.gain(2) == 1.);
+	assert(ref.setReference(6.5f, 5.f, 1.25f));
+	for (float bad : {0.f, -.1f, .099f, 100.1f, NAN, INFINITY}) {
+		assert(!ref.setReference(bad, 6.f, 2.f));
+		assert(!ref.setReference(6.f, bad, 2.f));
+		assert(!ref.setReference(6.f, 6.f, bad));
+		assert(ref.gain(0) == 6.5 && ref.gain(1) == 5. && ref.gain(2) == 1.25);
+	}
+	assert(ref.setReference(.1f, 100.f, 1.f));
+	ref.physical = true;
+	assert(!ref.setReference(5.5f, 5.5f, 1.f));
+	puts("PASS independent reference b: defaults, invalid inputs, atomicity and physical exclusion");
+
 	assert(Dynamics::validInertia(.024, .024, .044));
 	assert(Dynamics::validInertia(.03, .02, .05));
 	assert(!Dynamics::validInertia(.03, 0., .05));
@@ -20,6 +34,7 @@ int main()
 	for (double tau : {.04, .07}) {
 		Dynamics baseline{};
 		baseline.tau = tau;
+		if (tau == .04) { assert(baseline.setReference(6.5f, 5.f, 1.25f)); }
 		Loop reference;
 		reference.setDynamics(baseline);
 		assert(reference.reset());

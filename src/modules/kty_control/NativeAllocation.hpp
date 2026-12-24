@@ -72,6 +72,7 @@ public:
 
 	NativeAllocation() : ModuleParams(nullptr), _rotors(this) {}
 
+	const matrix::Vector3d &baseGain() const { return _model.gain; }
 	float referenceVoltage() const { return _parameters[8]; }
 	bool physicalModel() const { return _model.physical; }
 
@@ -90,10 +91,10 @@ public:
 			}
 		}
 
-		float p[9]{};
+		ModelParameters p{};
 		if (!readModel(p)) { return true; }
 
-		for (int i = 0; i < 9; ++i) {
+		for (unsigned i = 0; i < model_count; ++i) {
 			if (fabsf(p[i] - _parameters[i]) > 0.f) { return true; }
 		}
 
@@ -277,7 +278,10 @@ public:
 
 private:
 	uint64_t _first_read{};
-	static bool readModel(float (&p)[9])
+	static constexpr unsigned model_count = 12;
+	using ModelParameters = float[model_count];
+
+	static bool readModel(ModelParameters &p)
 	{
 		int32_t reversible{};
 		if (param_get(param_find("CA_R_REV"), &reversible) != PX4_OK || reversible != 0) { return false; }
@@ -288,8 +292,10 @@ private:
 		    || param_get(param_find("DSHOT_3D_ENABLE"), &mode_3d) != PX4_OK || mode_3d != 0) { return false; }
 #endif
 		const char *names[]{"KTY_JXX", "KTY_JYY", "KTY_JZZ", "KTY_MOT_TAU",
-				    "KTY_MOT_IDLE", "KTY_MOT_QUAD", "THR_MDL_FAC", "KTY_MOT_FULL", "KTY_VREF"};
-		for (unsigned i = 0; i < 9; ++i) {
+				    "KTY_MOT_IDLE", "KTY_MOT_QUAD", "THR_MDL_FAC", "KTY_MOT_FULL", "KTY_VREF",
+				    "KTY_B_ROLL", "KTY_B_PITCH", "KTY_B_YAW"};
+		static_assert(sizeof(names) / sizeof(names[0]) == model_count, "model parameter count");
+		for (unsigned i = 0; i < model_count; ++i) {
 			if (param_get(param_find(names[i]), &p[i]) != PX4_OK || !std::isfinite(p[i])) { return false; }
 		}
 
@@ -310,7 +316,9 @@ private:
 		// Rotor response is independent of how the baseline gain was obtained.
 		_model.tau = p[3];
 
-		if (fabsf(p[0]) + fabsf(p[1]) + fabsf(p[2]) <= 0.f) { return true; }
+		if (fabsf(p[0]) + fabsf(p[1]) + fabsf(p[2]) <= 0.f) {
+			return _model.setReference(p[9], p[10], p[11]);
+		}
 
 		if (!QuadRateLoop::Dynamics::validInertia(p[0], p[1], p[2])) { return false; }
 
@@ -343,7 +351,7 @@ private:
 		return true;
 	}
 
-	float _parameters[9]{};
+	ModelParameters _parameters{};
 	QuadRateLoop::Dynamics _model{};
 	uint64_t _age{}, _oldest{}, _held_age{}, _held_max{};
 	unsigned _expired{};

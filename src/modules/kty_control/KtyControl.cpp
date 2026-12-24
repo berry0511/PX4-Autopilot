@@ -65,7 +65,7 @@ public:
 		}
 
 		if (!p->_configured) {
-			PX4_ERR("check geometry, motor curve, reverse/3D masks and KTY_VREF");
+			PX4_ERR("check geometry, motor curve, reverse/3D masks, KTY_B_* and KTY_VREF");
 			delete p;
 			return PX4_ERROR;
 		}
@@ -103,7 +103,9 @@ public:
 	int print_status() override
 	{
 		PX4_INFO("KTY Quad X; RC attitude/height/position output. ESO samples %u, status %u", unsigned(_count.load()), unsigned(_status.load()));
-		PX4_INFO("profile configured, reference voltage %.2f V (0=off)", double(_native.referenceVoltage()));
+		const auto &b = _native.baseGain();
+		PX4_INFO("%s base b R/P/Y %.3f %.3f %.3f, reference voltage %.2f V (0=off)",
+			 _native.physicalModel() ? "physical" : "reference", b(0), b(1), b(2), double(_native.referenceVoltage()));
 		PX4_INFO("rejected tuples %u, timing %u", _rejected.load(), _timing.load());
 		PX4_INFO("vertical intent publish failures %u", _intent_errors.load());
 		PX4_INFO("setpoint pairs %u, output clears %u", _frames.load(), _clears.load());

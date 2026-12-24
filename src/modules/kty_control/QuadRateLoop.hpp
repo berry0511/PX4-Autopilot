@@ -24,6 +24,18 @@ public:
 		double tau{.07f}, idle{}, quadratic{}, inverse{}, full{1.};
 		bool physical{};
 
+		// Internal differential units are positive on all axes (including yaw).
+		// Reject invalid divisors; do not clamp or partially apply a profile.
+		bool setReference(float roll, float pitch, float yaw)
+		{
+			const auto valid = [](float b) { return b >= .1f && b <= 100.f; };
+
+			if (physical || !valid(roll) || !valid(pitch) || !valid(yaw)) { return false; }
+
+			gain = matrix::Vector3d{roll, pitch, yaw};
+			return true;
+		}
+
 		// Principal moments of a real body satisfy all three triangle
 		// inequalities. Do not infer inertia from arm spacing or mass.
 		static bool validInertia(double x, double y, double z)

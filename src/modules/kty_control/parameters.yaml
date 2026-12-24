@@ -71,6 +71,45 @@ parameters:
       max: 1
       decimal: 4
       reboot_required: true
+    KTY_B_ROLL:
+      description:
+        short: Roll reference effectiveness (zero-inertia profile only)
+        long: |-
+          Positive angular acceleration per internal differential unit.
+          Used by both inverse control and the observer. Ignored with
+          physical inertia. Independent of the optional KTY_VREF schedule.
+      type: float
+      default: 5.5
+      min: 0.1
+      max: 100
+      decimal: 3
+      reboot_required: true
+    KTY_B_PITCH:
+      description:
+        short: Pitch reference effectiveness (zero-inertia profile only)
+        long: |-
+          Positive angular acceleration per internal differential unit.
+          Used by both inverse control and the observer. Ignored with
+          physical inertia. Independent of the optional KTY_VREF schedule.
+      type: float
+      default: 5.5
+      min: 0.1
+      max: 100
+      decimal: 3
+      reboot_required: true
+    KTY_B_YAW:
+      description:
+        short: Yaw reference effectiveness (zero-inertia profile only)
+        long: |-
+          Positive angular acceleration per internal differential unit.
+          Used by both inverse control and the observer. Ignored with
+          physical inertia. Independent of the optional KTY_VREF schedule.
+      type: float
+      default: 1.0
+      min: 0.1
+      max: 100
+      decimal: 3
+      reboot_required: true
     KTY_VREF:
       description:
         short: Total pack voltage at calibrated control effectiveness (zero disables)
