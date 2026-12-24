@@ -7,6 +7,9 @@ uint32[3] device_id
 float32[3] field_ga
 float32[3] tracked_ga
 float32[3] score
+float32[3] spread_deg_s # angular rate envelope used in scoring, before factor 5
+float32[3] strength_rate_ga_s # signed strength derivative before factor 20
+int8 seed_slot # initial role, not necessarily still selected
 float32 health
 int8 selected
 bool heading_aided

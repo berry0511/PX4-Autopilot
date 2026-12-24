@@ -45,6 +45,15 @@ using namespace px4::logger;
 
 void LoggedTopics::add_default_topics()
 {
+#if defined(CONFIG_MODULES_KTY_ESTIMATOR)
+	// Older SD profiles predate these topics. Explicit user intervals
+	// are applied later by add_topics_from_file().
+	add_topic("kty_mag_status");
+	add_topic("kty_attitude_loss");
+#if defined(CONFIG_MODULES_KTY_CONTROL)
+	add_topic("kty_pilot_status");
+#endif
+#endif
 	add_topic("action_request");
 	add_topic("actuator_armed");
 	add_optional_topic("actuator_controls_status_0", 300);

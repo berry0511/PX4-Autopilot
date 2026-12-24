@@ -28,6 +28,7 @@
 #include <uORB/topics/debug_array.h>
 #include <uORB/topics/kty_takeoff_cancel.h>
 #include <uORB/topics/kty_flight_state.h>
+#include <uORB/topics/kty_pilot_status.h>
 #include <uORB/topics/mission_result.h>
 #if defined(KTY_SITL_RECEIPTS)
 #include <uORB/topics/kty_control_receipt.h>
@@ -74,6 +75,7 @@ public:
 		desc.task_id = task_id_is_work_queue;
 
 		p->_flight_state.advertise();
+		p->_pilot_status.advertise();
 		if (!p->_armed.registerCallback()
 #ifdef CONFIG_ARCH_BOARD_PX4_SITL
 		    || !p->_history.registerCallback()
@@ -409,6 +411,11 @@ private:
 		_frames.fetch_add(1);
 		diagnoseGrowth(sample);
 		reportFlight(hrt_absolute_time(), sample);
+		if (_guidance == Guidance::Pilot && _pilot_record.timestamp_sample == sample && now >= _next_pilot_record) {
+			_next_pilot_record = now + 50000;
+			_pilot_record.timestamp = hrt_absolute_time();
+			_pilot_status.publish(_pilot_record);
+		}
 #if defined(KTY_SITL_RECEIPTS)
 		kty_control_receipt_s receipt{};
 		receipt.timestamp = hrt_absolute_time();
@@ -1032,12 +1039,32 @@ private:
 		_native.feedback(s, entered);
 		if (!_modes.step(_mode, pilot, nav, s, yaw, _trace, _position_entry, _guidance, double(_height) * 100., _finish_takeoff)) { return false; }
 
-		if (_trace.allocation_time == s.time_us) { _candidate_start = entered; }
+		if (_trace.allocation_time == s.time_us) {
+			_candidate_start = entered;
+			if (_guidance == Guidance::Pilot && entered >= _next_pilot_record) {
+				auto &d = _pilot_record;
+				d.timestamp_sample = sample;
+				d.stick_sample = _pilot_stamp;
+				d.roll = float(pilot.roll);
+				d.pitch = float(pilot.pitch);
+				d.mode = static_cast<uint8_t>(_mode);
+				d.heading_aided = _h.local.heading_good_for_control;
+				d.yaw_enu_rad = float(yaw);
+				for (int i = 0; i < 2; ++i) {
+					d.velocity_enu[i] = _mode == Modes::Mode::Position ? float(_trace.horizontal.velocity(i) * .01) : NAN;
+					d.wind_enu[i] = float(nav.disturbance(i) * .01);
+					d.tilt_flu[i] = float(_trace.tilt_goal(i));
+				}
+			}
+		}
 		_count.fetch_add(1);
 		_active = true;
 		return true;
 	}
 
+	uORB::Publication<kty_pilot_status_s> _pilot_status{ORB_ID(kty_pilot_status)};
+	kty_pilot_status_s _pilot_record{};
+	uint64_t _next_pilot_record{};
 	kty::HorizontalDisturbance _wind{};
 	kty::PowerSchedule _power{};
 	kty::Oscillation _growth[3]{};

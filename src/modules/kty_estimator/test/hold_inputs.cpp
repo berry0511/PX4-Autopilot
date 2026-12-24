@@ -61,6 +61,24 @@ int main()
 	gate.observe(peer, slot, 1, &past, .00125, errors.gains, 201);
 	assert(peer.channel.group == 2 && !peer.stability.axis[2].present);
 
+	// Measured midpoint between two actual gyro writes, including
+	// quaternion sign reversal. Reject holes and unbracketed samples.
+	GyroHistory align{};
+	align.push(1000, {});
+	align.push(2000, {});
+	align.push(3000, {});
+	matrix::Quatf endpoint{matrix::Eulerf{0.f, 0.f, 1.f}};
+	for (int i = 0; i < 4; ++i) { endpoint(i) = -endpoint(i); }
+	align.push(4000, endpoint);
+	matrix::Quatd mid{};
+	assert(align.magneticRotation(3000, mid));
+	assert(fabs(mid.rotateVector(matrix::Vector3d{1., 0., 0.})(1) - sin(.5)) < 1.e-6);
+	assert(!align.magneticRotation(4001, mid));
+	assert(!align.magneticRotation(1999, mid));
+	align.push(22000, {});
+	align.push(24000, {});
+	assert(!align.magneticRotation(5000, mid));
+
 	MagneticInputs m{};
 	auto &field = m.reports[0];
 	field.device_id = 1;

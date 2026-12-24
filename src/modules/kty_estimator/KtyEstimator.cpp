@@ -348,6 +348,7 @@ private:
 	kty::HeadingNotice _notice{};
 	uint64_t _next_notice{}, _next_mag_debug{};
 	int _reported_slot{-2};
+	bool _reported_aid{};
 
 	struct Calibration {
 		int32_t index{-1}, rotation{-1};
@@ -432,7 +433,9 @@ private:
 
 		const int selected = _frames.selection.selected;
 
-		if (now < _next_mag_debug && selected == _reported_slot) { return; }
+		const bool aided = live && l.heading_good_for_control;
+		if (now < _next_mag_debug && selected == _reported_slot && aided == _reported_aid) { return; }
+		_reported_aid = aided;
 
 		_reported_slot = selected;
 		_next_mag_debug = now + 500000;
@@ -440,7 +443,8 @@ private:
 		d.timestamp = now;
 		d.selected = static_cast<int8_t>(selected);
 		d.health = _frames.health;
-		d.heading_aided = live && l.heading_good_for_control;
+		d.heading_aided = aided;
+		d.seed_slot = static_cast<int8_t>(_frames.initial);
 		d.xy_valid = live && l.xy_valid && l.v_xy_valid;
 		d.last_heading_aid = _output->last_heading_aid;
 
@@ -456,6 +460,8 @@ private:
 			d.field_ga[i] = matrix::Vector3f{v[0], v[1], v[2]}.norm();
 			d.tracked_ga[i] = float(slot.tracker.value.norm());
 			d.score[i] = float(slot.score);
+			d.spread_deg_s[i] = float((slot.high - slot.low) * (180. / M_PI));
+			d.strength_rate_ga_s[i] = float(slot.strength_rate);
 			d.calibration_count[i] = m.calibration_count;
 
 			if (_fields.blocked & (1u << i)) {
@@ -1036,7 +1042,8 @@ private:
 		// Up to two adjacent bad force windows may share one quarantine.
 		// This is not an attitude fallback: publish nothing for either window.
 		// At most two bad windows per rolling 100 ms. A separated second
-		// event requires two actual finite clips and clean intervening data.
+		// event requires two finite clips. A clip on the first recovery
+		// window shares the original gap only with contiguous endpoints.
 		const bool quarantine = _clip_tail;
 		_clip_tail = false;
 		if (_restart) { _clip_accel_end = 0; }
@@ -1062,9 +1069,19 @@ private:
 			const bool repeated = _last_clip && imu.timestamp_sample - _last_clip < 100000;
 			const bool exhausted = _prior_clip && imu.timestamp_sample - _prior_clip < 100000;
 
+			// Clip, shared endpoint, clip: neither the contaminated tail
+			// nor the second clip is an observation. The dual-clock check
+			// above has already verified their exact adjacency.
+			const bool joined = recovering && finite_clip && _last_finite_clip && _last_clip && _output
+					    && _output->clip_gyro_start && _output->clip_accel_start == _previous_acc_end
+					    && _output->clip_gyro_start < _last_clip && _last_clip < _last.timestamp_sample
+					    && _last.timestamp_sample - _last_clip == _last.delta_angle_dt
+					    && imu.timestamp_sample - _output->clip_gyro_start <= 12000
+					    && accel_stamp > _previous_acc_end && accel_stamp - _previous_acc_end <= 12000;
+
 			if (!_output || !buffered() || (imu.delta_velocity_clipping & ~axes)
 			    || !accel_stamp || accel_stamp <= imu.delta_velocity_dt
-			    || !_previous_acc_end || (!second && accel_stamp - imu.delta_velocity_dt != _previous_acc_end)
+			    || !_previous_acc_end || (!second && !joined && accel_stamp - imu.delta_velocity_dt != _previous_acc_end)
 			    || _restart || queue_gap || calibration || time_gap || _initialization != tilt_aligned
 			    || imu.timestamp_sample - _last.timestamp_sample != imu.delta_angle_dt
 			    || exhausted || (repeated && !second && (!finite_clip || !_last_finite_clip))) {
@@ -1077,7 +1094,7 @@ private:
 			_prior_clip = _last_clip;
 			_last_clip = imu.timestamp_sample;
 			_last_finite_clip = finite_clip;
-			if (!second) {
+			if (!second && !joined) {
 				_output->clip_gyro_start = _last.timestamp_sample;
 				_output->clip_accel_start = accel_stamp - imu.delta_velocity_dt;
 			}

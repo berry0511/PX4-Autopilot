@@ -35,3 +35,9 @@ An origin change refreshes ref_timestamp. Verify with dual-rate tests
 and isolated recovery/invalidity injection; no change to flight gate.
 LAND drops the old XY target even on an observation-only loss; test with a displaced origin.
 Exiting LAND into HOLD brakes the last committed descent even after XY invalidation.
+
+sess148: paired clip/tail/clip handling without accepting polluted force,
+bracketed magnetic sampling, score and committed pilot diagnostics.
+No change to the 100 ms two-clip budget, gyro rejection, original
+termination or land detector. Old differential on complete attitude
+loss remains a flight blocker. Not for flight.

@@ -14,6 +14,7 @@ struct MagneticInputs {
 		TrackingDifferentiator tracker{};
 		matrix::Vector3d measured{};
 		double last_angle{}, last_strength{.6}, score{-1000.};
+		double strength_rate{};
 		double low{-10.}, high{10.};
 		bool initialized{}, stale{};
 
@@ -28,6 +29,7 @@ struct MagneticInputs {
 			high = rate > high ? rate : high + alpha * (rate - high);
 			const double spread = (high - low) * (180. / M_PI) * 5.;
 			const double change = (strength - last_strength) * frequency * 20.;
+			strength_rate = change / 20.;
 			const double penalty = strength < .2 || strength > 1.2 ? 1. : 0.;
 			score = 1. - (penalty + spread * spread + change * change);
 			last_angle = angle;
@@ -52,16 +54,16 @@ struct MagneticInputs {
 			// A held FRD observation belongs to one orientation, not every
 			// subsequent gyro tick. Hold the vector in the inertial frame.
 			if (sample.timestamp_sample != next->timestamp_sample) {
-				const auto *past = history ? history->atReceipt(next->timestamp_sample, 0.) : nullptr;
+				matrix::Quatd past{};
 				// The half-rate history may still be one write behind.
 				// Retry this report without renewing the previous measurement.
-				if (history && (!past || next->timestamp_sample - past->time_us > 10000)) {
+				if (history && !history->magneticRotation(next->timestamp_sample, past)) {
 					return;
 				}
 
 				const auto &m = next->magnetometer_ga;
 				const matrix::Vector3d body{m[0], m[1], m[2]};
-				measured = past ? matrix::Quatd{past->rotation}.rotateVector(body) : relative.rotateVector(body);
+				measured = history ? past.rotateVector(body) : relative.rotateVector(body);
 				if (changed) { tracker.value = measured; }
 				sample = *next;
 			}

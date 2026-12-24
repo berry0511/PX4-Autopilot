@@ -195,6 +195,7 @@ public:
 		FlightState::Flags flight{};
 		matrix::Vector3d effectiveness{};
 		HorizontalControl::Output horizontal{};
+		matrix::Vector2<double> tilt_goal{}; // tracker input; diagnostics only
 		HeightControl::Output height{};
 		AngleTracker::Output tracking{};
 		RateObserver::Estimate axes[3]{};
@@ -538,6 +539,7 @@ private:
 					goal(1) = _horizontal_output.tilt(1);
 				}
 
+				frame.tilt_goal = {goal(0), goal(1)};
 				if (!_tracker.advance(goal, angles->yaw, airborne, s.tilt, s.tilt.rotateVector(rate),
 						      level_acc, _tracking, angles->yaw_command, &angles->yaw_reference)) {
 					return invalidate();
