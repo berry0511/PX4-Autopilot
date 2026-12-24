@@ -33,3 +33,5 @@ XY-only datum changes relock the horizontal target without reinitializing
 flight or Z. Observer-only guidance changes cannot consume the pilot lock.
 An origin change refreshes ref_timestamp. Verify with dual-rate tests
 and isolated recovery/invalidity injection; no change to flight gate.
+LAND drops the old XY target even on an observation-only loss; test with a displaced origin.
+Exiting LAND into HOLD brakes the last committed descent even after XY invalidation.

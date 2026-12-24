@@ -14,7 +14,7 @@ static void fly(int event)
 	Modes::Nav nav{};
 	nav.xy = nav.z = true;
 	sample.cosine = 1.;
-	double z{}, speed{}, drive{}, held{}, minimum{100.};
+	double tilt{}, z{}, speed{}, drive{}, held{}, minimum{100.};
 	constexpr int hz = kty::Timing::observer_hz;
 	constexpr double dt = 1. / hz;
 	for (int tick = 0; tick < 12 * hz; ++tick) {
@@ -36,26 +36,44 @@ static void fly(int event)
 				nav.east = 30.;
 			}
 		}
-		nav.xy = !(edge && event == 2);
+		nav.xy = !(edge && (event >= 2));
 		sample.observer_only = sample.late_bin = !nav.xy;
-		const auto guidance = nav.xy ? Modes::Guidance::Pilot : Modes::Guidance::VerticalHold;
+		const bool landing = event >= 3 && tick >= 9 * hz;
+		if (edge && landing) {
+			assert(trace.horizontal.mode == kty::HorizontalControl::Command::OffboardPosition);
+			nav.east = 30.;
+		}
+		auto guidance = nav.xy ? Modes::Guidance::Pilot : Modes::Guidance::VerticalHold;
+		if (landing) { guidance = nav.xy ? Modes::Guidance::Land : Modes::Guidance::Descend; }
+		if (event == 4 && tick > 10 * hz) { guidance = Modes::Guidance::Hold; }
 		assert(modes.step(nav.xy ? Mode::Position : Mode::Altitude, {0., 0., 0., throttle},
 				  nav, sample, M_PI_2, trace, 0, guidance));
 		if (tick >= 10 * hz && trace.allocation_time == sample.time_us) {
+			tilt = fmax(tilt, trace.horizontal.tilt.norm());
 			minimum = fmin(minimum, trace.throttle);
+		}
+		if (tick == 11 * hz - 1 && event >= 3) {
+			assert(modes.airborne() && minimum > 35. && tilt < 1.e-4);
+			assert(fabs(speed) < 5. && z > held - 25.);
 		}
 		z += speed * dt + .5 * dt * dt * accel;
 		speed += dt * accel;
 		drive += dt / .07 * (sample.applied.collective - drive);
 	}
-	assert(modes.airborne() && minimum > 35. && fabs(z - held) < 2.);
-	assert(fabs(trace.height.trajectory.value - held) < 2.);
-	if (event == 1) { assert(trace.horizontal.tilt.norm() < 1.e-4); }
-	printf("Hz=%d event=%d held_cm=%.3f final_cm=%.3f goal_cm=%.3f min=%.3f air=%d\n",
-	       hz, event, held, z, trace.height.trajectory.value, minimum, modes.airborne());
+	assert(modes.airborne() && minimum > 0. && tilt < 1.e-4);
+	if (event != 3) { assert(minimum > 35.); }
+	if (event == 4) {
+		assert(fabs(speed) < 5. && z > held - 25.);
+	} else if (event == 3) {
+		assert(z < held - 10. && z > 0. && speed < -10.);
+	} else {
+		assert(fabs(z - held) < 2. && fabs(trace.height.trajectory.value - held) < 2.);
+	}
+	printf("hz=%d event=%d tilt=%.6f min=%.3f z=%.2f delta_z=%.2f vz_cm_s=%.3f flight=%d\n",
+	       hz, event, tilt, minimum, z, z - held, speed, modes.airborne());
 }
 
 int main()
 {
-	for (int event = 0; event < 3; ++event) { fly(event); }
+	for (int event = 0; event < 5; ++event) { fly(event); }
 }

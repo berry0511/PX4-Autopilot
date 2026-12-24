@@ -123,6 +123,12 @@ public:
 			_moving = false;
 			_started = true;
 		} else if (mode != _mode) {
+			// A single observation without XY already invalidates LAND's
+			// old frame, even if no guidance step is due on that tick.
+			if (_mode == Mode::Position && !xy) {
+				_landing = false;
+				_relock_xy = true;
+			}
 			_loop.assist(z, xy, -100. * nav.down, -100. * nav.vd,
 				     {100. * nav.ve, 100. * nav.vn});
 			if (_mode == Mode::Stabilized || !z) {
@@ -255,7 +261,10 @@ public:
 				height.command = HeightControl::Command::Takeoff;
 				height.goal = height_cm;
 
-			} else if (_landing || entering || (guidance == Guidance::Hold && _guidance == Guidance::Takeoff && !finish_takeoff)) {
+			} else if (_landing || entering || _guidance == Guidance::Land || _guidance == Guidance::Cancel
+				   || (guidance == Guidance::Hold && _guidance == Guidance::Takeoff && !finish_takeoff)) {
+				// Even if XY loss invalidated LAND's target, its last
+				// committed vertical descent still needs to be braked.
 				horizontal.command = HorizontalControl::Command::Lock;
 				height.command = HeightControl::Command::Lock;
 				if (due) { _landing = false; }
