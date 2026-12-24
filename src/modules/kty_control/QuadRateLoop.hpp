@@ -181,6 +181,7 @@ public:
 		double scale{1.};
 		matrix::Vector3d response{1., 1., 1.};
 		double environment{1.};
+		double hover{}; // vertical estimate at the time of the allocation
 	};
 
 	struct Trace : Command {
@@ -563,7 +564,7 @@ private:
 				}
 
 #endif
-				_command = {request, ground_idle ? 0. : fmin(100., target.throttle), s.time_us, _scale, ratio, target.gain_scale};
+				_command = {request, ground_idle ? 0. : fmin(100., target.throttle), s.time_us, _scale, ratio, target.gain_scale, frame.vertical.hover};
 			}
 
 			if (s.stopped || (ground_idle && !s.observer_only)) {

@@ -32,18 +32,27 @@ bench startup invokes -b, publishing KTY navigation with fresh magnetic aid.
 H743 -b uses the existing NavigationCycle, calibrated vehicle_air_data,
 and qualified PVT for horizontal positioning. Z is relative to the initial
 barometric sample, not MSL. Require increasing device-bound samples, valid
-pressure and current correction from the acquired wide Z source (slot 4).
+pressure and the initial wide Z capture from baro (slot 4). Once acquired,
+an active, fresh XYZ PVT slot can compete through MAX VerticalSelection;
+only changes relative to that slot's first paired height are observed.
+A switch cannot authorize Z without the current barometric reference.
 The spread check for initial capture stays in VerticalSelection. The separate
 offset stability flag does not revoke an already selected wide source.
 Reset on sample age >250 ms, device/calibration change or a >2 m single-step
 discontinuity.
 Reacquisition establishes a new local Z datum. GPS is not needed for Z.
-MSL metadata needs an actual qualified GNSS altitude anchor; it is not
-a source of local Z corrections. Horizontal uncertainty uses the receiver
+MSL metadata still needs a separate qualified GNSS altitude anchor. Horizontal uncertainty uses the receiver
 accuracy and innovation with antenna offset/velocity correction. No new
 gains, estimator, selector, simulated measurement or sensor drivers. See Tools/kty/N10.md.
 Do not fly. Keep the native land detector. Accept only the selected device pair;
-restart gyro-only relative rotation on gaps, clipping, calibration or source changes.
+restart on broken continuity, gyro faults, calibration or source changes.
+Bounded acceleration clipping skips the contaminated and shared-endpoint
+windows without claiming new measurements. Two separated finite clips
+are allowed within 100 ms; a third revokes the epoch. The control clock
+independently enforces progress. A cached magnetometer sample stays at
+its sampled orientation, not the current gyro angle; expiry is unchanged.
+On asynchronous paired IMUs weight the net acceleration by its integration
+window on the gyro time base. Synchronous windows retain the same math.
 
 Run test/smoke.py from scratch with the native Gazebo environment and instance
 7 free. It checks isolation, not accuracy. Only the evaluator may read Gazebo

@@ -150,6 +150,27 @@ public:
 		return configureDynamics();
 	}
 
+	// Ordinary MAX 4X limits the collective rise needed for roll/pitch.
+	// Use the same normalized PX4 geometry as allocation feedback: an
+	// asymmetric mixer need not add equal collective to every rotor.
+	void boundRollPitch(float &roll, float &pitch, double collective, double hover) const
+	{
+		if (collective >= .5) { return; }
+		const double limit = fmax(collective, fmin(.5, .0085 * fmax(0., hover)));
+		double scale = 1.;
+
+		for (int i = 0; i < 4; ++i) {
+			const double reduction = -(_mix(i, ROLL) * roll + _mix(i, PITCH) * pitch);
+			const double available = -static_cast<double>(_mix(i, THRUST_Z)) * limit;
+			if (reduction > available) {
+				scale = fmin(scale, available / reduction);
+			}
+		}
+
+		roll *= static_cast<float>(scale);
+		pitch *= static_cast<float>(scale);
+	}
+
 	bool publish(const QuadRateLoop::Command &trace, uint64_t now, uint64_t sample)
 	{
 		vehicle_torque_setpoint_s torque{};
@@ -162,6 +183,7 @@ public:
 		torque.xyz[1] = static_cast<float>(-trace.request(1) * rp);
 		torque.xyz[2] = static_cast<float>(-trace.request(2) * yaw);
 		thrust.xyz[2] = static_cast<float>(-trace.throttle * .01);
+		boundRollPitch(torque.xyz[0], torque.xyz[1], trace.throttle * .01, trace.hover);
 
 		// The torque publication schedules the allocator.
 		if (!_thrust.publish(thrust) || !_torque.publish(torque)) { return false; }

@@ -1,6 +1,7 @@
 #pragma once
 
 #include "HeadingFrames.hpp"
+#include "GyroHistory.hpp"
 #include <uORB/topics/vehicle_status.h>
 #include <uORB/topics/vehicle_magnetometer.h>
 
@@ -11,6 +12,7 @@ struct MagneticInputs {
 	struct Slot {
 		vehicle_magnetometer_s sample{};
 		TrackingDifferentiator tracker{};
+		matrix::Vector3d measured{};
 		double last_angle{}, last_strength{.6}, score{-1000.};
 		double low{-10.}, high{10.};
 		bool initialized{}, stale{};
@@ -32,7 +34,8 @@ struct MagneticInputs {
 			last_strength = strength;
 		}
 
-		void update(const vehicle_magnetometer_s *next, const matrix::Quatd &relative, double dt, double gain)
+		void update(const vehicle_magnetometer_s *next, const matrix::Quatd &relative, double dt, double gain,
+			    const GyroHistory *history = nullptr)
 		{
 			if (!next || !matrix::Vector3f{next->magnetometer_ga}.isAllFinite()) {
 				if (sample.timestamp_sample) {
@@ -42,17 +45,22 @@ struct MagneticInputs {
 				return;
 			}
 
-			const auto &m = next->magnetometer_ga;
-			const auto field = relative.rotateVector(matrix::Vector3d{m[0], m[1], m[2]});
+			const bool changed = sample.device_id != next->device_id
+					     || sample.calibration_count != next->calibration_count;
+			if (changed) { *this = {}; }
 
-			if (sample.device_id != next->device_id || sample.calibration_count != next->calibration_count) {
-				*this = {};
-				tracker.value = field;
+			// A held FRD observation belongs to one orientation, not every
+			// subsequent gyro tick. Hold the vector in the inertial frame.
+			if (sample.timestamp_sample != next->timestamp_sample) {
+				const auto *past = history ? history->atReceipt(next->timestamp_sample, 0.) : nullptr;
+				const auto &m = next->magnetometer_ga;
+				const matrix::Vector3d body{m[0], m[1], m[2]};
+				measured = past ? matrix::Quatd{past->rotation}.rotateVector(body) : relative.rotateVector(body);
+				if (changed) { tracker.value = measured; }
+				sample = *next;
 			}
 
-			sample = *next;
-
-			if (!tracker.update(field, dt, gain)) {
+			if (!tracker.update(measured, dt, gain)) {
 				*this = {};
 			}
 		}
@@ -197,7 +205,7 @@ struct MagneticInputs {
 		}
 	}
 
-	void update(const matrix::Quatd &relative, uint64_t now, double dt, double gain)
+	void update(const matrix::Quatd &relative, uint64_t now, double dt, double gain, const GyroHistory *history = nullptr)
 	{
 		for (auto &r : reports) {
 			if (!r.timestamp_sample || r.timestamp_sample > now || now - r.timestamp_sample > 2000000ULL) {
@@ -244,7 +252,7 @@ struct MagneticInputs {
 			}
 
 			slots[i].stale = false;
-			slots[i].update(match, relative, dt, gain);
+			slots[i].update(match, relative, dt, gain, history);
 		}
 	}
 };

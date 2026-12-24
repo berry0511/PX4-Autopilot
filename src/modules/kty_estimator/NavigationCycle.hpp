@@ -41,7 +41,7 @@ struct NavigationCycle {
 	// Offline MS_Position +0xc4..1b6, before observation. Only the Up row
 	// uses bias-corrected specific force. The stored bias is FLU cm/s^2.
 	bool predictPx4(NavigationErrors &nav, InertialPrediction &state, const matrix::Quatd &attitude,
-			const matrix::Vector3d &specific_frd, double dt) const
+			const matrix::Vector3d &specific_frd, double dt, double force_dt = 0.) const
 	{
 		const auto &bias = vertical.feedback.body_bias;
 		const matrix::Vector3d bias_frd{bias(0), -bias(1), -bias(2)};
@@ -55,7 +55,15 @@ struct NavigationCycle {
 			return false;
 		}
 
-		state.advance(acceleration, dt, horizontal.acquired, vertical.acquired);
+		// PX4 reports a boxcar mean over delta_velocity_dt. Preserve
+		// its impulse on the gyro clock; never weight a short and long
+		// force window equally. Keep synchronous MAX arithmetic intact.
+		if (fabs(force_dt) <= 0. || fabs(force_dt - dt) <= 0.) {
+			state.advance(acceleration, dt, horizontal.acquired, vertical.acquired);
+		} else {
+			if (!(force_dt > 0.) || !std::isfinite(force_dt)) { return false; }
+			state.advance(acceleration * (force_dt / dt), dt, horizontal.acquired, vertical.acquired);
+		}
 
 		if (!state.position.isAllFinite() || !state.velocity.isAllFinite()) {
 			state = {};

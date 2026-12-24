@@ -27,6 +27,7 @@ struct GlobalPvtGate {
 private:
 	// Snapshot, not a ring pointer: feedback and wrap may change that entry between reports.
 	NavigationErrors::Sample delayed{};
+	double z_origin{NAN};
 	uint64_t delayed_session{};
 	int32_t bound_device{};
 	uint64_t bound_epoch{}, imu_epoch{};
@@ -166,6 +167,22 @@ public:
 		return outer ? bound_epoch : 0;
 	}
 
+	// Receiver integration stays in MSL. Offer only relative changes to
+	// the local observer, starting on a fresh XYZ report after baro capture.
+	void relativeZ(bool ready, double up)
+	{
+		if (!ready || !z || !outer || !std::isfinite(up)) {
+			z = false;
+			z_origin = NAN;
+		} else if (!std::isfinite(z_origin)) {
+			if (changed) {
+				z_origin = position(2) - up;
+			} else {
+				z = false;
+			}
+		}
+	}
+
 	// Call immediately after update/updateZ, before correction and the decimated store.
 	void observeDelayed(GlobalErrorObserver &observer, GlobalSelection::Slot &slot, uint64_t session,
 			    NavigationErrors &nav, double hz, uint64_t now)
@@ -192,7 +209,9 @@ public:
 		     const NavigationErrors::Sample *past, double dt, const NavigationErrors::Gains &gains, uint64_t now) const
 	{
 		const int dimensions = (xy ? 2 : 0) + (z ? 1 : 0);
-		observer.observe(session, outer ? dimensions : 0, past, position, dt, gains, now, wide);
+		auto measurement = position;
+		if (z && std::isfinite(z_origin)) { measurement(2) -= z_origin; }
+		observer.observe(session, outer ? dimensions : 0, past, measurement, dt, gains, now, wide);
 		observer.channel.delay = observer.channel.group ? delay : 0.;
 		slot.global = global;
 		slot.xy = xy && observer.enabled(0);

@@ -1046,7 +1046,8 @@ private:
 
 		// Up to two adjacent bad force windows may share one quarantine.
 		// This is not an attitude fallback: publish nothing for either window.
-		// Reject a third window, a separate burst, broken timing or a sensor change.
+		// At most two bad windows per rolling 100 ms. A separated second
+		// event requires two actual finite clips and clean intervening data.
 		const bool quarantine = _clip_tail;
 		_clip_tail = false;
 		if (_restart) { _clip_accel_end = 0; }
@@ -1068,19 +1069,25 @@ private:
 					    && _output && _output->clip_gyro_start && _output->clip_gyro_start < _last_clip
 					    && _last_clip - _output->clip_gyro_start == _last.delta_angle_dt
 					    && _output->clip_accel_start == _previous_acc_end;
+			const bool finite_clip = imu.delta_velocity_clipping && velocity.isAllFinite();
+			const bool repeated = _last_clip && imu.timestamp_sample - _last_clip < 100000;
+			const bool exhausted = _prior_clip && imu.timestamp_sample - _prior_clip < 100000;
+
 			if (!_output || !buffered() || (imu.delta_velocity_clipping & ~axes)
 			    || !accel_stamp || accel_stamp <= imu.delta_velocity_dt
 			    || !_previous_acc_end || (!second && accel_stamp - imu.delta_velocity_dt != _previous_acc_end)
 			    || _restart || queue_gap || calibration || time_gap || _initialization != tilt_aligned
 			    || imu.timestamp_sample - _last.timestamp_sample != imu.delta_angle_dt
-			    || (!second && _last_clip && imu.timestamp_sample - _last_clip < 100000)) {
+			    || exhausted || (repeated && !second && (!finite_clip || !_last_finite_clip))) {
 				_restart = true;
 				perf_count(_invalid);
 				return;
 			}
 			_reject_tail = false;
 			_clip_tail = true;
+			_prior_clip = _last_clip;
 			_last_clip = imu.timestamp_sample;
+			_last_finite_clip = finite_clip;
 			if (!second) {
 				_output->clip_gyro_start = _last.timestamp_sample;
 				_output->clip_accel_start = accel_stamp - imu.delta_velocity_dt;
@@ -1180,7 +1187,7 @@ private:
 #if defined(CONFIG_ARCH_BOARD_PX4_SITL)
 			if (_backlog) {
 				// Advance cached magnetic tracking without applying a newer report to history.
-				_fields.update(relative, imu.timestamp_sample, gyro_dt, _mag_gain);
+				_fields.update(relative, imu.timestamp_sample, gyro_dt, _mag_gain, _history);
 
 			} else
 #endif
@@ -1281,7 +1288,7 @@ private:
 #endif
 		}
 
-		_fields.update(relative, now, dt, _mag_gain);
+		_fields.update(relative, now, dt, _mag_gain, _history);
 	}
 
 	// In FRD a stationary accelerometer points up. This is only a tilt
@@ -1449,11 +1456,11 @@ private:
 
 	// The same MAX bank owns prediction, delayed observations, Z then XY
 	// feedback and the single decimated history write. No GPS requirement for Z.
-	bool navigate(double dt, const matrix::Quatd &attitude, const matrix::Vector3d &force)
+	bool navigate(double dt, double force_dt, const matrix::Quatd &attitude, const matrix::Vector3d &force)
 	{
 		auto &nav = *_errors;
 		const auto now = updateBaro();
-		if (!_cycle.predictPx4(nav, _prediction, attitude, force, dt)) { return false; }
+		if (!_cycle.predictPx4(nav, _prediction, attitude, force, dt, force_dt)) { return false; }
 
 		const double hz = 1. / dt;
 		kty::GlobalPvtGate::Packet p{};
@@ -1470,10 +1477,10 @@ private:
 		for (unsigned i = 0; i < 2; ++i) {
 			auto &gate = _gate[i];
 			const auto session = gate.updateReceiver(_positions[i], _arms[i], _peer[i], now);
-			// Local height always has the barometric datum. Do not integrate
-			// GNSS MSL height as though it were relative to that datum.
-			gate.z = false;
-			_cycle.observe(6 + i, gate, _peer[i], _slot_data[i], usablePvt(i) ? session : 0, nav, hz, now);
+			const bool usable = session && usablePvt(i);
+			gate.relativeZ(usable && _cycle.vertical.acquired && _gate[2].outer
+				       && _peer[2].stability.axis[2].present, _prediction.position(2));
+			_cycle.observe(6 + i, gate, _peer[i], _slot_data[i], usable ? session : 0, nav, hz, now);
 		}
 
 		const auto result = _cycle.stepPx4(nav, _prediction, now, hz, 0., *_history,
@@ -1481,9 +1488,12 @@ private:
 		// MS_Position +0x50f8: a wide Z source need not keep the offset
 		// stability latch set. Publish only its current, selected correction.
 		const auto &vertical = _cycle.vertical;
+		const int source = vertical.primary;
+		const bool qualified = source == 4 || ((source == 6 || source == 7) && _gate[source - 6].z
+				       && _peer[source - 6].stability.axis[2].present);
 		const bool baro_ready = result.z.correct && _gate[2].outer && vertical.acquired
-					&& vertical.primary == 4 && _peer[2].stability.axis[2].present;
-		nav.z.index = baro_ready ? 4 : -1;
+					&& qualified && _peer[2].stability.axis[2].present;
+		nav.z.index = baro_ready ? source : -1;
 		_output->relative_height = true;
 		const int selected = _cycle.horizontal.selected - 6;
 		nav.xy.index = -1;
@@ -1747,7 +1757,7 @@ private:
 		if (_feedback) {
 #if defined(CONFIG_ARCH_BOARD_MICOAIR_H743_V2)
 			if (_output) {
-				if (!navigate(imu.delta_angle_dt * 1.e-6, _frames.attitude(_alignment * integral), specific_frd)) {
+				if (!navigate(imu.delta_angle_dt * 1.e-6, dt, _frames.attitude(_alignment * integral), specific_frd)) {
 					resetPrediction();
 					return;
 				}
@@ -1918,7 +1928,8 @@ private:
 	uint64_t _epoch{};
 	uint64_t _previous_acc_end{}, _clip_accel_end{};
 	bool _clip_tail{}, _reject_tail{};
-	uint64_t _last_clip{};
+	uint64_t _last_clip{}, _prior_clip{};
+	bool _last_finite_clip{};
 	float _gain{}, _mag_gain{};
 	kty::MagneticInputs _fields{};
 	int _mag_count{1};
