@@ -549,6 +549,16 @@ MixingOutput::limitAndUpdateOutputs(float outputs[MAX_ACTUATORS], bool has_updat
 		}
 	}
 
+	// Final motor-only interlock: even a retained allocator sample or a configured
+	// termination value must not drive a motor. Preserve non-motor failsafe outputs.
+	if (_armed.force_motor_stop) {
+		for (int i = 0; i < _max_num_outputs; ++i) {
+			if (_function_assignment[i] >= OutputFunction::Motor1 && _function_assignment[i] <= OutputFunction::MotorMax) {
+				_current_output_value[i] = _disarmed_value[i];
+			}
+		}
+	}
+
 	/* now return the outputs to the driver */
 	if (_interface.updateOutputs(_current_output_value, _max_num_outputs, has_updates)) {
 		actuator_outputs_s actuator_outputs{};

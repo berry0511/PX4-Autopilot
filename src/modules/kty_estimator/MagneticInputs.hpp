@@ -15,6 +15,7 @@ struct MagneticInputs {
 		matrix::Vector3d measured{};
 		double last_angle{}, last_strength{.6}, score{-1000.};
 		double strength_rate{};
+		uint64_t score_timestamp_sample{};
 		double low{-10.}, high{10.};
 		bool initialized{}, stale{};
 
@@ -30,6 +31,7 @@ struct MagneticInputs {
 			const double spread = (high - low) * (180. / M_PI) * 5.;
 			const double change = (strength - last_strength) * frequency * 20.;
 			strength_rate = change / 20.;
+			score_timestamp_sample = sample.timestamp_sample;
 			const double penalty = strength < .2 || strength > 1.2 ? 1. : 0.;
 			score = 1. - (penalty + spread * spread + change * change);
 			last_angle = angle;

@@ -41,3 +41,10 @@ bracketed magnetic sampling, score and committed pilot diagnostics.
 No change to the 100 ms two-clip budget, gyro rejection, original
 termination or land detector. Old differential on complete attitude
 loss remains a flight blocker. Not for flight.
+
+sess148 motor stop candidate: explicit abandonment of the last public
+attitude in this arming, not superseded within a control-progress budget,
+latches motor disarmed values in MixingOutput until disarm. Non-motor
+failsafes, manual kill, termination and parachute requests remain separate.
+No immediate interlock on a silent publisher death without a withdrawal.
+Not a measured rotor stop; in-air activation causes loss of lift. Not for flight.

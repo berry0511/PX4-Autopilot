@@ -96,6 +96,7 @@ static constexpr bool operator ==(const actuator_armed_s &a, const actuator_arme
 		a.ready_to_arm == b.ready_to_arm &&
 		a.lockdown == b.lockdown &&
 		a.kill == b.kill &&
+		a.force_motor_stop == b.force_motor_stop &&
 		a.termination == b.termination &&
 		a.in_esc_calibration_mode == b.in_esc_calibration_mode);
 }
@@ -2126,6 +2127,9 @@ void Commander::run()
 		_actuator_armed.termination = (_vehicle_status.nav_state == _vehicle_status.NAVIGATION_STATE_TERMINATION);
 		// _actuator_armed.in_esc_calibration_mode // VEHICLE_CMD_PREFLIGHT_CALIBRATION
 
+#if defined(CONFIG_MODULES_KTY_CONTROL)
+		checkKtyAttitudeLoss();
+#endif
 		// Send parachute command upon termination
 		if (!actuator_armed_prev.termination && _actuator_armed.termination && isArmed()) {
 			send_parachute_command();
@@ -2361,6 +2365,37 @@ void Commander::landDetectorUpdate()
 }
 
 #if defined(CONFIG_MODULES_KTY_CONTROL)
+void Commander::checkKtyAttitudeLoss()
+{
+	const hrt_abstime arm = _actuator_armed.armed ? _vehicle_status.armed_time : 0;
+
+	if (!arm || _kty_stop_arm != arm) {
+		_kty_stop_arm = 0;
+	}
+
+	// Never convert lack of heading, navigation aid, or a missed control cycle into a kill.
+	// The estimator must explicitly abandon this arming's latest public attitude.
+	kty_attitude_loss_s loss{};
+
+	if (arm && !_kty_stop_arm && !_actuator_armed.in_esc_calibration_mode && _kty_loss_sub.copy(&loss)
+	    && loss.timestamp_sample >= arm && loss.timestamp >= loss.timestamp_sample) {
+		const hrt_abstime now = hrt_absolute_time();
+		vehicle_attitude_s attitude{};
+
+		if (now >= loss.timestamp && now - loss.timestamp >= kty::Timing::progress_limit_us
+		    && _kty_attitude_sub.copy(&attitude) && attitude.timestamp_sample == loss.timestamp_sample
+		    && attitude.timestamp >= attitude.timestamp_sample && attitude.timestamp <= loss.timestamp
+		    && !_kty_attitude_sub.updated()) {
+			_kty_stop_arm = arm;
+			PX4_ERR("KTY: attitude withdrawn; motors stopped until disarm");
+			events::send(events::ID("commander_kty_attitude_stop"), events::Log::Critical,
+				     "Attitude withdrawn: motor stop latched until disarm");
+		}
+	}
+
+	_actuator_armed.force_motor_stop = _kty_stop_arm != 0;
+}
+
 void Commander::checkKtyCommandAge()
 {
 	// Sample the receipt issued *after* both setpoints, independently of

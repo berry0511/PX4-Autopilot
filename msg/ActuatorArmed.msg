@@ -7,3 +7,4 @@ bool lockdown		# Set to true if actuators are forced to being disabled (due to e
 bool kill               # Set to true if manual throttle kill switch is engaged
 bool termination        # Send out failsafe (by default same as disarmed) output
 bool in_esc_calibration_mode # IO/FMU should ignore messages from the actuator controls topics
+bool force_motor_stop # Force motor functions only to disarmed outputs, including during termination

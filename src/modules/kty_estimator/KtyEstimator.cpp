@@ -460,6 +460,7 @@ private:
 			d.field_ga[i] = matrix::Vector3f{v[0], v[1], v[2]}.norm();
 			d.tracked_ga[i] = float(slot.tracker.value.norm());
 			d.score[i] = float(slot.score);
+			d.score_timestamp_sample[i] = slot.score_timestamp_sample;
 			d.spread_deg_s[i] = float((slot.high - slot.low) * (180. / M_PI));
 			d.strength_rate_ga_s[i] = float(slot.strength_rate);
 			d.calibration_count[i] = m.calibration_count;
@@ -1046,10 +1047,14 @@ private:
 		// window shares the original gap only with contiguous endpoints.
 		const bool quarantine = _clip_tail;
 		_clip_tail = false;
-		if (_restart) { _clip_accel_end = 0; }
+		if (_restart) { _clip_accel_end = 0; _joined_clip = false; }
 		const bool recovering = !quarantine && _clip_accel_end != 0;
 		constexpr unsigned axes = vehicle_imu_s::CLIPPING_X | vehicle_imu_s::CLIPPING_Y | vehicle_imu_s::CLIPPING_Z;
-		if (_clip_accel_end && (queue_gap || calibration || time_gap
+		// Limit the entire joined gap, including the second tail and first clean endpoint.
+		const bool expired = _joined_clip && (!_output || !_output->clip_gyro_start || !_output->clip_accel_start
+				     || imu.timestamp_sample - _output->clip_gyro_start > kty::Timing::progress_limit_us
+				     || accel_stamp - _output->clip_accel_start > kty::Timing::progress_limit_us);
+		if (_clip_accel_end && (expired || queue_gap || calibration || time_gap
 					|| imu.timestamp_sample - _last.timestamp_sample != imu.delta_angle_dt
 					|| accel_stamp <= imu.delta_velocity_dt || accel_stamp - imu.delta_velocity_dt != _clip_accel_end)) {
 			_clip_accel_end = 0;
@@ -1091,6 +1096,7 @@ private:
 			}
 			_reject_tail = false;
 			_clip_tail = true;
+			_joined_clip = joined;
 			_prior_clip = _last_clip;
 			_last_clip = imu.timestamp_sample;
 			_last_finite_clip = finite_clip;
@@ -1102,6 +1108,7 @@ private:
 
 		if (_restart || queue_gap || calibration || time_gap) {
 			_clip_tail = false;
+			_joined_clip = false;
 			_previous_acc_end = _clip_accel_end = 0;
 			if (_output) { _output->clip_gyro_start = _output->clip_accel_start = 0; }
 			_queue_gap.fetch_add(queue_gap);
@@ -1264,6 +1271,7 @@ private:
 		if (recovering) {
 			// A late or unpublished first recovery must not authorize any later gap.
 			_clip_accel_end = 0;
+			_joined_clip = false;
 			if (_output) { _output->clip_gyro_start = _output->clip_accel_start = 0; }
 		}
 
@@ -1931,7 +1939,7 @@ private:
 	matrix::Vector3d _bias{}, _previous_acc{};
 	uint64_t _epoch{};
 	uint64_t _previous_acc_end{}, _clip_accel_end{};
-	bool _clip_tail{}, _reject_tail{};
+	bool _clip_tail{}, _reject_tail{}, _joined_clip{};
 	uint64_t _last_clip{}, _prior_clip{};
 	bool _last_finite_clip{};
 	float _gain{}, _mag_gain{};

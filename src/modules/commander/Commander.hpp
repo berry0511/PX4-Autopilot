@@ -82,6 +82,8 @@
 #include <uORB/topics/vehicle_land_detected.h>
 #if defined(CONFIG_MODULES_KTY_CONTROL)
 #include <uORB/topics/kty_flight_state.h>
+#include <uORB/topics/kty_attitude_loss.h>
+#include <uORB/topics/vehicle_attitude.h>
 #include <lib/kty/Timing.hpp>
 #endif
 #include <uORB/topics/vtol_vehicle_status.h>
@@ -313,6 +315,10 @@ private:
 	uORB::Subscription					_vehicle_land_detected_sub{ORB_ID(vehicle_land_detected)};
 #if defined(CONFIG_MODULES_KTY_CONTROL)
 	void checkKtyCommandAge();
+	void checkKtyAttitudeLoss();
+	hrt_abstime _kty_stop_arm{};
+	uORB::Subscription _kty_loss_sub{ORB_ID(kty_attitude_loss)};
+	uORB::Subscription _kty_attitude_sub{ORB_ID(vehicle_attitude)};
 	bool _kty_stalled{};
 	hrt_abstime _kty_warned{};
 	hrt_abstime _kty_last_sample{};

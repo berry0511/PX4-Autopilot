@@ -2,6 +2,7 @@
 uint64 timestamp
 uint64 last_heading_aid
 uint64[3] timestamp_sample
+uint64[3] score_timestamp_sample # measurement underlying last score; zero if unavailable
 uint32[3] requested_id
 uint32[3] device_id
 float32[3] field_ga
