@@ -911,15 +911,15 @@ private:
 			} else if (arm.configured() && prior != slot.state.last) {
 				const auto receipt = slot.state.last;
 				const auto latest = _last.timestamp_sample;
-				const bool prior = _prior_alignment.usable(receipt, latest, gap);
-				const auto stamp = prior ? _prior_alignment.sample : latest;
-				arm.update(slot, *_history, prior ? _prior_alignment.rotation : _frames.attitude(_alignment), stamp, gap);
+				const bool use_prior = _prior_alignment.usable(receipt, latest, gap);
+				const auto stamp = use_prior ? _prior_alignment.sample : latest;
+				arm.update(slot, *_history, use_prior ? _prior_alignment.rotation : _frames.attitude(_alignment), stamp, gap);
 				_z_log.pair_receipt = receipt;
 				_z_log.pair_latest = latest;
 				_z_log.pair_alignment = stamp;
 				_z_log.pair_gyro = arm.gyro_stamp;
 				if (gap) { ++_z_log.pvt_gaps; }
-				if (prior && arm.ready) { ++_z_log.pair_recoveries; }
+				if (use_prior && arm.ready) { ++_z_log.pair_recoveries; }
 				if (!arm.ready) { ++_z_log.pair_rejects; }
 			}
 		}
