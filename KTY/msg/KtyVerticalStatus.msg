@@ -38,3 +38,4 @@ uint64 pvt_history
 uint64 baro_history
 float32 pvt_position_z # observer error, m
 float32 pvt_velocity_z # observer error, m/s
+uint32 pair_late_rejects # receipt before last tick, no eligible prior alignment

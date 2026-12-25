@@ -136,3 +136,4 @@ newest force enters once. No change to control deadlines, pre-braking, motor
 parameters, magnetic admission, or the horizontal propagation horizon.
 Added timing and source diagnostics. Hardware causality, field interference,
 height bias, stick response and first XY dropout still require evidence.
+Do not timestamp an alignment from a quarantined tick; only retain completed tilt samples. Reject fallback across reset, quarantine and recovery.

@@ -6,6 +6,13 @@ int main()
 {
 	using Arm = kty::PvtLever;
 	const uint64_t t = 124826144, latest = 124826198;
+	// Clipped IMU and tail advance the last tick, not the tilt solution.
+	using Snapshot = Arm::PriorAlignment;
+	assert(!Snapshot::canStore(1000, 1000, 1, true));
+	assert(!Snapshot::canStore(1000, 2500, 1, true));
+	assert(!Snapshot::canStore(1000, 4000, 1, false));
+	assert(!Snapshot::canStore(5500, 5500, 6000, false));
+	assert(Snapshot::canStore(5500, 5500, 1, false));
 	Arm::PriorAlignment prev{latest - 1497, {}};
 	assert(prev.usable(t, latest, false));
 	assert(!prev.usable(t, latest, true));

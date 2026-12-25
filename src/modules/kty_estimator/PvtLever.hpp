@@ -14,6 +14,11 @@ struct PvtLever {
 		uint64_t sample{};
 		matrix::Quatd rotation{};
 
+		static bool canStore(uint64_t qualified, uint64_t latest, uint64_t epoch, bool blocked)
+		{
+			return !blocked && qualified && qualified == latest && latest >= epoch;
+		}
+
 		bool usable(uint64_t receipt, uint64_t latest, bool gap) const
 		{
 			return !gap && sample && sample <= receipt && receipt < latest && latest - sample <= 20000;

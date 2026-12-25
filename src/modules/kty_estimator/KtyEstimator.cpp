@@ -721,6 +721,7 @@ private:
 	kty::PositionTrack _position_tracks[2]{};
 	kty::PvtLever _arms[2]{};
 	kty::PvtLever::PriorAlignment _prior_alignment{};
+	uint64_t _qualified_alignment{};
 	kty::PvtInput _positions[2]{};
 	uORB::Subscription _pvt{ORB_ID(kty_gnss_pvt)};
 
@@ -893,6 +894,7 @@ private:
 			}
 
 			const bool gap = _pvt.get_last_generation() != generation + 1u;
+			if (gap) { ++_z_log.pvt_gaps; }
 			const auto prior = slot.state.last;
 			// Single standard receiver; keep the existing ground accuracy limits.
 			slot.observe(packet, hrt_absolute_time(), _epoch, false, false);
@@ -913,12 +915,16 @@ private:
 				const auto latest = _last.timestamp_sample;
 				const bool use_prior = _prior_alignment.usable(receipt, latest, gap);
 				const auto stamp = use_prior ? _prior_alignment.sample : latest;
-				arm.update(slot, *_history, use_prior ? _prior_alignment.rotation : _frames.attitude(_alignment), stamp, gap);
+				if (!_qualified_alignment || _qualified_alignment != latest) {
+					arm.clear();
+				} else {
+					arm.update(slot, *_history, use_prior ? _prior_alignment.rotation : _frames.attitude(_alignment), stamp, gap);
+				}
 				_z_log.pair_receipt = receipt;
 				_z_log.pair_latest = latest;
 				_z_log.pair_alignment = stamp;
 				_z_log.pair_gyro = arm.gyro_stamp;
-				if (gap) { ++_z_log.pvt_gaps; }
+				if (receipt < latest && !use_prior) { ++_z_log.pair_late_rejects; }
 				if (use_prior && arm.ready) { ++_z_log.pair_recoveries; }
 				if (!arm.ready) { ++_z_log.pair_rejects; }
 			}
@@ -1262,6 +1268,7 @@ private:
 			if (_history) {
 				_history->reset();
 				_prior_alignment = {};
+				_qualified_alignment = 0;
 
 				if (_mid) {
 					_mid->reset();
@@ -1312,10 +1319,14 @@ private:
 				_last_gyro_dt_us = imu.delta_angle_dt;
 
 				if (_mid) {
+					if (bad_force || quarantine || recovering || _qualified_alignment != _last.timestamp_sample) {
+						_prior_alignment = {};
+					}
 					updatePvt();
 					_prior_alignment = {};
 					if (_arms[0].configured() && _initialization == tilt_aligned && _frames.magnetic_seeded
-					    && !bad_force && !quarantine && !_restart && _last.timestamp_sample >= _epoch) {
+					    && kty::PvtLever::PriorAlignment::canStore(_qualified_alignment, _last.timestamp_sample, _epoch,
+									       bad_force || quarantine || recovering || _restart)) {
 						_prior_alignment = {_last.timestamp_sample, _frames.attitude(_alignment)};
 					}
 				}
@@ -1957,6 +1968,8 @@ private:
 				return;
 			}
 		}
+
+		_qualified_alignment = sample;
 
 		// Prediction coverage is separate from navigation selection and tilt aid.
 		const int group = _feedback && !_output ? predictionGroup() : 0;
