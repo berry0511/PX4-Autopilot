@@ -17,6 +17,13 @@ int main()
 		assert((wind.update(t, true, g, upright) - out).norm() < 1.e-12);
 		if (i > int(T::observer_hz)) { assert(out(0) > 0.); }
 	}
+	const auto last = t;
+	t += 2 * T::period_us;
+	assert(wind.update(t, true, {100., 0., g(2)}, upright, last, last + T::period_us)(0) > 0.);
+	assert(wind.joinedPairs() == 1 && !wind.gapResets());
+	t += 2 * T::period_us;
+	assert(wind.update(t, true, g, upright, last, t - T::period_us).norm() < 1.e-8);
+	assert(wind.gapResets() == 1);
 	t += 3 * T::period_us;
 	for (int i = 0; i < 300; ++i) {
 		t += T::period_us;

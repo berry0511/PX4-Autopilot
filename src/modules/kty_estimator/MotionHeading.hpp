@@ -1,6 +1,7 @@
 #pragma once
 
 #include "HeadingFrames.hpp"
+#include "DelayedSample.hpp"
 #include <lib/ringbuffer/TimestampedRingBuffer.hpp>
 
 namespace kty
@@ -110,11 +111,16 @@ public:
 		}
 
 		_history.push({now, _imu.rate(0), _imu.rate(1)});
-		const double steps = delay / dt;
+		if (!live || now - _start < 3000000ULL) { return; }
 
-		if (!live || now - _start < 3000000 || !(steps < _history.entries())) { return; }
+		const auto slot = [&](unsigned lag) {
+			return (_history.get_newest_index() + _history.kSize - lag) % _history.kSize;
+		};
+		const unsigned count = _history.entries();
+		const unsigned lag = delayedSample(count, delay, [&](unsigned n) { return now - _history[slot(n)].time_us; });
+		if (lag == count) { return; }
 
-		const unsigned index = (_history.get_newest_index() + _history.kSize - unsigned(steps)) % _history.kSize;
+		const auto index = slot(lag);
 		const auto &past = _history[index];
 		if (past.time_us > now || fabs((now - past.time_us) * 1.e-6 - delay) > fmax(2. * dt, .02)) { return; }
 

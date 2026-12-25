@@ -126,3 +126,13 @@ Loss of coverage freezes learning, not a new heading validity source.
 Physical calibration, magnetic interference and flight accuracy unresolved.
 No flight qualification.
 - Motion follow-up: discard motion history when not flying; rewarm in air. Consume a delayed receiver velocity difference once, at a covering IMU tick. Ground and delayed-PVT boundary checks added. Local software candidate only; no flight clearance.
+
+2026-12-25 · sess162 local candidate, no flight authorization. Match full-rate
+motion and AccMid history by bounded timestamp brackets rather than an
+accelerometer integration duration. Preserve the prior qualified alignment
+for a one-tick PVT delivery inversion, never a newer alignment. Two fully
+validated contiguous input tuples may retain horizontal TD state; only the
+newest force enters once. No change to control deadlines, pre-braking, motor
+parameters, magnetic admission, or the horizontal propagation horizon.
+Added timing and source diagnostics. Hardware causality, field interference,
+height bias, stick response and first XY dropout still require evidence.

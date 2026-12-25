@@ -720,6 +720,7 @@ private:
 	static constexpr int first_gps_slot = 6;
 	kty::PositionTrack _position_tracks[2]{};
 	kty::PvtLever _arms[2]{};
+	kty::PvtLever::PriorAlignment _prior_alignment{};
 	kty::PvtInput _positions[2]{};
 	uORB::Subscription _pvt{ORB_ID(kty_gnss_pvt)};
 
@@ -908,7 +909,18 @@ private:
 				arm.clear();
 
 			} else if (arm.configured() && prior != slot.state.last) {
-				arm.update(slot, *_history, _frames.attitude(_alignment), _last.timestamp_sample, gap);
+				const auto receipt = slot.state.last;
+				const auto latest = _last.timestamp_sample;
+				const bool prior = _prior_alignment.usable(receipt, latest, gap);
+				const auto stamp = prior ? _prior_alignment.sample : latest;
+				arm.update(slot, *_history, prior ? _prior_alignment.rotation : _frames.attitude(_alignment), stamp, gap);
+				_z_log.pair_receipt = receipt;
+				_z_log.pair_latest = latest;
+				_z_log.pair_alignment = stamp;
+				_z_log.pair_gyro = arm.gyro_stamp;
+				if (gap) { ++_z_log.pvt_gaps; }
+				if (prior && arm.ready) { ++_z_log.pair_recoveries; }
+				if (!arm.ready) { ++_z_log.pair_rejects; }
 			}
 		}
 
@@ -922,7 +934,7 @@ private:
 	void trackPositions(uint64_t sample, double dt)
 	{
 		// Gyro-relative FRD to the initial Z-up basis, before tilt or heading correction.
-		_mid->push(kty::accMid(_acc.value));
+		_mid->push(sample, kty::accMid(_acc.value));
 
 		for (unsigned j = 0; j < 2; ++j) {
 			const auto &slot = _positions[j];
@@ -1249,6 +1261,7 @@ private:
 
 			if (_history) {
 				_history->reset();
+				_prior_alignment = {};
 
 				if (_mid) {
 					_mid->reset();
@@ -1300,6 +1313,11 @@ private:
 
 				if (_mid) {
 					updatePvt();
+					_prior_alignment = {};
+					if (_arms[0].configured() && _initialization == tilt_aligned && _frames.magnetic_seeded
+					    && !bad_force && !quarantine && !_restart && _last.timestamp_sample >= _epoch) {
+						_prior_alignment = {_last.timestamp_sample, _frames.attitude(_alignment)};
+					}
 				}
 			}
 		}
@@ -1655,7 +1673,16 @@ private:
 		++z.steps;
 		if (result.z.correct) { ++z.corrections; }
 
+		// Count even a single rejected tick, without providing feedback to the selector.
+		if (!_gate[0].outer) { ++z.pvt_unavailable; }
+		if (!result.xy.correct) { ++z.xy_uncorrected; }
+
 		if (now - z.timestamp >= 100000) {
+			z.xy_primary = static_cast<int8_t>(_cycle.horizontal.selected);
+			z.pvt_history = _peer[0].channel.history_time;
+			z.baro_history = _peer[2].channel.history_time;
+			z.pvt_position_z = float(_peer[0].channel.position.value(2) * .01);
+			z.pvt_velocity_z = float(_peer[0].channel.velocity.value(2) * .01);
 			z.timestamp = now;
 			z.timestamp_sample = sample;
 			z.baro_sample = _air.timestamp_sample;
@@ -1879,7 +1906,7 @@ private:
 
 			if (index >= 0 && index < 2 && selected_weight > 0.) {
 				const auto &track = _position_tracks[index];
-				const auto mid = _mid->read(track.delay, 1. / dt, covered);
+				const auto mid = _mid->read(track.delay, covered);
 
 				if (covered) {
 					aided.compute(_frames.correction * _alignment, _frames.absolute, integral,

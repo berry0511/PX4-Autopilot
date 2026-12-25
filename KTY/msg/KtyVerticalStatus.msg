@@ -22,3 +22,19 @@ bool captured
 uint32 captures # cumulative within prediction epoch
 uint32 baro_resets
 int8 primary # raw vertical primary before published validity checks
+
+# Standard PVT lever pairing, last attempt and cumulative counts in this prediction epoch.
+uint64 pair_receipt
+uint64 pair_latest
+uint64 pair_alignment
+uint64 pair_gyro
+uint32 pvt_gaps
+uint32 pair_recoveries
+uint32 pair_rejects
+uint32 pvt_unavailable
+uint32 xy_uncorrected
+int8 xy_primary
+uint64 pvt_history
+uint64 baro_history
+float32 pvt_position_z # observer error, m
+float32 pvt_velocity_z # observer error, m/s

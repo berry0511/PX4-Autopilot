@@ -5,19 +5,19 @@ int main()
 {
 	kty::AccMidHistory h{};
 	bool covered{};
-	h.push({1., 0., 0.});
-	assert(h.read(.004, 250., covered).norm() < 1.e-12 && !covered);
+	h.push(1000, {1., 0., 0.});
+	assert(h.read(.004, covered).norm() < 1.e-12 && !covered);
 
 	for (int i = 2; i <= 3001; ++i) {
-		h.push({double(i), 0., 0.});
+		h.push(1000 * i, {double(i), 0., 0.});
 	}
 
-	assert(h.read(0., 250., covered)(0) > 3000.5 && covered);
-	assert(std::fabs(h.read(1499., 1., covered)(0) - 1502.) < 1.e-12 && covered);
-	assert(std::fabs(h.read(1500., 1., covered)(0) - 1502.) < 1.e-12 && !covered);
+	assert(h.read(0., covered)(0) > 3000.5 && covered);
+	assert(std::fabs(h.read(1.499, covered)(0) - 1502.) < 1.e-12 && covered);
+	assert(std::fabs(h.read(1.500, covered)(0) - 1502.) < 1.e-12 && !covered);
 	h.reset();
-	assert(h.read(0., 250., covered).norm() < 1.e-12 && !covered);
-	h.push({0., 0., 980.665});
+	assert(h.read(0., covered).norm() < 1.e-12 && !covered);
+	h.push(1000, {0., 0., 980.665});
 	kty::PositionHealth s{};
 	s.update(h, 0., {}, 2999999, .004);
 	assert(s.covered && !s.mature && s.score < -999.);

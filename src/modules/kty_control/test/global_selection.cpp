@@ -87,7 +87,7 @@ int main()
 		assert(p.aid.delayed_flu.norm() == 0.);
 		p.reset();
 		bool covered = true;
-		p.history.read(0., 250., covered);
+		p.history.read(0., covered);
 		assert(!covered && !p.locked && !p.epoch && !p.last);
 		slots[0] = {1, now + 1, true, .1, {}};
 		assert(p.update(now, .004, .5, force, slots) && !p.tracks[0].epoch);
@@ -108,7 +108,7 @@ int main()
 		assert(!p.update(now + 1, .004, .5, force, slots));
 		assert(!p.gyroReport(now + 1, 0, true));
 		assert(p.gyroReport(now + 3, 0, true) && p.last_error == now + 3);
-		p.history.read(0., 250., covered);
+		p.history.read(0., covered);
 		assert(covered && p.last == now);
 		p.reset();
 		assert(!p.reference_clock && !p.last_error && !p.referenceReady());
@@ -169,7 +169,7 @@ int main()
 		assert(!startup.startDefault({}, down, .004, 10.f, true, grid));
 		for (unsigned i = 0; i < 3000; ++i) {
 			assert(aligned.acquire(startup, 1000 + 4000ULL * i, {}, down, .004, .5f, true, grid));
-			aligned.history.read(1499., 1., span);
+			aligned.history.read(5.996, span);
 			assert(span == (i >= 1499));
 			assert(startup.phase == i + 1 && !startup.pending_dt);
 			const uint64_t now = 1000 + 4000ULL * i;
@@ -196,9 +196,9 @@ int main()
 		assert(!aligned.update(12009000, .004, .5, {}, absent));
 		assert(aligned.update(12005000, .004, .5, startup.flu(startup.force.value), absent));
 		assert(!aligned.update(12005000, .004, .5, {}, absent));
-		assert(aligned.history.read(1499., 1., span)(2) > 980. && span);
+		assert(aligned.history.read(5.996, span)(2) > 980. && span);
 		aligned.resetAcquisition();
-		aligned.history.read(0., 1., span);
+		aligned.history.read(0., span);
 		assert(!span && !aligned.last && !aligned.epoch);
 		assert(!aligned.acquire(startup, 12009000, {}, down, .004, .5f, true, grid));
 
@@ -215,9 +215,9 @@ int main()
 		transfer.force.rate(0) = 1.;
 		assert(aligned.acquireTransfer(transfer, 4501, {}, down, .004, .5f, ins, grid));
 		assert(aligned.ins_fixed && transfer.pending_dt == .004 && transfer.force.value(0) == .008);
-		assert(aligned.history.read(1499., 1., span)(2) > 980. && span);
+		assert(aligned.history.read(.001499, span)(2) > 980. && span);
 		assert(aligned.update(4501, .004, .5, transfer.flu(transfer.force.value), absent));
-		assert(aligned.history.read(0., 1., span)(0) == .008 && span);
+		assert(aligned.history.read(0., span)(0) == .008 && span);
 
 		aligned.resetAcquisition();
 		AttitudeReplay dual{};

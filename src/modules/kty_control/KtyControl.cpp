@@ -770,6 +770,8 @@ private:
 	unsigned periodic(bool &gap)
 	{
 		_advanced = false;
+		_pair_start = _pair_split = 0;
+		uint64_t first_start{}, first_end{};
 		bool fresh = false;
 		const bool retry = _resume_sample != 0;
 		const bool can_resync = _driving && !_resume_sample && _modes.airborne();
@@ -822,6 +824,16 @@ private:
 				_modes.reanchor(_sent_throttle);
 				_trace.allocation_time = 0;
 				_last_step = 0;
+			}
+
+			_pair_start = _pair_split = 0;
+			if (!i && !_hole_pending) {
+				first_end = _h.imu.timestamp_sample;
+				first_start = first_end - _h.imu.delta_angle_dt;
+			} else if (i == 1 && !_hole_pending && first_end && !skipped
+				   && first_end + _h.imu.delta_angle_dt == _h.imu.timestamp_sample) {
+				_pair_start = first_start;
+				_pair_split = first_end;
 			}
 			fresh = true;
 		}
@@ -1095,7 +1107,7 @@ private:
 		const auto up = q.rotateVector(matrix::Vector3d{0., 0., -1.});
 		nav.motion_enu = _h.motion_enu_rad;
 		nav.disturbance = _wind.update(s.measurement, !s.stopped && !_landing.active(_arm_time) && _modes.airborne(),
-					      {specific(1), specific(0), -specific(2)}, {up(1), up(0), -up(2)});
+					      {specific(1), specific(0), -specific(2)}, {up(1), up(0), -up(2)}, _pair_start, _pair_split);
 		_native.feedback(s, entered);
 
 		if (s.applied.missing && _guidance == Guidance::Pilot && _mode != Modes::Mode::Stabilized) {
@@ -1110,6 +1122,8 @@ private:
 				auto &d = _pilot_record;
 				d.timestamp_sample = sample;
 				d.stick_sample = _pilot_stamp;
+				d.wind_gap_resets = _wind.gapResets();
+				d.wind_joined_pairs = _wind.joinedPairs();
 				d.roll = float(pilot.roll);
 				d.pitch = float(pilot.pitch);
 				d.mode = static_cast<uint8_t>(_mode);
@@ -1130,6 +1144,7 @@ private:
 	uORB::Publication<kty_pilot_status_s> _pilot_status{ORB_ID(kty_pilot_status)};
 	kty_pilot_status_s _pilot_record{};
 	uint64_t _next_pilot_record{};
+	uint64_t _pair_start{}, _pair_split{};
 	kty::HorizontalDisturbance _wind{};
 	kty::PowerSchedule _power{};
 	kty::Oscillation _growth[3]{};

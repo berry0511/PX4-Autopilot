@@ -8,6 +8,18 @@ namespace kty
 // Physical antenna offset from IMU, not the DAO baseline. Separate diagnostic
 // state: never feed compensated data back into the receiver's height integrator.
 struct PvtLever {
+	// The timestamp is from receiver ingress. Delivery can straddle a gyro
+	// tick. Never apply an alignment newer than the packet to its lever arm.
+	struct PriorAlignment {
+		uint64_t sample{};
+		matrix::Quatd rotation{};
+
+		bool usable(uint64_t receipt, uint64_t latest, bool gap) const
+		{
+			return !gap && sample && sample <= receipt && receipt < latest && latest - sample <= 20000;
+		}
+	};
+
 	float forward{}, left{}, up{};
 	int32_t device{};
 	uint64_t epoch{}, stamp{}, gyro_stamp{};
