@@ -119,7 +119,7 @@ int main()
 			}
 		}
 	}
-	for (int fault = 0; fault <= 32; ++fault) {
+	for (int fault = 0; fault <= 35; ++fault) {
 		kty::HoldContact contact{};
 		vehicle_status_s v{};
 		vehicle_local_position_s p{};
@@ -177,13 +177,24 @@ int main()
 			if (fault == 23) { --proof.timestamp; }
 			if (fault == 31 && i < 10) { neutral = false; }
 			const bool crossing = contact.crossing(v);
+			const bool captured = fault >= 33 && i >= 0;
+			f.landing_idle = captured;
+			if (captured) { neutral = false; target = 0; }
+			if (fault == 34 && i == 0) { p.vz = -.1f; }
+			if (fault == 35 && i == 100) { p.dist_bottom = .15f; }
 			if (fault == 32 && i == 0) { p.vz = -.1f; }
 			if ((fault == 0 || fault == 32) && i == 0) { assert(crossing); }
 			const bool ok = contact.update(now, v, p, f, proof, stable, fault != 24 && i < 0,
-						       fault != 25 && i < 0, neutral, thrust, target, (fault == 29 || fault == 30) && i >= 90);
+						       fault != 25 && i < 0, neutral, thrust, target, ((fault == 29 || fault == 30) && i >= 90)
+						       || (captured && i > 0), captured);
+			if (captured) {
+				assert(ok == (fault == 33 || (fault == 35 && i < 100)));
+				continue;
+			}
+
 			if (crossing) { assert(!ok); }
 			assert(ok == (fault == 32 ? false : fault == 31 ? i >= 10 : i > 0 && (fault < 22 || fault > 25) && (!fault || i < 100)));
 		}
 	}
-	printf("PASS %u Hz: 54 ramp cases, 9 retries, 33 contact handovers\n", unsigned(kty::Timing::control_hz));
+	printf("PASS %u Hz: 54 ramp cases, 9 retries, 36 contact handovers\n", unsigned(kty::Timing::control_hz));
 }

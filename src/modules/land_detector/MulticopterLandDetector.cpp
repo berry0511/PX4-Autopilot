@@ -292,7 +292,7 @@ bool MulticopterLandDetector::_get_ground_contact_state()
 		if (_trajectory_setpoint_sub.update(&trajectory_setpoint)) {
 #if defined(CONFIG_MODULES_KTY_CONTROL)
 			_intent_time = trajectory_setpoint.timestamp;
-			_neutral_hold = std::fpclassify(trajectory_setpoint.velocity[2]) == FP_ZERO;
+			_neutral_hold = fabsf(trajectory_setpoint.velocity[2]) <= 0.f;
 #endif
 			// Setpoints can be NAN
 			_in_descend = PX4_ISFINITE(trajectory_setpoint.velocity[2])
@@ -321,6 +321,9 @@ bool MulticopterLandDetector::_get_ground_contact_state()
 		const bool crossing = _hold_contact.crossing(_vehicle_status);
 		const bool maintaining = _hold_contact.hold && _hold_contact.hold == _vehicle_status.nav_state_timestamp
 					 && _landed_hysteresis.get_state();
+		const bool captured = (crossing || maintaining) && _flight.landing_idle
+				      && _landed_hysteresis.get_state() && _maybe_landed_hysteresis.get_state()
+				      && _ground_contact_hysteresis.get_state() && _vehicle_thrust_setpoint_throttle <= 0.f;
 		const bool recheck = _hold_contact.update(time_now_us, _vehicle_status, _vehicle_local_position, _flight,
 				     provenance, _armed && _armed_time == _vehicle_status.armed_time && calm && ground_contact
 				     && !_vertical_movement && !_horizontal_movement && current_position
@@ -328,16 +331,16 @@ bool MulticopterLandDetector::_get_ground_contact_state()
 						-_vehicle_thrust_setpoint_throttle),
 				     _ground_contact_hysteresis.get_state() && _maybe_landed_hysteresis.get_state(),
 				     _in_descend, _neutral_hold && _intent_time > _vehicle_status.nav_state_timestamp
-				     && _intent_time <= time_now_us && time_now_us - _intent_time < 100_ms, _thrust_sample, target, maintaining);
+				     && _intent_time <= time_now_us && time_now_us - _intent_time < 100_ms, _thrust_sample, target, maintaining, captured);
 
 		// On KTY, keep checking through the provisional stage. A withdrawn
 		// descent cannot finish a landing just because maybe_landed was set.
-		if (crossing) {
+		if (crossing && !captured) {
 			// LAND may have just completed in the final old-mode cycle.
 			// Restart contact even if that cycle reported landed=true.
 			ground_contact = false;
 
-		} else if (maintaining) {
+		} else if (maintaining || captured) {
 			// Do not apply the relaxed landed velocity threshold to a bounce.
 			ground_contact &= recheck;
 

@@ -162,7 +162,7 @@ struct HoldContact {
 
 	bool update(uint64_t now, const vehicle_status_s &v, const vehicle_local_position_s &p,
 		    const kty_flight_state_s &flight, const kty_hold_transition_s &proof,
-		    bool stable, bool provisional, bool descending, bool neutral, uint64_t thrust, uint64_t target, bool maintaining = false)
+		    bool stable, bool provisional, bool descending, bool neutral, uint64_t thrust, uint64_t target, bool maintaining = false, bool captured = false)
 	{
 		const auto reject = [&]() { *this = {}; return false; };
 		const bool land = v.nav_state == v.NAVIGATION_STATE_AUTO_LAND;
@@ -171,7 +171,7 @@ struct HoldContact {
 		if (!stable || !v.armed_time || v.arming_state != v.ARMING_STATE_ARMED || v.failsafe
 		    || v.nav_state_user_intention != v.nav_state || v.takeoff_time <= v.armed_time || v.takeoff_time >= entry
 		    || entry > v.timestamp || v.timestamp > now || now - v.timestamp > 750000
-		    || (!maintaining && (!flight.airborne || flight.landing_idle))
+		    || (!maintaining && !captured && (!flight.airborne || flight.landing_idle))
 		    || flight.timestamp_sample <= v.takeoff_time || flight.timestamp_sample > flight.timestamp
 		    || flight.timestamp > now || now - flight.timestamp_sample >= 50000
 		    || p.timestamp_sample > p.timestamp || p.timestamp > now || now - p.timestamp_sample >= 50000
@@ -209,6 +209,15 @@ struct HoldContact {
 		}
 
 		last = now;
+
+		// Already landed AND equal-idle before the handover: there is
+		// no descent intent to restart. Maintain only, never establish
+		// contact from idle. All motion, freshness and epoch vetoes apply.
+		if (captured && flight.landing_idle && fabsf(p.vz) < .12f) {
+			hold = entry;
+			started = true;
+			return true;
+		}
 
 		if (!hold) {
 			if (now - entry >= 50000) { return reject(); }
