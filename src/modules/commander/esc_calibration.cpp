@@ -75,22 +75,23 @@ bool check_battery_disconnected(orb_advert_t *mavlink_log_pub)
 	}
 }
 
-static void set_motor_actuators(uORB::Publication<actuator_test_s> &publisher, float value, bool release_control)
+static bool set_motor_actuators(uORB::Publication<actuator_test_s> &publisher, float value, bool release_control)
 {
+	bool authorized = true;
 	actuator_test_s actuator_test{};
 	actuator_test.timestamp = hrt_absolute_time();
 #if defined(CONFIG_MODULES_KTY_CONTROL)
 	// Date the request BEFORE checking permission. A concurrent revocation
 	// also invalidates an unread test at the mixer's authorization barrier.
-	if (!release_control) {
-		uORB::Subscription armed_sub{ORB_ID(actuator_armed)};
-		actuator_armed_s armed{};
+	uORB::Subscription armed_sub{ORB_ID(actuator_armed)};
+	actuator_armed_s armed{};
+	authorized = armed_sub.copy(&armed) && armed.in_esc_calibration_mode && !armed.armed && !armed.kill
+		     && !armed.lockdown && !armed.termination && !armed.force_motor_stop
+		     && actuator_test.timestamp > armed.authorization_timestamp;
 
-		if (!armed_sub.copy(&armed) || !armed.in_esc_calibration_mode || armed.armed || armed.kill
-		    || armed.lockdown || armed.termination || armed.force_motor_stop
-		    || actuator_test.timestamp <= armed.authorization_timestamp) {
-			return;
-		}
+	// Always release, even after revocation during the low phase.
+	if (!authorized && !release_control) {
+		return false;
 	}
 
 #endif
@@ -104,8 +105,19 @@ static void set_motor_actuators(uORB::Publication<actuator_test_s> &publisher, f
 
 	for (int i = 0; i < actuator_test_s::MAX_NUM_MOTORS; ++i) {
 		actuator_test.function = actuator_test_s::FUNCTION_MOTOR1 + i;
+#if defined(CONFIG_MODULES_KTY_CONTROL)
+		if (!publisher.publish(actuator_test)) {
+			authorized = false;
+
+			if (!release_control) { break; }
+		}
+
+#else
 		publisher.publish(actuator_test);
+#endif
 	}
+
+	return authorized;
 }
 
 int do_esc_calibration(orb_advert_t *mavlink_log_pub)
@@ -127,13 +139,16 @@ int do_esc_calibration(orb_advert_t *mavlink_log_pub)
 	px4_usleep(10_ms);
 
 	// 2 Set motors to high
-	set_motor_actuators(actuator_test_pub, 1.f, false);
-	calibration_log_info(mavlink_log_pub, "[cal] Connect battery now");
+	bool output_ok = set_motor_actuators(actuator_test_pub, 1.f, false);
+
+	if (output_ok) {
+		calibration_log_info(mavlink_log_pub, "[cal] Connect battery now");
+	}
 
 	hrt_abstime timeout_start = hrt_absolute_time();
 
 	// 3 Wait for user to connect power
-	while (true) {
+	while (output_ok) {
 		hrt_abstime now = hrt_absolute_time();
 		battery_status_sub.update();
 
@@ -159,25 +174,30 @@ int do_esc_calibration(orb_advert_t *mavlink_log_pub)
 	}
 
 	// 4 Wait for ESCs to measure high signal
-	if (!calibration_failed) {
+	if (output_ok && !calibration_failed) {
 		calibration_log_info(mavlink_log_pub, "[cal] Battery connected");
 		px4_usleep(3_s);
 	}
 
 	// 5 Set motors to low
-	if (!calibration_failed) {
-		set_motor_actuators(actuator_test_pub, 0.f, false);
+	if (output_ok && !calibration_failed) {
+		output_ok = set_motor_actuators(actuator_test_pub, 0.f, false);
 	}
 
 	// 6 Wait for ESCs to measure low signal
-	if (!calibration_failed) {
+	if (output_ok && !calibration_failed) {
 		px4_usleep(5_s);
 	}
 
 	// 7 release control
-	set_motor_actuators(actuator_test_pub, 0.f, true);
+	const bool release_ok = set_motor_actuators(actuator_test_pub, 0.f, true);
 
 	// 8 Report
+	if (!output_ok || !release_ok) {
+		calibration_log_critical(mavlink_log_pub, CAL_QGC_FAILED_MSG, "ESC calibration output interrupted");
+		return PX4_ERROR;
+	}
+
 	if (calibration_failed) {
 		calibration_log_critical(mavlink_log_pub, CAL_QGC_FAILED_MSG, "Timeout waiting for battery");
 		return PX4_ERROR;
