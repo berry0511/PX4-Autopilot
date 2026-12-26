@@ -1,0 +1,65 @@
+#include <lib/kty/GroundAbort.hpp>
+#include <lib/kty/Timing.hpp>
+#include <cassert>
+#include <cstdio>
+
+int main()
+{
+	for (unsigned fault = 0; fault < 29; ++fault) {
+		kty::GroundAbort guard{};
+		vehicle_status_s v{};
+		vehicle_local_position_s l{};
+		kty_flight_state_s flight{};
+		actuator_motors_s m{};
+		l.xy_valid = l.z_valid = l.v_z_valid = l.v_xy_valid = true;
+		v.arming_state = v.ARMING_STATE_ARMED;
+		v.armed_time = 1000000;
+		v.nav_state_timestamp = 1010000;
+		v.nav_state_user_intention = v.nav_state = v.NAVIGATION_STATE_AUTO_TAKEOFF;
+		constexpr uint64_t dt = kty::Timing::period_us * kty::Timing::control_divisor;
+		for (unsigned i = 0; i < 120; ++i) {
+			const uint64_t now = 1100000 + i * dt;
+			if (i == 30) {
+				v.nav_state_user_intention = v.nav_state = v.NAVIGATION_STATE_AUTO_LOITER;
+				v.nav_state_timestamp = now - 1;
+			}
+			v.timestamp = l.timestamp = l.timestamp_sample = flight.timestamp = flight.timestamp_sample = m.timestamp = m.timestamp_sample = now;
+			for (int j = 0; j < 4; ++j) { m.control[j] = i < 30 && fault != 1 ? .2f : 0.f; }
+			bool calm = true, armed = true;
+			if (i == 29 || i == 30) {
+				switch (fault) {
+				case 2: flight.airborne = true; break;
+				case 3: v.takeoff_time = now; break;
+				case 4: v.failsafe = true; break;
+				case 5: v.nav_state_user_intention = 0; break;
+				case 6: m.timestamp_sample = 0; break;
+				case 7: flight.timestamp_sample = now + 1; break;
+				case 8: l.timestamp_sample -= 55000; break;
+				case 9: ++l.z_reset_counter; break;
+				case 10: l.z = -.25f; break;
+				case 11: l.vz = -.15f; break;
+				case 12: l.vx = -.2f; break;
+				case 13: l.vy = NAN; break;
+				case 14: l.xy_valid = false; break;
+				case 15: l.z_valid = false; break;
+				case 16: l.v_xy_valid = false; break;
+				case 17: l.v_z_valid = false; break;
+				case 18: l.dist_bottom_valid = true; l.dist_bottom = .8f; break;
+				case 19: armed = false; break;
+				case 20: calm = false; break;
+				case 21: m.control[3] = NAN; break;
+				case 22: m.reversible_flags = 1; break;
+				case 23: if (i == 30) { m.control[1] = .01f; } break;
+				case 24: v.nav_state = v.nav_state_user_intention = v.NAVIGATION_STATE_AUTO_RTL; break;
+				case 25: v.armed_time = now; break;
+				case 26: v.nav_state_timestamp = 0; break;
+				case 27: v.timestamp = now + 1; break;
+				case 28: m.timestamp_sample -= 50000; break;
+				}
+			}
+			const bool accept = guard.update(now, armed, i < 10, calm, v, l, flight, m);
+			assert(accept == (fault == 0 && i >= 30));
+		}
+	}
+	printf("PASS %u Hz: ramp withdrawal and 28 exclusions\n", unsigned(kty::Timing::control_hz));
+}

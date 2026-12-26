@@ -49,6 +49,10 @@
 #include <uORB/topics/takeoff_status.h>
 
 #include "LandDetector.h"
+#if defined(CONFIG_MODULES_KTY_CONTROL)
+#include <lib/kty/GroundAbort.hpp>
+#include <lib/geo/geo.h>
+#endif
 
 using namespace time_literals;
 
@@ -79,6 +83,12 @@ protected:
 
 private:
 	bool _is_close_to_ground();
+
+#if defined(CONFIG_MODULES_KTY_CONTROL)
+	kty::GroundAbort _ground_abort{};
+	uORB::Subscription _kty_flight_sub{ORB_ID(kty_flight_state)};
+	uORB::Subscription _kty_motors_sub{ORB_ID(actuator_motors)};
+#endif
 
 	struct {
 		param_t minThrottle;

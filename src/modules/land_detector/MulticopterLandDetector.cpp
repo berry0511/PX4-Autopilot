@@ -232,6 +232,17 @@ bool MulticopterLandDetector::_get_ground_contact_state()
 	_has_low_throttle = _vehicle_thrust_setpoint_valid && (_vehicle_thrust_setpoint_throttle <= sys_low_throttle);
 	bool ground_contact = _has_low_throttle;
 
+#if defined(CONFIG_MODULES_KTY_CONTROL)
+	kty_flight_state_s flight{};
+	actuator_motors_s motors{};
+	_kty_flight_sub.copy(&flight);
+	_kty_motors_sub.copy(&motors);
+	const bool calm = _flag_control_climb_rate_enabled && !_freefall_hysteresis.get_state()
+			  && _angular_velocity.norm() < .15f && fabsf(_acceleration.norm() - CONSTANTS_ONE_G) < 1.f;
+	const bool aborted = _ground_abort.update(hrt_absolute_time(), _armed, _landed_hysteresis.get_state(),
+			     calm, _vehicle_status, _vehicle_local_position, flight, motors);
+#endif
+
 	// if we have a valid velocity setpoint and the vehicle is demanded to go down but no vertical movement present,
 	// we then can assume that the vehicle hit ground
 	if (_flag_control_climb_rate_enabled) {
@@ -245,7 +256,11 @@ bool MulticopterLandDetector::_get_ground_contact_state()
 
 		// ground contact requires commanded descent until landed
 		if (!_maybe_landed_hysteresis.get_state() && !_landed_hysteresis.get_state()) {
+#if defined(CONFIG_MODULES_KTY_CONTROL)
+			ground_contact &= _in_descend || aborted;
+#else
 			ground_contact &= _in_descend;
+#endif
 		}
 
 	} else {

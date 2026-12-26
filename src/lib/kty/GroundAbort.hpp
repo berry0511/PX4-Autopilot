@@ -1,0 +1,105 @@
+#pragma once
+
+#include <cmath>
+#include <uORB/topics/actuator_motors.h>
+#include <uORB/topics/kty_flight_state.h>
+#include <uORB/topics/vehicle_local_position.h>
+#include <uORB/topics/vehicle_status.h>
+
+namespace kty
+{
+// Evidence for the descent-intent clause ONLY. Never declares landing.
+// Losing continuity after leaving native landed state forfeits this exception.
+class GroundAbort
+{
+public:
+	bool update(uint64_t now, bool armed, bool landed, bool calm, const vehicle_status_s &v,
+		    const vehicle_local_position_s &p, const kty_flight_state_s &flight, const actuator_motors_s &m)
+	{
+		const bool ramp = v.nav_state == v.NAVIGATION_STATE_AUTO_TAKEOFF;
+		const bool hold = v.nav_state == v.NAVIGATION_STATE_AUTO_LOITER;
+
+		if (_arm != v.armed_time || !_last || _last > now || now - _last > 50000) {
+			*this = {};
+		}
+
+		const auto fresh = [&](uint64_t stamp, uint64_t published) {
+			return stamp > v.armed_time && stamp <= published && published <= now && now - stamp < 50000;
+		};
+
+		if (!armed || !v.armed_time || v.arming_state != v.ARMING_STATE_ARMED || v.takeoff_time || v.failsafe
+		    || v.nav_state_user_intention != v.nav_state || (!ramp && !hold)
+		    || !v.nav_state_timestamp || v.nav_state_timestamp > v.timestamp || v.timestamp > now
+		    || now - v.timestamp > 750000 || !calm || flight.airborne || flight.landing_idle
+		    || !fresh(flight.timestamp_sample, flight.timestamp) || !fresh(m.timestamp_sample, m.timestamp)
+		    || !fresh(p.timestamp_sample, p.timestamp) || m.reversible_flags
+		    || !p.xy_valid || !p.z_valid || !p.v_xy_valid || !p.v_z_valid
+		    || !(std::isfinite(p.z) && fabsf(p.vz) < .12f && hypotf(p.vx, p.vy) < .15f)
+		    || (p.dist_bottom_valid && !(p.dist_bottom >= 0.f && p.dist_bottom < .25f))) {
+			*this = {};
+			return false;
+		}
+
+		bool idle = true;
+		bool driven = true;
+
+		for (unsigned i = 0; i < 4; ++i) {
+			if (!(m.control[i] >= 0.f && m.control[i] <= 1.f)) {
+				*this = {};
+				return false;
+			}
+
+			idle &= m.control[i] <= 0.f;
+			driven &= m.control[i] > 0.f;
+		}
+
+		if (!_arm || (ramp && _entry != v.nav_state_timestamp)) {
+			*this = {};
+
+			if (!ramp || !landed) { return false; }
+
+			_arm = v.armed_time;
+			_entry = v.nav_state_timestamp;
+			_z = p.z;
+			_reset = p.z_reset_counter;
+		}
+
+		if (_reset != p.z_reset_counter || !(fabsf(p.z - _z) < .12f)) {
+			*this = {};
+			return false;
+		}
+
+		_last = now;
+
+		if (ramp) {
+			_driven |= driven && m.timestamp_sample > _entry;
+			return false;
+		}
+
+		if (!_driven || v.nav_state_timestamp <= _entry || (_hold && _hold != v.nav_state_timestamp)) {
+			*this = {};
+			return false;
+		}
+
+		_hold = v.nav_state_timestamp;
+
+		if (m.timestamp_sample <= _hold || flight.timestamp_sample <= _hold || p.timestamp_sample <= _hold) {
+			return false;
+		}
+
+		if (!idle) {
+			*this = {};
+			return false;
+		}
+
+		// Native ground_contact, maybe_landed and landed still have to mature.
+		return true;
+	}
+
+private:
+	uint64_t _arm{}, _last{}, _entry{}, _hold{};
+	float _z{};
+	uint8_t _reset{};
+	bool _driven{};
+};
+}
