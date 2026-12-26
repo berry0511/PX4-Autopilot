@@ -401,8 +401,13 @@ ControlAllocator::Run()
 		const matrix::Vector3f thrust{vehicle_thrust_setpoint.xyz};
 		const hrt_abstime sample = vehicle_torque_setpoint.timestamp_sample;
 
-		if (torque.isAllFinite() && thrust.isAllFinite()
-		    && (sample > _timestamp_sample || (!sample && torque.norm_squared() == 0.f && thrust.norm_squared() == 0.f))) {
+		bool clear = !sample;
+
+		for (int axis = 0; clear && axis < 3; ++axis) {
+			clear = fabsf(torque(axis)) <= 0.f && fabsf(thrust(axis)) <= 0.f;
+		}
+
+		if (torque.isAllFinite() && thrust.isAllFinite() && (sample > _timestamp_sample || clear)) {
 			_torque_sp = torque;
 			_thrust_sp = thrust;
 			_timestamp_sample = sample;
