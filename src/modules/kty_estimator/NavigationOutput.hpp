@@ -88,7 +88,7 @@ struct NavigationOutput {
 	int32_t map_device{};
 	uint64_t map_epoch{};
 	matrix::Vector2<double> translation{}, pending_translation{};
-	uint64_t pending_fix{};
+	uint64_t pending_fix{}, pending_start{};
 	float pending_accuracy{};
 
 	bool currentFix(uint64_t now, uint64_t sample) const
@@ -125,7 +125,7 @@ struct NavigationOutput {
 	}
 
 	bool alignHorizontal(uint64_t sample, const PvtInput::Local &origin, matrix::Vector3d &p,
-			     const matrix::Vector3d &v, bool align)
+			     const matrix::Vector3d &v, bool align, const NavigationErrors &nav)
 	{
 		auto fix = origin;
 		fix.lat0 = reference_lat_rad;
@@ -145,6 +145,16 @@ struct NavigationOutput {
 		// Compare two independent solutions in the same predicted frame
 		// before exposing a reset. Re-reading the same receipt never counts.
 		if (align) {
+			// MAX seeds velocity before applying its horizontal position
+			// correction. Do not freeze a translation during that transient.
+			const double gain = nav.gains.xy_s;
+			const double correcting = gain * .01 * hypot(nav.accumulated(0), nav.accumulated(1));
+
+			if (!(gain > 0. && correcting <= double(gps_speed_accuracy))) {
+				pending_start = pending_fix = 0;
+				return false;
+			}
+
 			if (pending_fix == gps->receipt) { return false; }
 
 			auto candidate = p;
@@ -156,7 +166,15 @@ struct NavigationOutput {
 			const double bound = double(pending_accuracy) + double(gps_eph) + double(gps_speed_accuracy) * span;
 			const double change = (offset - pending_translation).norm() * .01;
 
-			if (!pending_fix || gps->receipt < pending_fix || span > .25 || !(change <= bound)) {
+			if (!pending_fix || gps->receipt < pending_fix || !(change <= bound)) {
+				pending_start = gps->receipt;
+			}
+
+			// One XY correction time constant below the receiver's speed
+			// uncertainty. This never extends the age of a fix or the pair.
+			const double elapsed = double(gps->receipt - pending_start) * 1.e-6;
+
+			if (span > .25 || !(elapsed * gain >= 1.)) {
 				pending_translation = offset;
 				pending_accuracy = gps_eph;
 				pending_fix = gps->receipt;
@@ -167,7 +185,7 @@ struct NavigationOutput {
 			alignment_error = change;
 		}
 
-		pending_fix = 0;
+		pending_start = pending_fix = 0;
 		if (!translate(p, translation, point, speed, gps->delay, false)) { return false; }
 
 		const double dn = (point(1) - p(1)) * .01;
@@ -287,11 +305,11 @@ struct NavigationOutput {
 		auto p = state.position;
 		bool horizontal = referenced && usable && reference;
 
-		if (!horizontal || restart || changed_origin) { pending_fix = 0; }
+		if (!horizontal || restart || changed_origin) { pending_start = pending_fix = 0; }
 
 		if (horizontal && vehicle_enabled) {
 			const bool align = had_xy && (restart || changed_origin || !l.xy_valid);
-			horizontal = !(historical && align) && alignHorizontal(sample, nav.origin, p, state.velocity, align);
+			horizontal = !(historical && align) && alignHorizontal(sample, nav.origin, p, state.velocity, align, nav);
 		}
 
 		const bool vertical = nav.z.index >= 0 && (relative_height || nav.vertical_origin);
