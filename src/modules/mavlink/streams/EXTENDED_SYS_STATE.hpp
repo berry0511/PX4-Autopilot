@@ -99,7 +99,19 @@ private:
 			}
 		}
 
-		vehicle_land_detected_s land_detected;
+		vehicle_land_detected_s land_detected{};
+#if defined(CONFIG_MODULES_KTY_CONTROL)
+		// A previous takeoff in this arm epoch, or entering failsafe, does
+		// not establish lift. Require a current MAX observation as well.
+		_msg.landed_state = MAV_LANDED_STATE_UNDEFINED;
+		kty_flight_state_s state{};
+		const bool armed = status.arming_state == vehicle_status_s::ARMING_STATE_ARMED;
+		const bool received = armed && status.armed_time && _flight_sub.copy(&state);
+		const hrt_abstime now = hrt_absolute_time();
+		const bool current = received && state.timestamp_sample > status.armed_time
+				     && state.timestamp_sample <= state.timestamp && state.timestamp <= now
+				     && now - state.timestamp_sample <= 50000;
+#endif
 
 		if (_landed_sub.copy(&land_detected)) {
 			updated = true;
@@ -108,16 +120,11 @@ private:
 				_msg.landed_state = MAV_LANDED_STATE_ON_GROUND;
 
 #if defined(CONFIG_MODULES_KTY_CONTROL)
-			} else if (status.arming_state == vehicle_status_s::ARMING_STATE_ARMED
-				   && !status.takeoff_time && !status.failsafe) {
-				// A throttle ramp is not lift. Until Commander confirms takeoff,
-				// require positive current-epoch evidence even for "on ground".
-				kty_flight_state_s state{};
-				const hrt_abstime now = hrt_absolute_time();
-				const bool ground = status.armed_time && _flight_sub.copy(&state) && !state.airborne
-						    && state.timestamp_sample > status.armed_time && state.timestamp_sample <= state.timestamp
-						    && state.timestamp <= now && now - state.timestamp_sample <= 50000;
-				_msg.landed_state = ground ? MAV_LANDED_STATE_ON_GROUND : MAV_LANDED_STATE_UNDEFINED;
+			} else if (!current || !state.airborne || state.landing_idle
+				   || status.takeoff_time <= status.armed_time || status.takeoff_time > now) {
+				if (current && !state.airborne) {
+					_msg.landed_state = MAV_LANDED_STATE_ON_GROUND;
+				}
 
 #endif
 			} else {
