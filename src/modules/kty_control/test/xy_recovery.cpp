@@ -13,6 +13,7 @@ static void fly(int event)
 	Loop::Trace trace{};
 	Modes::Nav nav{};
 	nav.xy = nav.z = true;
+	nav.down_speed = .5;
 	sample.cosine = 1.;
 	double tilt{}, z{}, speed{}, drive{}, held{}, minimum{100.};
 	constexpr int hz = kty::Timing::observer_hz;

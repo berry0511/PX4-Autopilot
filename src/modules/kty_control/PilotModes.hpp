@@ -48,6 +48,7 @@ public:
 		bool xy{}, z{};
 		matrix::Vector2<double> disturbance{}; // ENU cm/s²
 		double motion_enu{}; // map rotation, not measured airframe rotation
+		double down_speed{}; // commanded NED m/s in LAND or DESCEND
 	};
 
 	void recapture(const Nav &nav)
@@ -66,7 +67,6 @@ public:
 
 		if (shift) {
 			_anchor_down += down;
-			_land.shiftGround(-100. * down);
 		} else {
 			_anchor_down = down;
 			_landing = false;
@@ -279,7 +279,7 @@ public:
 				_landing = false;
 			}
 			height.command = HeightControl::Command::Velocity;
-			height.goal = guidance == Guidance::Descend ? DirectLand::velocity(height.position - height.home) : 0.;
+			height.goal = guidance == Guidance::Descend ? -100. * nav.down_speed : 0.;
 
 		} else if (guidance != Guidance::Pilot) {
 			if (!xy) { return false; }
@@ -299,18 +299,17 @@ public:
 				if (due) { _landing = false; }
 				horizontal.command = HorizontalControl::Command::Lock;
 				height.command = HeightControl::Command::Velocity;
-				height.goal = guidance == Guidance::Land ? DirectLand::velocity(height.position - height.home) : 0.;
+				height.goal = guidance == Guidance::Land ? -100. * nav.down_speed : 0.;
 
 			} else if (guidance == Guidance::Land) {
-				if (!_landing && !_land.enter(_loop.airborne(), true, 0.)) { return false; }
+				if (!_landing && !_land.enter(_loop.airborne(), true)) { return false; }
 				_landing = true;
 				DirectLand::Input in{};
 				in.enabled = in.automatic = true;
 				in.xy_hold = !_relock_xy && previous_xy == HorizontalControl::Command::Position;
 				in.z_hold = previous_z == HeightControl::Command::Position;
 				in.xy = horizontal.position;
-				in.z = height.position;
-				in.home = height.home;
+				in.down_speed = nav.down_speed;
 				if (due && !_land.guide(in).apply(horizontal, height, t)) { return false; }
 
 			} else if (_guidance != Guidance::Takeoff && guidance == Guidance::Takeoff && !_loop.airborne()) {

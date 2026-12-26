@@ -17,7 +17,7 @@ public:
 	struct Input {
 		bool enabled{}, xy_hold{}, z_hold{}, airborne{}, automatic{};
 		matrix::Vector2<double> xy{};
-		double z{}, home{}, range{INFINITY};
+		double down_speed{}; // PX4 NED m/s
 	};
 
 	struct Decision {
@@ -47,32 +47,10 @@ public:
 		}
 	};
 
-	// ENU cm/s. MAX PC_maxAutoVelDn and PC_LandVel; bound the offline domain.
-	static double velocity(double h, float down = 350.f, float land = 50.f)
-	{
-		if (!std::isfinite(h) || !(down > 0 && down <= 400 && land > 0 && land <= 400)) {
-			return NAN;
-		}
-		const double cap = down < 100.f ? 100.f : down;
-		const double slow = land;
-
-		if (h > 1000. + 2. * cap) {
-			return -cap;
-		}
-
-		return h > 1000. ? -(slow + (h - 1000.) * (cap - slow) / cap / 2.) : -slow;
-	}
-
-	// Fresh mode session. NAV_LAND altitude in metres relative to home; NaN means absent.
-	bool enter(bool airborne, bool ready, double altitude_m = NAN)
+	bool enter(bool airborne, bool ready)
 	{
 		*this = {};
 		_active = ready && airborne;
-		_relative = altitude_m * 100.;
-
-		if (std::isfinite(altitude_m) && !std::isfinite(_relative)) {
-			_active = false;
-		}
 		return _active;
 	}
 
@@ -123,38 +101,23 @@ public:
 			d.result = Result::WaitPosition;
 			return d;
 		}
-		if (!in.xy.isAllFinite() || !std::isfinite(in.z) || !(in.range >= 0.)) {
+		if (!in.xy.isAllFinite() || !(in.down_speed > 0. && in.down_speed <= 4.)) {
 			_active = false;
 			return d;
 		}
 		if (!_descending) {
 			if (in.xy_hold && in.z_hold) {
-				_ground = std::isfinite(_relative) ? in.home + _relative : 1.e9;
-				if (!std::isfinite(_ground)) {
-					_active = false;
-					return d;
-				}
 				_target = in.xy;
 				_descending = true;
 			}
 			d.result = Result::Brake;
 			return d;
 		}
-		const double height = in.z - _ground;
-		if (!std::isfinite(height)) {
-			_active = false;
-			return d;
-		}
-		d.speed = velocity(fmin(in.range, height));
+		d.speed = -100. * in.down_speed;
 		d.target = _target;
 		d.yaw = in.automatic ? Yaw::Continue : Yaw::Lock;
 		d.result = Result::Descend;
 		return d;
-	}
-
-	void shiftGround(double up)
-	{
-		if (_descending && std::isfinite(_relative)) { _ground += up; }
 	}
 
 	bool descending() const { return _active && _descending; }
@@ -162,6 +125,5 @@ public:
 private:
 	bool _active{}, _descending{};
 	matrix::Vector2<double> _target{};
-	double _relative{}, _ground{};
 };
 } // namespace kty

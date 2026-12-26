@@ -25,7 +25,12 @@ selected mode, not a parallel cancellation request. On the ground either
 mode removes climb thrust and differential torque. In flight HOLD brakes
 without selecting descent. A new TAKEOFF transition can start a new ramp;
 reacquiring horizontal measurements is not a new request.
-In flight DirectLand brakes and commands descent.
+In flight DirectLand brakes, then tracks the unnudged PX4 FlightTaskAuto
+landing speed profile (MPC_LAND_ALT1/2/3, MPC_LAND_SPEED, MPC_LAND_CRWL,
+MPC_Z_VEL_MAX_DN). Only a valid bottom distance enables crawl. Otherwise
+the shared function uses height above home or the local vertical origin.
+DESCEND with vertical feedback uses MPC_LAND_SPEED; without a vertical
+reference it targets a downward acceleration, not a guaranteed speed.
 Failsafe modes and repeated takeoffs in one process are not qualified.
 
 Timing.hpp derives numerical steps, filters and control spacing from each build.

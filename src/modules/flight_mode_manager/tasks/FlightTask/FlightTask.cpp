@@ -1,4 +1,5 @@
 #include "FlightTask.hpp"
+#include "LandingSpeed.hpp"
 #include <mathlib/mathlib.h>
 #include <lib/geo/geo.h>
 
@@ -208,16 +209,8 @@ void FlightTask::_evaluateVehicleLocalPositionSetpoint()
 void FlightTask::_evaluateDistanceToGround()
 {
 	// Altitude above ground is local z-position or altitude above home or distance sensor altitude depending on what's available
-	if (PX4_ISFINITE(_dist_to_bottom)) {
-		_dist_to_ground = _dist_to_bottom;
-
-	} else if (_sub_home_position.get().valid_alt) {
-		_dist_to_ground = -(_position(2) - _sub_home_position.get().z);
-
-	} else {
-		_dist_to_ground = -_position(2);
-
-	}
+	_dist_to_ground = flight_task::distanceToGround(_dist_to_bottom, _position(2),
+			  _sub_home_position.get().valid_alt, _sub_home_position.get().z);
 }
 
 void FlightTask::_setDefaultConstraints()

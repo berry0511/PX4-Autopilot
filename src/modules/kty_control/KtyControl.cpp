@@ -1,5 +1,7 @@
 #include <lib/kty/Timing.hpp>
 #include "PilotModes.hpp"
+#include "../flight_mode_manager/tasks/FlightTask/LandingSpeed.hpp"
+#include <uORB/topics/home_position.h>
 #include "LandingIdle.hpp"
 #include "PowerSchedule.hpp"
 #include "HorizontalDisturbance.hpp"
@@ -547,6 +549,30 @@ private:
 		if (_params.update(&update) || !_checked) {
 			if (param_get(param_find("MIS_TAKEOFF_ALT"), &_height) != PX4_OK) { _height = NAN; }
 
+			// Reuse the existing PX4 parameters. Never install a partially
+			// updated or non-finite profile in flight.
+			float high{}, low{}, near_ground{}, speed{}, limit{}, crawl{};
+
+			if (param_get(param_find("MPC_LAND_ALT1"), &high) == PX4_OK
+			    && param_get(param_find("MPC_LAND_ALT2"), &low) == PX4_OK
+			    && param_get(param_find("MPC_LAND_ALT3"), &near_ground) == PX4_OK
+			    && param_get(param_find("MPC_LAND_SPEED"), &speed) == PX4_OK
+			    && param_get(param_find("MPC_Z_VEL_MAX_DN"), &limit) == PX4_OK
+			    && param_get(param_find("MPC_LAND_CRWL"), &crawl) == PX4_OK
+			    && high >= 0.f && high <= 122.f && low >= 0.f && low <= 122.f
+			    && near_ground >= 0.f && near_ground <= 122.f && limit >= .5f && limit <= 4.f
+			    && speed > 0.f && PX4_ISFINITE(speed) && crawl > 0.f && PX4_ISFINITE(crawl)) {
+				_land_high = math::max(high, low);
+				_land_low = low;
+				_land_near = near_ground;
+				_land_max = limit;
+				_land_speed = math::min(speed, limit);
+				_land_crawl = math::min(crawl, limit);
+
+			} else {
+				PX4_WARN("invalid PX4 landing parameters, retaining previous profile");
+			}
+
 			// One physical profile per startup. Do not discard valid allocation
 			// reports just because the stored next-boot profile changed.
 			if (!_checked) {
@@ -563,7 +589,7 @@ private:
 		}
 
 		// Layout changes follow the native allocator, not parameter delivery.
-		_configured = _native.refreshGeometry();
+		_configured = _native.refreshGeometry() && _land_max > 0.f;
 
 		// An arming-state callback can arrive without a new IMU sample.
 		// Never treat a duplicate wake as a missing control command.
@@ -1060,7 +1086,7 @@ private:
 		q.normalize();
 		const bool vertical = l.z_valid && l.v_z_valid && PX4_ISFINITE(l.z) && PX4_ISFINITE(l.vz)
 				      && PX4_ISFINITE(l.az);
-		const Modes::Nav nav{l.x, l.y, l.vx, l.vy, l.z, l.vz, l.az, l.xy_valid && l.v_xy_valid, vertical};
+		Modes::Nav nav{l.x, l.y, l.vx, l.vy, l.z, l.vz, l.az, l.xy_valid && l.v_xy_valid, vertical};
 
 		// Commander decides whether to descend. The current IMU tuple
 		// still advances the angle and rate loops during mode handover;
@@ -1085,6 +1111,19 @@ private:
 
 		if (_mode != Modes::Mode::Stabilized && !nav.z) { return 10; }
 		if (_mode == Modes::Mode::Position && !nav.xy) { return 11; }
+
+		if (_guidance == Guidance::Land || _guidance == Guidance::Descend) {
+			nav.down_speed = _land_speed;
+
+			if (v.nav_state == Status::NAVIGATION_STATE_AUTO_LAND) {
+				home_position_s home{};
+				const bool valid_home = _home.copy(&home) && home.valid_alt && PX4_ISFINITE(home.z);
+				const float bottom = l.dist_bottom_valid && PX4_ISFINITE(l.dist_bottom) ? l.dist_bottom : NAN;
+				const float height = flight_task::distanceToGround(bottom, l.z, valid_home, home.z);
+				nav.down_speed = flight_task::landingSpeed(height, bottom, _land_high, _land_low,
+						 _land_near, _land_speed, _land_max, _land_crawl);
+			}
+		}
 
 		Modes::Pilot pilot{};
 		if (_guidance == Guidance::Pilot && pilot_valid) {
@@ -1253,6 +1292,9 @@ private:
 	px4::atomic<unsigned> _sensor_peak{0}, _read_peak{0}, _compute_peak{0}, _batch_peak{0}, _skipped{0}, _air_skipped{0};
 	Guidance _guidance{};
 	float _height{};
+	float _land_high{}, _land_low{}, _land_near{};
+	float _land_speed{}, _land_max{}, _land_crawl{};
+	uORB::Subscription _home{ORB_ID(home_position)};
 	unsigned _first_failure{}, _failure_kind{};
 	uint64_t _arm_time{}, _failure_time{}, _failure_gyro{}, _failure_accel{};
 	uint32_t _failure_gdt{}, _failure_adt{};

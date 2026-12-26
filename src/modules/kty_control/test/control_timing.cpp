@@ -68,6 +68,7 @@ int main()
 	kty::PilotModes modes;
 	kty::PilotModes::Nav nav{};
 	nav.xy = nav.z = true;
+	nav.down_speed = .5;
 	Loop::Sample s{};
 	s.cosine = 1.;
 	s.time_us = 5000000;
