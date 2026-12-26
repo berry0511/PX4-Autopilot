@@ -1554,6 +1554,11 @@ Commander::handle_command(const vehicle_command_s &cmd)
 #if defined(CONFIG_MODULES_KTY_CONTROL)
 					const hrt_abstime now = hrt_absolute_time();
 
+					if (!kty_pwm_calibration_available(0)) {
+						answer_command(cmd, vehicle_command_ack_s::VEHICLE_CMD_RESULT_UNSUPPORTED);
+						return true;
+					}
+
 					if (_kty_stop_arm || _actuator_armed.kill || _actuator_armed.termination || _actuator_armed.lockdown
 					    || cmd.timestamp <= _actuator_armed.authorization_timestamp || cmd.timestamp > now
 					    || now - cmd.timestamp > 100_ms || (_safety.isButtonAvailable() && !_safety.isSafetyOff())) {

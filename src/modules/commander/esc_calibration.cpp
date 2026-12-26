@@ -54,6 +54,10 @@
 #include <uORB/topics/actuator_test.h>
 #if defined(CONFIG_MODULES_KTY_CONTROL)
 #include <uORB/topics/actuator_armed.h>
+#if defined(CONFIG_DRIVERS_PWM_OUT) && defined(CONFIG_ARCH_BOARD_MICOAIR_H743_V2)
+#include <board_config.h>
+#include <px4_arch/io_timer.h>
+#endif
 #endif
 #include <parameters/param.h>
 
@@ -74,6 +78,46 @@ bool check_battery_disconnected(orb_advert_t *mavlink_log_pub)
 		return true;
 	}
 }
+
+#if defined(CONFIG_MODULES_KTY_CONTROL)
+// Publishing actuator_test is not an acknowledgement from a PWM driver.
+// Check the live timer allocation, not just the configured protocol. An
+// optional compare-register readback is not proof of the physical waveform.
+bool kty_pwm_calibration_available(uint16_t expected)
+{
+#if defined(CONFIG_DRIVERS_PWM_OUT) && defined(CONFIG_ARCH_BOARD_MICOAIR_H743_V2)
+	unsigned motors = 0;
+
+	for (unsigned i = 0; i < DIRECT_PWM_OUTPUT_CHANNELS; ++i) {
+		char name[17];
+		snprintf(name, sizeof(name), "PWM_MAIN_FUNC%u", i + 1);
+		int32_t function = 0;
+
+		if (param_get(param_find(name), &function) != PX4_OK) { return false; }
+
+		if (function < actuator_test_s::FUNCTION_MOTOR1
+		    || function >= actuator_test_s::FUNCTION_MOTOR1 + actuator_test_s::MAX_NUM_MOTORS) { continue; }
+
+		const int motor = function - actuator_test_s::FUNCTION_MOTOR1;
+
+		const int mode = io_timer_get_channel_mode(i);
+
+		if ((mode != IOTimerChanMode_PWMOut && mode != IOTimerChanMode_OneShot)
+		    || (expected && up_pwm_servo_get(i) != expected)) {
+			return false;
+		}
+
+		motors |= 1u << motor;
+	}
+
+	// All four KTY motor functions must have a live PWM/OneShot output.
+	return motors == 0xf;
+#else
+	(void)expected;
+	return false;
+#endif
+}
+#endif
 
 static bool set_motor_actuators(uORB::Publication<actuator_test_s> &publisher, float value, bool release_control)
 {
@@ -141,6 +185,18 @@ int do_esc_calibration(orb_advert_t *mavlink_log_pub)
 	// 2 Set motors to high
 	bool output_ok = set_motor_actuators(actuator_test_pub, 1.f, false);
 
+#if defined(CONFIG_MODULES_KTY_CONTROL)
+	if (output_ok) {
+		// Allow the native 500 ms output ramp plus two 50 ms cycles.
+		const hrt_abstime deadline = hrt_absolute_time() + 600_ms;
+
+		do {
+			px4_usleep(5_ms);
+			output_ok = kty_pwm_calibration_available(2000);
+		} while (!output_ok && hrt_absolute_time() < deadline);
+	}
+
+#endif
 	if (output_ok) {
 		calibration_log_info(mavlink_log_pub, "[cal] Connect battery now");
 	}
@@ -187,6 +243,9 @@ int do_esc_calibration(orb_advert_t *mavlink_log_pub)
 	// 6 Wait for ESCs to measure low signal
 	if (output_ok && !calibration_failed) {
 		px4_usleep(5_s);
+#if defined(CONFIG_MODULES_KTY_CONTROL)
+		output_ok = kty_pwm_calibration_available(1000);
+#endif
 	}
 
 	// 7 release control
