@@ -797,7 +797,8 @@ transition_result_t Commander::disarm(arm_disarm_reason_t calling_reason, bool f
 		// Do not consume the preceding mode's provisional contact.
 		if (_vehicle_status.nav_state == vehicle_status_s::NAVIGATION_STATE_AUTO_LOITER
 		    && _kty_land_hold == _vehicle_status.nav_state_timestamp && _kty_land_hold > _vehicle_status.armed_time) {
-			landed = landed && _vehicle_land_detected.landed && _vehicle_land_detected.timestamp > _kty_land_hold
+			landed = landed && _vehicle_land_detected.landed && _kty_first_report
+				 && _vehicle_land_detected.timestamp > _kty_first_report
 				 && hrt_elapsed_time(&_vehicle_land_detected.timestamp) < 100_ms;
 		}
 #endif
@@ -2297,6 +2298,11 @@ void Commander::run()
 			_vehicle_status.accepts_offboard_setpoints = _mode_management.currentModeAcceptsOffboardSetpoints(_vehicle_status.nav_state);
 			_vehicle_status.timestamp = hrt_absolute_time();
 			_vehicle_status_pub.publish(_vehicle_status);
+#if defined(CONFIG_MODULES_KTY_CONTROL)
+			if (_kty_land_hold && !_kty_hold_published) {
+				_kty_hold_published = hrt_absolute_time();
+			}
+#endif
 
 			_failure_detector.publishStatus(_health_and_arming_checks.getEscArmStatus(), _health_and_arming_checks.getMotorFailureMask());
 		}
@@ -2462,6 +2468,14 @@ void Commander::landDetectorUpdate()
 	if (_vehicle_land_detected_sub.updated()) {
 		const bool was_landed = _vehicle_land_detected.landed;
 		_vehicle_land_detected_sub.copy(&_vehicle_land_detected);
+
+#if defined(CONFIG_MODULES_KTY_CONTROL)
+		// One detector run may already be in progress at mode publication.
+		// A second distinct report cannot come from that same invocation.
+		if (_kty_hold_published && !_kty_first_report && _vehicle_land_detected.timestamp > _kty_hold_published) {
+			_kty_first_report = _vehicle_land_detected.timestamp;
+		}
+#endif
 
 		// Only take actions if armed
 		if (isArmed()) {
@@ -2980,6 +2994,7 @@ bool Commander::handleModeIntentionAndFailsafe()
 #if defined(CONFIG_MODULES_KTY_CONTROL)
 		const auto request = _user_mode_intention.holdRequest();
 		const auto transition = _vehicle_status.nav_state_timestamp;
+		_kty_hold_published = _kty_first_report = 0;
 		_kty_land_hold = prev_nav_state == vehicle_status_s::NAVIGATION_STATE_AUTO_LAND
 				 && _vehicle_status.nav_state == vehicle_status_s::NAVIGATION_STATE_AUTO_LOITER ? transition : 0;
 

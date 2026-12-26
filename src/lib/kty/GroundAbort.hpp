@@ -97,6 +97,10 @@ public:
 		_last = now;
 
 		if (ramp) {
+			// The transition publication may lead the next vehicle_status.
+			if (proof.armed_time == _arm && proof.previous_timestamp == _entry && proof.timestamp > _entry
+			    && m.timestamp_sample > proof.timestamp && !idle) { return reject(); }
+
 			_driven |= driven && m.timestamp_sample > _entry;
 			return false;
 		}
@@ -144,11 +148,11 @@ struct HoldContact {
 	uint8_t xy{}, z{}, vxy{}, vz{};
 	uint64_t initial_target{};
 	float range{};
-	bool ranging{};
+	bool ranging{}, started{};
 
 	bool update(uint64_t now, const vehicle_status_s &v, const vehicle_local_position_s &p,
 		    const kty_flight_state_s &flight, const kty_hold_transition_s &proof,
-		    bool stable, bool provisional, bool descending, bool neutral, uint64_t thrust, uint64_t target)
+		    bool stable, bool provisional, bool descending, bool neutral, uint64_t thrust, uint64_t target, bool maintaining = false)
 	{
 		const auto reject = [&]() { *this = {}; return false; };
 		const bool land = v.nav_state == v.NAVIGATION_STATE_AUTO_LAND;
@@ -157,7 +161,7 @@ struct HoldContact {
 		if (!stable || !v.armed_time || v.arming_state != v.ARMING_STATE_ARMED || v.failsafe
 		    || v.nav_state_user_intention != v.nav_state || v.takeoff_time <= v.armed_time || v.takeoff_time >= entry
 		    || entry > v.timestamp || v.timestamp > now || now - v.timestamp > 750000
-		    || !flight.airborne || flight.landing_idle
+		    || (!maintaining && (!flight.airborne || flight.landing_idle))
 		    || flight.timestamp_sample <= v.takeoff_time || flight.timestamp_sample > flight.timestamp
 		    || flight.timestamp > now || now - flight.timestamp_sample >= 50000
 		    || p.timestamp_sample > p.timestamp || p.timestamp > now || now - p.timestamp_sample >= 50000
@@ -178,7 +182,7 @@ struct HoldContact {
 		}
 
 		if (v.nav_state != v.NAVIGATION_STATE_AUTO_LOITER || v.armed_time != arm || lift != v.takeoff_time
-		    || !last || last > now || now - last >= 50000 || entry <= approach || now - entry >= 3000000
+		    || !last || last > now || now - last >= 50000 || entry <= approach || (!maintaining && now - entry >= 3000000)
 		    || proof.timestamp != entry || proof.previous_timestamp != approach || proof.armed_time != arm
 		    || (hold && hold != entry) || reference != p.ref_timestamp || xy != p.xy_reset_counter || z != p.z_reset_counter
 		    || vxy != p.vxy_reset_counter || vz != p.vz_reset_counter) {
@@ -206,16 +210,26 @@ struct HoldContact {
 			initial_target = target;
 		}
 
+		if (maintaining && (!started || hold != entry)) { return reject(); }
+
 		if (initial_target && target != initial_target) { return reject(); }
 
-		if (!initial_target || !neutral || thrust <= entry || p.timestamp_sample <= entry || flight.timestamp_sample <= entry) {
-			if (initial_target && !neutral && now - entry >= 20000) { return reject(); }
-			if (now - entry >= 100000) { return reject(); }
+		if (!initial_target || (!neutral && !(maintaining && flight.landing_idle)) || thrust <= entry || p.timestamp_sample <= entry || flight.timestamp_sample <= entry) {
+			// A first neutral intent may be published at the mode edge.
+			// Wait for its next heartbeat; never count the wait as contact.
+			if (started || now - entry >= 100000) { return reject(); }
 
 			return false;
 		}
 
-		return fabsf(p.vz) < .12f;
+		if (fabsf(p.vz) >= .12f) {
+			if (started) { return reject(); }
+
+			return false;
+		}
+
+		started = true;
+		return true;
 	}
 };
 }

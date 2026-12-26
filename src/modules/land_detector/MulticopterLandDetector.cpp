@@ -319,16 +319,24 @@ bool MulticopterLandDetector::_get_ground_contact_state()
 			}
 		}
 
+		const bool maintaining = _hold_contact.hold && _hold_contact.hold == _vehicle_status.nav_state_timestamp
+					 && _landed_hysteresis.get_state();
 		const bool recheck = _hold_contact.update(time_now_us, _vehicle_status, _vehicle_local_position, _flight,
 				     provenance, _armed && _armed_time == _vehicle_status.armed_time && calm && ground_contact
-				     && !_vertical_movement && !_horizontal_movement && !_landed_hysteresis.get_state(),
+				     && !_vertical_movement && !_horizontal_movement && current_position
+				     && kty::liveThrust(time_now_us, _armed_time, _thrust_sample, _vehicle_thrust_setpoint_last_update,
+						-_vehicle_thrust_setpoint_throttle),
 				     _ground_contact_hysteresis.get_state() && _maybe_landed_hysteresis.get_state(),
 				     _in_descend, _neutral_hold && _intent_time > _vehicle_status.nav_state_timestamp
-				     && _intent_time <= time_now_us && time_now_us - _intent_time < 100_ms, _thrust_sample, target);
+				     && _intent_time <= time_now_us && time_now_us - _intent_time < 100_ms, _thrust_sample, target, maintaining);
 
 		// On KTY, keep checking through the provisional stage. A withdrawn
 		// descent cannot finish a landing just because maybe_landed was set.
-		if (!_landed_hysteresis.get_state()) {
+		if (maintaining) {
+			// Do not apply the relaxed landed velocity threshold to a bounce.
+			ground_contact &= recheck;
+
+		} else if (!_landed_hysteresis.get_state()) {
 			ground_contact &= _in_descend || aborted || recheck;
 		}
 #else
@@ -340,6 +348,7 @@ bool MulticopterLandDetector::_get_ground_contact_state()
 	} else {
 		_in_descend = false;
 #if defined(CONFIG_MODULES_KTY_CONTROL)
+		if (_hold_contact.hold) { ground_contact = false; }
 		_hold_contact = {};
 #endif
 	}

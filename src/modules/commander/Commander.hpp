@@ -328,6 +328,8 @@ private:
 	void checkKtyMotorSafety();
 	uORB::Publication<kty_hold_transition_s> _kty_hold_pub{ORB_ID(kty_hold_transition)};
 	hrt_abstime _kty_land_hold{};
+	hrt_abstime _kty_hold_published{};
+	hrt_abstime _kty_first_report{};
 	hrt_abstime _kty_progress{};
 	hrt_abstime _kty_live{};
 	uORB::Subscription _kty_motors_sub{ORB_ID(actuator_motors)};
