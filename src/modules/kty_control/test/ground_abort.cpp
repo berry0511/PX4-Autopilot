@@ -5,7 +5,7 @@
 
 int main()
 {
-	for (unsigned fault = 0; fault < 45; ++fault) {
+	for (unsigned fault = 0; fault < 46; ++fault) {
 		kty::GroundAbort guard{};
 		vehicle_status_s v{};
 		vehicle_local_position_s l{};
@@ -43,6 +43,7 @@ int main()
 				flight.airborne = false;
 				l.x = l.y = 0.f;
 			}
+			if (i == 29 && fault == 45) { v.nav_state_timestamp = 0; }
 			if (i == 29 || i == 30) {
 				switch (fault) {
 				case 2: flight.airborne = true; break;
@@ -106,5 +107,5 @@ int main()
 			}
 		}
 	}
-	printf("PASS %u Hz: ramp withdrawal and 44 exclusions, 8 new attempts\n", unsigned(kty::Timing::control_hz));
+	printf("PASS %u Hz: ramp withdrawal and 45 exclusions, 9 new attempts\n", unsigned(kty::Timing::control_hz));
 }

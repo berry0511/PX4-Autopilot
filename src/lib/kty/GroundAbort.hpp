@@ -21,13 +21,8 @@ public:
 		const bool ramp = v.nav_state == v.NAVIGATION_STATE_AUTO_TAKEOFF;
 		const bool hold = v.nav_state == v.NAVIGATION_STATE_AUTO_LOITER;
 
-		// A failed powered attempt cannot establish a second reference,
-		// even while native landed is still true during spool-up.
-		if (ramp && v.nav_state_timestamp <= _retired) { return false; }
-
 		if (_arm != v.armed_time || !_last || _last > now || now - _last > 50000) {
 			invalidate();
-			if (ramp && v.nav_state_timestamp <= _retired) { return false; }
 		}
 
 		const auto fresh = [&](uint64_t stamp, uint64_t published) {
@@ -47,7 +42,10 @@ public:
 			return false;
 		};
 
-		if (!armed || !v.armed_time || v.arming_state != v.ARMING_STATE_ARMED || v.takeoff_time || v.failsafe
+		// Rejecting stale or retired epochs must also invalidate any live
+		// evidence: never bridge a malformed sample into the next HOLD.
+		if ((ramp && v.nav_state_timestamp <= _retired)
+		    || !armed || !v.armed_time || v.arming_state != v.ARMING_STATE_ARMED || v.takeoff_time || v.failsafe
 		    || v.nav_state_user_intention != v.nav_state || (!ramp && !hold)
 		    || !v.nav_state_timestamp || v.nav_state_timestamp > v.timestamp || v.timestamp > now
 		    || now - v.timestamp > 750000 || !calm || flight.airborne || flight.landing_idle
