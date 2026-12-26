@@ -24,6 +24,8 @@ int main()
 		nav.down_speed = .7;
 		nav.takeoff_down = -9.;
 		bool descending = false;
+		bool recaptured = false;
+		bool resumed = false;
 		bool checked = false;
 
 		for (unsigned i = 0; i < 10 * T::observer_hz; ++i) {
@@ -45,6 +47,7 @@ int main()
 				if (scenario == 0 || scenario == 3) { guidance = G::Hold; }
 				if (scenario == 4) {
 					nav.east = 3.;
+					nav.vd = sec == 5 ? -1. : 0.;
 					guidance = G::Land;
 				}
 			}
@@ -56,6 +59,16 @@ int main()
 			assert(modes.airborne());
 			if (sec == 3 && trace.height.mode == Z::Velocity) { descending = true; }
 			if (sec == 4) { assert(trace.height.mode == Z::Position); }
+
+			if (scenario == 4 && sec >= 5) {
+				// An earlier TAKEOFF position target is not a completed LAND brake.
+				if (sec == 5) { assert(trace.height.mode == Z::Lock); }
+				if (trace.height.mode == Z::Position) { recaptured = true; }
+				if (trace.height.mode == Z::Velocity) {
+					assert(recaptured);
+					resumed = true;
+				}
+			}
 
 			if (sec == 5 && !checked) {
 				// Explicit cancel must brake; only natural completion keeps the goal.
@@ -69,6 +82,7 @@ int main()
 		}
 
 		assert(checked);
+		if (scenario == 4) { assert(resumed); }
 		if (scenario < 3) {
 			printf("cancel settled reference %.3f cm\n", trace.height.trajectory.value);
 			failures += fabs(trace.height.trajectory.value - 200.) > 1.;

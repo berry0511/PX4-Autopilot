@@ -354,8 +354,10 @@ public:
 				_landing = true;
 				DirectLand::Input in{};
 				in.enabled = in.automatic = true;
-				in.xy_hold = !_relock_xy && previous_xy == HorizontalControl::Command::Position;
-				in.z_hold = previous_z == HeightControl::Command::Position;
+				// Only a completed LAND update can report that braking
+				// settled. TAKEOFF may still be tracking a position in climb.
+				in.xy_hold = _guidance == Guidance::Land && !_relock_xy && previous_xy == HorizontalControl::Command::Position;
+				in.z_hold = _guidance == Guidance::Land && previous_z == HeightControl::Command::Position;
 				in.xy = horizontal.position;
 				in.down_speed = nav.down_speed;
 				if (due && !_land.guide(in).apply(horizontal, height, t)) { return false; }
