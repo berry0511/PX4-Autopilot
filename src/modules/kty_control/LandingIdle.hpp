@@ -14,7 +14,15 @@ namespace kty
 struct LandingIdle {
 	uint64_t epoch{}, airborne_stamp{}, last{}, since{}, captured_at{};
 	uint8_t mode{}, receiver{}, channels{};
-	uint64_t receiver_since{}, blind_flight{};
+	uint64_t receiver_since{}, blind_flight{}, blind_entry{};
+
+	// Committed in-air descent and observed native landing are independent.
+	// A slow land report must never act as a control heartbeat.
+	bool continuing(uint64_t arm, uint64_t lift, uint64_t entry, uint64_t sent) const
+	{
+		return arm && entry >= arm && entry == blind_entry && lift > arm && lift <= sent && !active(arm);
+	}
+
 
 	// rc_channels can update before rc_update accepts the new receiver.
 	// A matching old low stick is not evidence of post-change authority.

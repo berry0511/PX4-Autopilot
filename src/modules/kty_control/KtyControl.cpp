@@ -290,7 +290,7 @@ private:
 		_hole_pending = false;
 		_resume_sample = 0;
 		_resume_retried = false;
-		_landing.blind_flight = 0;
+		_landing.blind_entry = _landing.blind_flight = 0;
 		_driving = false;
 		_ramp_sequence = false;
 		_skipped_once = false;
@@ -390,10 +390,12 @@ private:
 			vehicle_land_detected_s report{};
 			return !_queued && _land.copy(&report)
 			       && candidate.blindTouchdown(sample, _arm_time, v.takeoff_time, v.nav_state_timestamp,
-						report, _trace.flight.airborne, _trace.throttle, matrix::Vector3f(_h.rate_frd).norm());
+						report, _trace.flight.airborne || candidate.continuing(_arm_time,
+								v.takeoff_time, v.nav_state_timestamp, _sent),
+						_trace.throttle, matrix::Vector3f(_h.rate_frd).norm());
 		}
 
-		if (v.nav_state != Status::NAVIGATION_STATE_DESCEND) { candidate.blind_flight = 0; }
+		if (v.nav_state != Status::NAVIGATION_STATE_DESCEND) { candidate.blind_entry = candidate.blind_flight = 0; }
 		const bool route_land = v.nav_state == Status::NAVIGATION_STATE_AUTO_RTL && _guidance == Guidance::RouteLand;
 
 		if (!v.takeoff_time || v.takeoff_time <= _arm_time || (!selected && !route_land)) {
@@ -533,6 +535,13 @@ private:
 			return;
 		}
 
+		// Only a successful, live in-air allocation can continue this
+		// DESCEND. No landing authority comes from this timestamp.
+		if (!idle && _guidance == Guidance::InertialDescend && _modes.continuingDescent()
+		    && v.nav_state == Status::NAVIGATION_STATE_DESCEND) {
+			_landing.blind_entry = v.nav_state_timestamp;
+		}
+
 		_hole_pending = false;
 		_resume_sample = 0;
 		_resume_retried = false;
@@ -568,7 +577,7 @@ private:
 	void clear()
 	{
 		_wind.reset();
-		_landing.blind_flight = 0;
+		_landing.blind_entry = _landing.blind_flight = 0;
 		_ramp_sequence = false;
 		_trace.reset();
 		for (auto &axis : _growth) { axis = {}; }
@@ -1307,9 +1316,8 @@ private:
 		// withdrawal while native landing is still being evaluated.
 		const bool descent = v.nav_state == Status::NAVIGATION_STATE_DESCEND;
 		const bool continuing = descent && _driving && _active && _sent_nav == v.nav_state
-					&& _modes.continuingDescent() && v.nav_state_timestamp <= _sent
-					&& v.takeoff_time > _arm_time && v.takeoff_time <= _sent
-					&& _landing.blind_flight > v.nav_state_timestamp && _landing.blind_flight <= _sent;
+					&& _modes.continuingDescent()
+					&& _landing.continuing(_arm_time, v.takeoff_time, v.nav_state_timestamp, _sent);
 		const bool flying = _running && _modes.airborne();
 		const bool pilot_valid = !automatic && have_input && m.timestamp_sample && m.timestamp_sample <= now;
 
