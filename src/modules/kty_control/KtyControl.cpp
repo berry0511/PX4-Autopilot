@@ -553,8 +553,6 @@ private:
 		parameter_update_s update{};
 
 		if (_params.update(&update) || !_checked) {
-			if (param_get(param_find("MIS_TAKEOFF_ALT"), &_height) != PX4_OK) { _height = NAN; }
-
 			// Reuse the existing PX4 parameters. Never install a partially
 			// updated or non-finite profile in flight.
 			float high{}, low{}, near_ground{}, speed{}, limit{}, crawl{};
@@ -972,21 +970,45 @@ private:
 		_radius = radius;
 	}
 
-	bool routeTarget(const Status &v, const vehicle_local_position_s &l, uint64_t now, Modes::Nav &nav)
+	bool currentTarget(const Status &v, uint64_t now)
 	{
 		// A triplet is an event, not a heartbeat. Use the independent
 		// navigator_status for progress and the entry time for ownership.
 		_navigator.update(&_navigator_status);
 		_setpoints.update(&_triplet);
 		const auto &sp = _triplet.current;
+		return v.nav_state_timestamp && _arm_time && v.nav_state_timestamp <= now
+		       && _navigator_status.nav_state == v.nav_state && _navigator_status.timestamp >= v.nav_state_timestamp
+		       && _navigator_status.timestamp <= now && now - _navigator_status.timestamp <= 1500000
+		       && _navigator_status.failure == navigator_status_s::FAILURE_NONE
+		       && _triplet.timestamp >= v.nav_state_timestamp && _triplet.timestamp <= now
+		       && sp.valid && sp.timestamp >= v.nav_state_timestamp && sp.timestamp >= _arm_time
+		       && sp.timestamp <= _triplet.timestamp;
+	}
+
+	bool takeoffTarget(const Status &v, const vehicle_local_position_s &l, uint64_t now)
+	{
+		// Only Navigator resolves AMSL vs MIS_TAKEOFF_ALT. The MAX
+		// ground ramp consumes a positive height above the current pad.
+		if (!currentTarget(v, now) || _triplet.current.type != position_setpoint_s::SETPOINT_TYPE_TAKEOFF
+		    || !l.z_global || !l.z_valid) { return false; }
+
+		const float height = _triplet.current.alt - (l.ref_alt - l.z);
+
+		if (!PX4_ISFINITE(height) || height < .1f) { return false; }
+
+		_height = height;
+		return true;
+	}
+
+	bool routeTarget(const Status &v, const vehicle_local_position_s &l, uint64_t now, Modes::Nav &nav)
+	{
+		if (!currentTarget(v, now)) { return false; }
+
+		const auto &sp = _triplet.current;
 		const bool land = sp.type == position_setpoint_s::SETPOINT_TYPE_LAND;
 
-		if (!v.nav_state_timestamp || v.nav_state_timestamp < _arm_time
-		    || _navigator_status.nav_state != v.nav_state || _navigator_status.timestamp < v.nav_state_timestamp
-		    || _navigator_status.timestamp > now || now - _navigator_status.timestamp > 1500000
-		    || _navigator_status.failure != navigator_status_s::FAILURE_NONE
-		    || _triplet.timestamp < v.nav_state_timestamp || _triplet.timestamp > now
-		    || !sp.valid || sp.timestamp < v.nav_state_timestamp || sp.timestamp > _triplet.timestamp
+		if ((v.nav_state != Status::NAVIGATION_STATE_AUTO_RTL && sp.type != position_setpoint_s::SETPOINT_TYPE_LOITER)
 		    || !(land || sp.type == position_setpoint_s::SETPOINT_TYPE_POSITION || sp.type == position_setpoint_s::SETPOINT_TYPE_LOITER)
 		    || !(fabs(sp.lat) < 90. && fabs(sp.lon) <= 180. && fabs(l.ref_lat) < 90. && fabs(l.ref_lon) <= 180.)
 		    || !l.xy_global || !l.ref_timestamp || _cruise <= 0.f
@@ -1097,7 +1119,6 @@ private:
 		switch (v.nav_state) {
 		case Status::NAVIGATION_STATE_AUTO_TAKEOFF:
 			_takeoff_entry = v.nav_state_timestamp;
-			if (!PX4_ISFINITE(_height) || _height <= 0.f) { return 5; }
 			_mode = Modes::Mode::Position;
 			_guidance = Guidance::Takeoff;
 			break;
@@ -1238,7 +1259,15 @@ private:
 		if (_mode != Modes::Mode::Stabilized && !nav.z) { return 10; }
 		if (_mode == Modes::Mode::Position && !nav.xy) { return 11; }
 
-		if (flying && v.nav_state == Status::NAVIGATION_STATE_AUTO_RTL && _mode == Modes::Mode::Position
+		if (_guidance == Guidance::Takeoff && (!flying || _landing.active(_arm_time))
+		    && !takeoffTarget(v, l, now)) {
+			_guidance = Guidance::Hold;
+		}
+
+		const bool route_mode = v.nav_state == Status::NAVIGATION_STATE_AUTO_RTL
+					|| v.nav_state == Status::NAVIGATION_STATE_AUTO_LOITER;
+
+		if (flying && route_mode && _mode == Modes::Mode::Position
 		    && !_landing.active(_arm_time) && routeTarget(v, l, now, nav)) {
 			_guidance = _triplet.current.type == position_setpoint_s::SETPOINT_TYPE_LAND ?
 				    Guidance::RouteLand : Guidance::Route;
