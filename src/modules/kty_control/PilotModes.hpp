@@ -51,6 +51,7 @@ public:
 		matrix::Vector3f target{}, target_velocity{}, target_acceleration{}; // Navigator path, NED SI
 		float target_yaw{NAN};
 		double down_speed{}; // commanded NED m/s in LAND or DESCEND
+		bool velocity_only{};
 	};
 
 	void recapture(const Nav &nav)
@@ -106,7 +107,7 @@ public:
 
 	void resumeAirborne(double published) { _loop.resumeAirborne(published); _allocation_down = NAN; }
 
-	void clear() { _started = _relock_xy = _takeoff_interrupted = false; _guidance = Guidance::Pilot; _landing = false; _allocation_down = NAN; }
+	void clear() { _velocity_only = _started = _relock_xy = _takeoff_interrupted = false; _guidance = Guidance::Pilot; _landing = false; _allocation_down = NAN; }
 
 #ifdef KTY_PX4_ALLOCATION
 	void resolveLandingIdle(QuadRateLoop::Command &trace)
@@ -142,7 +143,12 @@ public:
 		const bool xy = mode == Mode::Position;
 		trace.reset();
 
-		if ((z && !nav.z) || (xy && (!nav.xy || !std::isfinite(nav.ve) || !std::isfinite(nav.vn)))
+		if (nav.velocity_only && (nav.z || mode != Mode::Altitude || s.stopped || !_loop.airborne()
+					  || (guidance != Guidance::Descend && guidance != Guidance::VerticalHold))) {
+			return false;
+		}
+
+		if ((z && !nav.z && !nav.velocity_only) || (xy && (!nav.xy || !std::isfinite(nav.ve) || !std::isfinite(nav.vn)))
 		    || mode > Mode::Position ||
 		    !(fabs(pilot.roll) <= 1. && fabs(pilot.pitch) <= 1. && fabs(pilot.yaw) <= 1. && fabs(pilot.throttle) <= 1.)) {
 			clear();
@@ -171,13 +177,20 @@ public:
 				_landing = false;
 				_relock_xy = true;
 			}
-			_loop.assist(z, xy, -100. * nav.down, -100. * nav.vd,
+			// On velocity-only entry from inertial descent, the tracker
+			// integrates relative displacement, not a measured height.
+			_loop.assist(z, xy, nav.velocity_only ? 0. : -100. * nav.down, -100. * nav.vd,
 				     {100. * nav.ve, 100. * nav.vn});
 			if (_mode == Mode::Stabilized || !z) {
 				_anchor_down = nav.down;
 				_moving = false;
 			}
 		}
+		if (_velocity_only && z && nav.z) {
+			resetVertical(nav.down, nav.vd, false);
+		}
+
+		_velocity_only = nav.velocity_only;
 		_mode = mode;
 		if (!_loop.airborne() && (s.stopped || s.idle)) {
 			_anchor_down = nav.down;
@@ -201,7 +214,8 @@ public:
 
 		} else {
 			// Both assisted modes own Z through HeightControl, never direct throttle.
-			height.position = -100. * nav.down;
+			height.velocity_only = nav.velocity_only;
+			height.position = nav.velocity_only ? NAN : -100. * nav.down;
 			height.velocity = -100. * nav.vd;
 			height.acceleration = -100. * nav.ad;
 			height.home = height.goal = -100. * _anchor_down;
@@ -402,7 +416,7 @@ public:
 
 private:
 	Guidance _guidance{Guidance::Pilot};
-	bool _landing{}, _takeoff_interrupted{};
+	bool _landing{}, _takeoff_interrupted{}, _velocity_only{};
 	double _yaw_goal{};
 	DirectLand _land{};
 	float _allocation_down{NAN};

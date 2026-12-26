@@ -17,13 +17,15 @@ public:
 		double goal{}, home{}, minimum{}, idle{}, climb_limit{450.};
 		double feed_velocity{}, feed_acceleration{}; // ENU cm/s and cm/s²
 		Command command{Command::Position};
+		bool velocity_only{};
 
 		bool valid() const
 		{
 			return command <= Command::Continue && (command != Command::Takeoff || goal >= 10.)
-			       && std::isfinite(position) && std::isfinite(velocity) && std::isfinite(acceleration)
+			       && (velocity_only ? command == Command::Velocity : (std::isfinite(position) && std::isfinite(home)))
+			       && std::isfinite(velocity) && std::isfinite(acceleration)
 			       && std::isfinite(feed_velocity) && std::isfinite(feed_acceleration)
-			       && std::isfinite(goal) && std::isfinite(home)
+			       && std::isfinite(goal)
 			       && minimum >= 0. && minimum <= idle && idle <= 100.
 			       && climb_limit > 0. && climb_limit <= 500.;
 		}
@@ -64,7 +66,7 @@ public:
 			return false;
 		}
 
-		if (!_seeded && airborne) {
+		if ((!_seeded && airborne) || (in.velocity_only && !airborne)) {
 			return false;
 		}
 
@@ -152,7 +154,7 @@ public:
 			return true;
 		}
 
-		const double climb = in.position - in.home < 100. ? 50. : in.climb_limit;
+		const double climb = takeoff && in.position - in.home < 100. ? 50. : in.climb_limit;
 		const double e = _goal - _ref.value;
 		const double speed = velocity || va ? fmax(-400., fmin(500., _speed)) : 0.;
 		const double cap = pva ? (e > 0. ? 500. : 400.) : (e > 0. ? 150. : 120.);
@@ -201,7 +203,7 @@ public:
 			return true;
 		}
 
-		const double dz = _ref.value - in.position;
+		const double dz = track3 ? 0. : _ref.value - in.position;
 		const auto pos = track3 ? AngleTracker::Jet{} : AngleTracker::response(1., dz > 0. ? 500. : 350.,
 							{dz, _ref.first - in.velocity, _ref.second - eso.acceleration, 0.});
 		out.velocity = pos.value + _ref.first;

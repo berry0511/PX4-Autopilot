@@ -1245,9 +1245,12 @@ private:
 		if (!q.isAllFinite() || fabs(q.norm_squared() - 1.) > .001) { return 6; }
 
 		q.normalize();
-		const bool vertical = l.z_valid && l.v_z_valid && PX4_ISFINITE(l.z) && PX4_ISFINITE(l.vz)
-				      && PX4_ISFINITE(l.az);
-		Modes::Nav nav{l.x, l.y, l.vx, l.vy, l.z, l.vz, l.az, l.xy_valid && l.v_xy_valid, vertical};
+		// The first velocity difference after a reset is undefined. The
+		// vertical IMU projection belongs to this same paired observation.
+		const float down_accel = PX4_ISFINITE(l.az) ? l.az : -_h.up_acceleration;
+		const bool velocity = l.v_z_valid && PX4_ISFINITE(l.vz) && PX4_ISFINITE(down_accel);
+		const bool vertical = velocity && l.z_valid && PX4_ISFINITE(l.z);
+		Modes::Nav nav{l.x, l.y, l.vx, l.vy, l.z, l.vz, down_accel, l.xy_valid && l.v_xy_valid, vertical};
 
 		// Commander decides whether to descend. The current IMU tuple
 		// still advances the angle and rate loops during mode handover;
@@ -1256,9 +1259,19 @@ private:
 		const bool pilot_valid = !automatic && have_input && m.timestamp_sample && m.timestamp_sample <= now;
 
 		if (flying && !nav.z && (_mode != Modes::Mode::Stabilized || !pilot_valid)) {
-			_mode = Modes::Mode::Stabilized;
-			_guidance = v.nav_state == Status::NAVIGATION_STATE_DESCEND
-				    ? Guidance::InertialDescend : Guidance::Level;
+			const bool descend = v.nav_state == Status::NAVIGATION_STATE_DESCEND;
+
+			if (velocity) {
+				// Use MAX track3 without any position feedback. Only the
+				// DESCEND decision requests downward velocity.
+				nav.velocity_only = true;
+				_mode = Modes::Mode::Altitude;
+				_guidance = descend ? Guidance::Descend : Guidance::VerticalHold;
+
+			} else {
+				_mode = Modes::Mode::Stabilized;
+				_guidance = descend ? Guidance::InertialDescend : Guidance::Level;
+			}
 
 		} else if (!automatic && !pilot_valid) {
 			if (flying && nav.z) {
@@ -1270,7 +1283,7 @@ private:
 			}
 		}
 
-		if (_mode != Modes::Mode::Stabilized && !nav.z) { return 10; }
+		if (_mode != Modes::Mode::Stabilized && !nav.z && !nav.velocity_only) { return 10; }
 		if (_mode == Modes::Mode::Position && !nav.xy) { return 11; }
 
 		if (_guidance == Guidance::Takeoff && (!flying || _landing.active(_arm_time))
@@ -1405,7 +1418,7 @@ private:
 		vehicle_land_detected_s land{};
 		s.measurement = _h.imu.timestamp_sample;
 		s.accel_end = _h.accel_end;
-		s.free_flight = _guidance != Guidance::Level && _guidance != Guidance::InertialDescend
+		s.free_flight = !nav.velocity_only && _guidance != Guidance::Level && _guidance != Guidance::InertialDescend
 				&& !_landing.active(_arm_time) && !_queued && !_h.historical && _land.copy(&land) && freeToLearn(land, hrt_absolute_time());
 		const auto &imu = _h.imu;
 		const matrix::Vector3d dv{imu.delta_velocity[0], imu.delta_velocity[1], imu.delta_velocity[2]};
