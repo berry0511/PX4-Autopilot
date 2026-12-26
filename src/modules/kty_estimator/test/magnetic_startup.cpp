@@ -96,5 +96,39 @@ int main()
 	gate = {};
 	status.latest_disarming_reason = 1;
 	assert(step(.35f) == Start::Authority);
+	// Prior arming history still forbids a cold scan. Warm entry needs
+	// independent, current land and output authorization evidence.
+	actuator_armed_s arm{};
+	vehicle_land_detected_s land{};
+	arm.timestamp = land.timestamp = now;
+	land.landed = land.at_rest = true;
+	arm.force_motor_stop = true;
+	assert(Start::grounded(now, status, arm, land));
+	arm.armed = true;
+	assert(!Start::grounded(now, status, arm, land));
+	arm.armed = false;
+	land.freefall = true;
+	assert(!Start::grounded(now, status, arm, land));
+	land.freefall = false;
+	land.at_rest = false;
+	assert(!Start::grounded(now, status, arm, land));
+	land.at_rest = true;
+	land.timestamp = now - 1250001;
+	assert(!Start::grounded(now, status, arm, land));
+	land.timestamp = now;
+	arm.timestamp = now + 1;
+	assert(!Start::grounded(now, status, arm, land));
+	arm.timestamp = now;
+	m.timestamp_sample = 0;
+	auto restart = [&]() {
+		return gate.check(fields.slots, {}, {}, now, status, true, Start::grounded(now, status, arm, land));
+	};
+	assert(restart() == Start::NoField);
+	for (int i = 0; i <= 50; ++i) {
+		now += 20000;
+		arm.timestamp = land.timestamp = status.timestamp = m.timestamp_sample = now;
+		assert(restart() == (i == 50 ? Start::Ready : Start::Settling));
+	}
+	assert(arm.force_motor_stop && gate.armed_once && check() == Start::Authority);
 	puts("PASS seed boundaries, absent, stale, future, duplicate, reversal, field, dwell, identity, direction, tilt and arming");
 }

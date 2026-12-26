@@ -3,6 +3,8 @@
 #include "HeadingFrames.hpp"
 #include "GyroHistory.hpp"
 #include <uORB/topics/vehicle_status.h>
+#include <uORB/topics/vehicle_land_detected.h>
+#include <uORB/topics/actuator_armed.h>
 #include <uORB/topics/vehicle_magnetometer.h>
 
 namespace kty
@@ -103,8 +105,21 @@ struct MagneticInputs {
 			return reason;
 		}
 
+		// Only before the first scan of an internal restart. A previous
+		// disarm must not permanently prevent a qualified ground seed.
+		static bool grounded(uint64_t now, const vehicle_status_s &status, const actuator_armed_s &arm,
+				     const vehicle_land_detected_s &land)
+		{
+			return status.timestamp && status.timestamp <= now && now - status.timestamp <= 1000000
+			       && status.arming_state == vehicle_status_s::ARMING_STATE_DISARMED && !status.armed_time
+			       && arm.timestamp && arm.timestamp <= now && now - arm.timestamp <= 1250000
+			       && !arm.armed && !arm.armed_time && !arm.termination && !arm.kill && !arm.in_esc_calibration_mode
+			       && land.timestamp && land.timestamp <= now && now - land.timestamp <= 1250000
+			       && land.landed && land.at_rest && !land.freefall;
+		}
+
 		Reason check(const Slot (&slots)[3], const matrix::Quatd &alignment, [[maybe_unused]] const matrix::Quatd &integral,
-			     uint64_t now, const vehicle_status_s &status, bool tilt)
+			     uint64_t now, const vehicle_status_s &status, bool tilt, bool ground_restart = false)
 		{
 			raw = filtered = 0.;
 			armed_once |= status.arming_state == vehicle_status_s::ARMING_STATE_ARMED || status.armed_time
@@ -139,7 +154,7 @@ struct MagneticInputs {
 				return wait(Strength);
 			}
 
-			if (armed_once || status.arming_state != vehicle_status_s::ARMING_STATE_DISARMED
+			if ((armed_once && !ground_restart) || status.arming_state != vehicle_status_s::ARMING_STATE_DISARMED
 			    || !status.timestamp || status.timestamp > now || now - status.timestamp > 1000000) {
 				return wait(Authority);
 			}

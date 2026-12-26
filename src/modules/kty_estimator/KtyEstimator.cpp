@@ -563,7 +563,7 @@ private:
 		case Startup::Ready: return "tracking";
 		case Startup::NoField: return "missing/stale field";
 		case Startup::Strength: return "outside 300-900 mG";
-		case Startup::Authority: return "need cold disarmed state";
+		case Startup::Authority: return "need verified disarmed state";
 		case Startup::Changed: return "unstable input";
 		case Startup::Settling: return "qualifying field";
 		case Startup::Tilt: return "waiting for tilt";
@@ -575,7 +575,34 @@ private:
 
 	bool readyForScan(const matrix::Quatd &integral, bool tilt)
 	{
-		const auto reason = _mag_start.check(_fields.slots, _alignment, integral, hrt_absolute_time(), _boot_status, tilt);
+		const bool restart = !coldStart();
+		if (restart) {
+			_boot_status_sub.update(&_boot_status);
+
+			// Preserve the existing in-flight initial scan. A ground wait
+			// never grants permission to seed after losing ground evidence.
+			actuator_armed_s arm{};
+			vehicle_land_detected_s land{};
+			const bool have_arm = _north_arm.copy(&arm);
+			const uint64_t now = hrt_absolute_time();
+
+			if (!_mag_start.waiting && have_arm && arm.armed && arm.armed_time
+			    && arm.timestamp && arm.timestamp <= now && now - arm.timestamp <= 1250000
+			    && _boot_status.arming_state == vehicle_status_s::ARMING_STATE_ARMED
+			    && _boot_status.timestamp && _boot_status.timestamp <= now && now - _boot_status.timestamp <= 1000000
+			    && _boot_status.armed_time == arm.armed_time) {
+				return true;
+			}
+
+			if (!have_arm || !_north_land.copy(&land) || !Startup::grounded(now, _boot_status, arm, land)) {
+				_mag_reason.store(_mag_start.wait(Startup::Authority));
+				return false;
+			}
+
+			_mag_start.waiting = true;
+		}
+
+		const auto reason = _mag_start.check(_fields.slots, _alignment, integral, hrt_absolute_time(), _boot_status, tilt, restart);
 		_mag_reason.store(reason);
 		const auto milliGauss = [](double v) { return v >= 0. && v < 1000. ? static_cast<int>(v * 1000. + .5) : -1; };
 		_mag_raw.store(milliGauss(_mag_start.raw));
@@ -1250,7 +1277,10 @@ private:
 
 #endif
 			perf_count(_epochs);
-			if (_mag_start.first && coldStart()) {
+			if (!coldStart()) {
+				_mag_start = {};
+
+			} else if (_mag_start.first) {
 				_mag_start.wait(Startup::Changed);
 			}
 
@@ -1882,7 +1912,8 @@ private:
 		bool covered{};
 		const bool tilt_valid = ratio > 0.9 && ratio < 1.1;
 
-		if (coldStart() && !readyForScan(integral, tilt_valid)) {
+		const bool first_scan = _output && _output->vehicle_enabled && !_frames.initial_scan_done;
+		if ((coldStart() || first_scan) && !readyForScan(integral, tilt_valid)) {
 			return;
 		}
 
