@@ -256,11 +256,10 @@ bool MulticopterLandDetector::_get_ground_contact_state()
 
 #if defined(CONFIG_MODULES_KTY_CONTROL)
 	kty_hold_transition_s provenance{};
-	_hold_sub.copy(&provenance);
-
 	actuator_motors_s motors{};
 	_kty_flight_sub.copy(&_flight);
 	_kty_motors_sub.copy(&motors);
+	_hold_sub.copy(&provenance);
 	const bool calm = _accel_sample && _accel_sample <= time_now_us && time_now_us - _accel_sample < 50_ms
 			  && _rate_sample && _rate_sample <= time_now_us && time_now_us - _rate_sample < 50_ms
 			  && _flag_control_climb_rate_enabled && !_freefall_hysteresis.get_state()
@@ -319,6 +318,7 @@ bool MulticopterLandDetector::_get_ground_contact_state()
 			}
 		}
 
+		const bool crossing = _hold_contact.crossing(_vehicle_status);
 		const bool maintaining = _hold_contact.hold && _hold_contact.hold == _vehicle_status.nav_state_timestamp
 					 && _landed_hysteresis.get_state();
 		const bool recheck = _hold_contact.update(time_now_us, _vehicle_status, _vehicle_local_position, _flight,
@@ -332,7 +332,12 @@ bool MulticopterLandDetector::_get_ground_contact_state()
 
 		// On KTY, keep checking through the provisional stage. A withdrawn
 		// descent cannot finish a landing just because maybe_landed was set.
-		if (maintaining) {
+		if (crossing) {
+			// LAND may have just completed in the final old-mode cycle.
+			// Restart contact even if that cycle reported landed=true.
+			ground_contact = false;
+
+		} else if (maintaining) {
 			// Do not apply the relaxed landed velocity threshold to a bounce.
 			ground_contact &= recheck;
 

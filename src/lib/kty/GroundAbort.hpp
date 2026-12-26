@@ -101,11 +101,14 @@ public:
 			if (proof.armed_time == _arm && proof.previous_timestamp == _entry && proof.timestamp > _entry
 			    && m.timestamp_sample > proof.timestamp && !idle) { return reject(); }
 
+			// The motor sample can also lead BOTH status and proof.
+			if (!idle && m.timestamp_sample > _positive) { _positive = m.timestamp_sample; }
+
 			_driven |= driven && m.timestamp_sample > _entry;
 			return false;
 		}
 
-		if (!_driven || proof.timestamp != v.nav_state_timestamp || proof.armed_time != _arm
+		if (!_driven || _positive > v.nav_state_timestamp || proof.timestamp != v.nav_state_timestamp || proof.armed_time != _arm
 		    || proof.previous_timestamp != _entry || v.nav_state_timestamp <= _entry || (_hold && _hold != v.nav_state_timestamp)) {
 			return reject();
 		}
@@ -133,7 +136,7 @@ private:
 	}
 
 	uint64_t _retired{};
-	uint64_t _prior_takeoff{}, _arm{}, _last{}, _entry{}, _hold{};
+	uint64_t _positive{}, _prior_takeoff{}, _arm{}, _last{}, _entry{}, _hold{};
 	float _z{};
 	uint64_t _reference{};
 	uint8_t _reset{}, _xy{}, _vz{}, _vxy{};
@@ -149,6 +152,13 @@ struct HoldContact {
 	uint64_t initial_target{};
 	float range{};
 	bool ranging{}, started{};
+
+	// Capture this before update(): even a veto clears the context,
+	// but cannot allow an old LAND result to survive the first HOLD tick.
+	bool crossing(const vehicle_status_s &v) const
+	{
+		return arm && !hold && v.nav_state == v.NAVIGATION_STATE_AUTO_LOITER;
+	}
 
 	bool update(uint64_t now, const vehicle_status_s &v, const vehicle_local_position_s &p,
 		    const kty_flight_state_s &flight, const kty_hold_transition_s &proof,

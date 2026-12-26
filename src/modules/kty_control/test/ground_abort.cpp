@@ -5,7 +5,7 @@
 
 int main()
 {
-	for (unsigned fault = 0; fault < 53; ++fault) {
+	for (unsigned fault = 0; fault < 54; ++fault) {
 		kty::GroundAbort guard{};
 		vehicle_status_s v{};
 		vehicle_local_position_s l{};
@@ -84,6 +84,8 @@ int main()
 				case 36: m.timestamp_sample -= 21000; break;
 				}
 			}
+			if (fault == 53 && i == 29) { proof = {}; }
+			if (fault == 53 && i >= 30) { proof.timestamp = v.nav_state_timestamp = 1100000 + 28 * dt; }
 			if (fault == 52 && i == 29) { proof.timestamp = now - 1; }
 			if (fault == 51 && i == 30) {
 				m.control[0] = .1f;
@@ -117,7 +119,7 @@ int main()
 			}
 		}
 	}
-	for (int fault = 0; fault <= 31; ++fault) {
+	for (int fault = 0; fault <= 32; ++fault) {
 		kty::HoldContact contact{};
 		vehicle_status_s v{};
 		vehicle_local_position_s p{};
@@ -174,10 +176,14 @@ int main()
 			if (fault == 22) { --proof.previous_timestamp; }
 			if (fault == 23) { --proof.timestamp; }
 			if (fault == 31 && i < 10) { neutral = false; }
+			const bool crossing = contact.crossing(v);
+			if (fault == 32 && i == 0) { p.vz = -.1f; }
+			if ((fault == 0 || fault == 32) && i == 0) { assert(crossing); }
 			const bool ok = contact.update(now, v, p, f, proof, stable, fault != 24 && i < 0,
 						       fault != 25 && i < 0, neutral, thrust, target, (fault == 29 || fault == 30) && i >= 90);
-			assert(ok == (fault == 31 ? i >= 10 : i > 0 && (fault < 22 || fault > 25) && (!fault || i < 100)));
+			if (crossing) { assert(!ok); }
+			assert(ok == (fault == 32 ? false : fault == 31 ? i >= 10 : i > 0 && (fault < 22 || fault > 25) && (!fault || i < 100)));
 		}
 	}
-	printf("PASS %u Hz: 53 ramp cases, 9 retries, 32 contact handovers\n", unsigned(kty::Timing::control_hz));
+	printf("PASS %u Hz: 54 ramp cases, 9 retries, 33 contact handovers\n", unsigned(kty::Timing::control_hz));
 }
