@@ -89,8 +89,14 @@ void MulticopterLandDetector::_update_topics()
 	vehicle_thrust_setpoint_s vehicle_thrust_setpoint;
 
 	if (_vehicle_thrust_setpoint_sub.update(&vehicle_thrust_setpoint)) {
+#if defined(CONFIG_MODULES_KTY_CONTROL)
+		_thrust_sample = vehicle_thrust_setpoint.timestamp_sample;
+		_vehicle_thrust_setpoint_throttle = -vehicle_thrust_setpoint.xyz[2];
+		_vehicle_thrust_setpoint_last_update = vehicle_thrust_setpoint.timestamp;
+#else
 		_vehicle_thrust_setpoint_throttle = PX4_ISFINITE(vehicle_thrust_setpoint.xyz[2]) ? -vehicle_thrust_setpoint.xyz[2] : 0.f;
 		_vehicle_thrust_setpoint_last_update = hrt_absolute_time();
+#endif
 	}
 
 	vehicle_control_mode_s vehicle_control_mode;
@@ -229,6 +235,13 @@ bool MulticopterLandDetector::_get_ground_contact_state()
 	// so stale data would cause false landed-state detection. This intentionally disables
 	// thrust-based landing detection for that mode — the companion should handle its own
 	// landing logic.
+#if defined(CONFIG_MODULES_KTY_CONTROL)
+	// Standby zeros may maintain ground state, never establish new contact.
+	if (_armed && !_landed_hysteresis.get_state()) {
+		_vehicle_thrust_setpoint_valid = kty::liveThrust(time_now_us, _armed_time, _thrust_sample,
+						_vehicle_thrust_setpoint_last_update, -_vehicle_thrust_setpoint_throttle);
+	}
+#endif
 	_has_low_throttle = _vehicle_thrust_setpoint_valid && (_vehicle_thrust_setpoint_throttle <= sys_low_throttle);
 	bool ground_contact = _has_low_throttle;
 
@@ -259,11 +272,19 @@ bool MulticopterLandDetector::_get_ground_contact_state()
 		trajectory_setpoint_s trajectory_setpoint;
 
 		if (_trajectory_setpoint_sub.update(&trajectory_setpoint)) {
+#if defined(CONFIG_MODULES_KTY_CONTROL)
+			_intent_time = trajectory_setpoint.timestamp;
+#endif
 			// Setpoints can be NAN
 			_in_descend = PX4_ISFINITE(trajectory_setpoint.velocity[2])
 				      && (trajectory_setpoint.velocity[2] >= 1.1f * _param_lndmc_z_vel_max.get());
 		}
 
+#if defined(CONFIG_MODULES_KTY_CONTROL)
+		// KTY republishes valid vertical intent at least every 20 ms.
+		_in_descend &= _intent_time > _armed_time && _intent_time >= _vehicle_status.nav_state_timestamp
+			       && _intent_time <= time_now_us && time_now_us - _intent_time < 100_ms;
+#endif
 		// ground contact requires commanded descent until landed
 		if (!_maybe_landed_hysteresis.get_state() && !_landed_hysteresis.get_state()) {
 #if defined(CONFIG_MODULES_KTY_CONTROL)
@@ -304,11 +325,27 @@ bool MulticopterLandDetector::_get_maybe_landed_state()
 		minimum_thrust_threshold = (_params.minManThrottle + 0.01f);
 	}
 
+#if defined(CONFIG_MODULES_KTY_CONTROL)
+	// The raw PX4 timer can run even on disarmed zeros. Require continuous
+	// live evidence in this arm and break the timer on a detector outage.
+	const bool live = kty::liveThrust(now, _armed_time, _thrust_sample, _vehicle_thrust_setpoint_last_update,
+					  -_vehicle_thrust_setpoint_throttle);
+
+	if (_checked_arm != _armed_time || now - _last_check >= 100_ms || !live) {
+		_minimum_thrust_8s_hysteresis.set_state_and_update(false, now);
+	}
+
+	_checked_arm = _armed_time;
+	_last_check = now;
+#else
 	_vehicle_thrust_setpoint_valid = (hrt_elapsed_time(&_vehicle_thrust_setpoint_last_update) < 1_s);
+#endif
 
 	const bool minimum_thrust_now = _vehicle_thrust_setpoint_valid
 					&& (_vehicle_thrust_setpoint_throttle <= minimum_thrust_threshold);
+#if !defined(CONFIG_MODULES_KTY_CONTROL)
 	_minimum_thrust_8s_hysteresis.set_state_and_update(minimum_thrust_now, now);
+#endif
 
 	// Next look if vehicle is not rotating (do not consider yaw)
 	float max_rotation_threshold = math::radians(_param_lndmc_rot_max.get());
@@ -325,6 +362,12 @@ bool MulticopterLandDetector::_get_maybe_landed_state()
 	const bool local_position_updated = (now - _vehicle_local_position.timestamp) < 1_s;
 	const bool vertical_velocity_valid = _vehicle_local_position.v_z_valid;
 	const bool vertical_estimate = local_position_updated && vertical_velocity_valid;
+
+#if defined(CONFIG_MODULES_KTY_CONTROL)
+	const bool consistent = local_position_updated
+				&& kty::descentConsistent(_vehicle_local_position, _param_lndmc_z_vel_max.get(), _horizontal_movement);
+	_minimum_thrust_8s_hysteresis.set_state_and_update(live && minimum_thrust_now && consistent, now);
+#endif
 
 	return !_armed ||
 	       (minimum_thrust_now && !_freefall_hysteresis.get_state() && !_rotational_movement

@@ -97,6 +97,9 @@ void LandDetector::Run()
 
 	if (_actuator_armed_sub.update(&actuator_armed)) {
 		_armed = actuator_armed.armed;
+#if defined(CONFIG_MODULES_KTY_CONTROL)
+		_armed_time = _armed ? actuator_armed.armed_time : 0;
+#endif
 	}
 
 	vehicle_acceleration_s vehicle_acceleration;
@@ -155,10 +158,12 @@ void LandDetector::Run()
 	    (_land_detected.in_ground_effect != in_ground_effect) ||
 	    (_land_detected.at_rest != at_rest)) {
 
+#if !defined(CONFIG_MODULES_KTY_CONTROL)
 		if (!landDetected && _land_detected.landed && _takeoff_time == 0) { /* only set take off time once, until disarming */
 			// We did take off
 			_takeoff_time = now_us;
 		}
+#endif
 
 		_land_detected.landed = landDetected;
 		_land_detected.freefall = freefallDetected;
@@ -178,9 +183,16 @@ void LandDetector::Run()
 
 	// set the flight time when disarming (not necessarily when landed, because all param changes should
 	// happen on the same event and it's better to set/save params while not in armed state)
+#if defined(CONFIG_MODULES_KTY_CONTROL)
+	const uint64_t elapsed = _flight_clock.update(now_us, _armed_time, landDetected, _vehicle_status.takeoff_time);
+
+	if (elapsed) {
+		_total_flight_time += elapsed;
+#else
 	if (_takeoff_time != 0 && !_armed && _previous_armed_state) {
 		_total_flight_time += now_us - _takeoff_time;
 		_takeoff_time = 0;
+#endif
 
 		uint32_t flight_time = (_total_flight_time >> 32) & 0xffffffff;
 

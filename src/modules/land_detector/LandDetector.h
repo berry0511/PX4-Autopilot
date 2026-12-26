@@ -66,6 +66,9 @@
 #include <uORB/topics/vehicle_land_detected.h>
 #include <uORB/topics/vehicle_local_position.h>
 #include <uORB/topics/vehicle_status.h>
+#if defined(CONFIG_MODULES_KTY_CONTROL)
+#include <lib/kty/FlightEvidence.hpp>
+#endif
 
 using namespace time_literals;
 
@@ -153,7 +156,7 @@ protected:
 	vehicle_status_s         _vehicle_status{};
 
 #if defined(CONFIG_MODULES_KTY_CONTROL)
-	hrt_abstime _accel_sample{}, _rate_sample{};
+	hrt_abstime _accel_sample{}, _rate_sample{}, _armed_time{};
 #endif
 	matrix::Vector3f _acceleration{};
 	matrix::Vector3f _angular_velocity{};
@@ -167,7 +170,11 @@ private:
 	void UpdateVehicleAtRest();
 
 	vehicle_land_detected_s _land_detected{};
+#if defined(CONFIG_MODULES_KTY_CONTROL)
+	kty::FlightClock _flight_clock{};
+#else
 	hrt_abstime _takeoff_time{0};
+#endif
 	hrt_abstime _total_flight_time{0};	///< total vehicle flight time in microseconds
 
 	hrt_abstime _time_last_move_detect_us{0};	// timestamp of last movement detection event in microseconds

@@ -1,0 +1,62 @@
+#pragma once
+
+#include <cmath>
+#include <cstdint>
+#include <uORB/topics/kty_flight_state.h>
+#include <uORB/topics/vehicle_local_position.h>
+
+namespace kty
+{
+// Reporting and accounting only. Absence of a lift report never grants disarm.
+inline bool confirmedLift(uint64_t now, uint64_t arm, uint64_t last_land, uint64_t takeoff,
+			  const kty_flight_state_s &s)
+{
+	return arm && takeoff <= last_land && s.airborne && s.lift_confirmed && !s.landing_idle
+	       && s.timestamp_sample > arm && s.timestamp_sample > last_land
+	       && s.timestamp_sample <= s.timestamp && s.timestamp <= now && now - s.timestamp_sample <= 50000;
+}
+
+// Consume each Commander takeoff stamp once, including when several flights
+// share one arm epoch. Only LandDetector persists the total, on disarm.
+struct FlightClock {
+	uint64_t start{}, closed{}, pending{}, epoch{};
+
+	uint64_t update(uint64_t now, uint64_t arm, bool landed, uint64_t takeoff)
+	{
+		if (start && (landed || arm != epoch)) {
+			if (now > start) { pending += now - start; }
+			start = 0;
+		}
+
+		epoch = arm;
+
+		if (landed || !arm) {
+			closed = now;
+
+		} else if (!start && takeoff > arm && takeoff > closed && takeoff <= now) {
+			start = takeoff;
+		}
+
+		if (arm) { return 0; }
+
+		const uint64_t elapsed = pending;
+		pending = 0;
+		return elapsed;
+	}
+};
+
+inline bool liveThrust(uint64_t now, uint64_t arm, uint64_t sample, uint64_t published, float thrust_z)
+{
+	return arm && sample > arm && sample <= published && published <= now && now - sample < 100000
+	       && thrust_z >= -1.f && thrust_z <= 0.f;
+}
+
+// No VZ: contradictory observations can veto the 8 s fallback, never
+// accelerate it. Unknown horizontal speed is not evidence of no motion.
+inline bool descentConsistent(const vehicle_local_position_s &p, float max_z, bool moving_xy)
+{
+	return !moving_xy && (!p.z_valid || fabsf(p.z_deriv) < max_z)
+	       && (!p.dist_bottom_valid || (p.dist_bottom >= 0.f && p.dist_bottom < 1.f))
+	       && (!p.v_xy_valid || (std::isfinite(p.vx) && std::isfinite(p.vy)));
+}
+}
