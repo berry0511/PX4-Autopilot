@@ -293,7 +293,7 @@ bool MulticopterLandDetector::_get_ground_contact_state()
 		if (_trajectory_setpoint_sub.update(&trajectory_setpoint)) {
 #if defined(CONFIG_MODULES_KTY_CONTROL)
 			_intent_time = trajectory_setpoint.timestamp;
-			_neutral_hold = trajectory_setpoint.velocity[2] == 0.f;
+			_neutral_hold = std::fpclassify(trajectory_setpoint.velocity[2]) == FP_ZERO;
 #endif
 			// Setpoints can be NAN
 			_in_descend = PX4_ISFINITE(trajectory_setpoint.velocity[2])
