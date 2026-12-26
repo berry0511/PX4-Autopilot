@@ -52,6 +52,21 @@ public:
 
 	void clear() { _count = 0; _since = _match = 0; }
 
+	// After take(), the estimator integrates the joined interval, but the
+	// sensor can only replay its own unmodified tail. Retain that identity
+	// independently of the buffer now being filled by the opposite IMU.
+	void finishHandover()
+	{
+		_raw_tail = recent(0).imu;
+		clear();
+	}
+
+	bool replayed(const kty_imu_s &p, const vehicle_imu_s &last, uint64_t accel_end) const
+	{
+		const bool joined = _raw_tail.timestamp_sample == last.timestamp_sample && same(_raw_tail, last);
+		return duplicate(p, joined ? _raw_tail : last, accel_end);
+	}
+
 	void observe(const kty_imu_s &p, const vehicle_imu_s &last, uint64_t accel_end, uint64_t now)
 	{
 		const auto &m = p.imu;
@@ -162,6 +177,7 @@ private:
 
 	static constexpr unsigned depth = 4;
 	const kty_imu_s &recent(unsigned i) const { return _buffer[(_write + depth - 1 - i) % depth]; }
+	vehicle_imu_s _raw_tail{};
 	kty_imu_s _buffer[depth]{};
 	unsigned _write{}, _count{};
 	uint64_t _since{}, _match{};

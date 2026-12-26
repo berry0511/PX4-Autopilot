@@ -88,6 +88,15 @@ int main()
 			assert(accept(clock, primary) && accept(clock, out) && accept(clock, packet(count + 3, true, skew)));
 			assert(!pair.take(primary.imu, primary.accel_end, next.timestamp + 3 * dt, out));
 			assert(!pair.take(primary.imu, primary.accel_end, next.timestamp - dt, out));
+			pair.finishHandover();
+			assert(pair.replayed(next, out.imu, out.accel_end));
+			assert(!pair.replayed(out, out.imu, out.accel_end));
+			auto conflict = next;
+			conflict.imu.delta_angle[0] += .01f;
+			assert(!pair.replayed(conflict, out.imu, out.accel_end));
+			conflict = next;
+			conflict.data_gap = true;
+			assert(!pair.replayed(conflict, out.imu, out.accel_end));
 		}
 	}
 	printf("PASS IMU %u Hz: 9 phases, nominal and 11 rejected faults, output clock continuity\n",

@@ -1138,7 +1138,7 @@ private:
 
 		// Replays carry no new interval. Still evaluate the last real
 		// sample's deadline and a pending vote on this callback.
-		const bool received = read && !(live && Pair::duplicate(packet, _last, _previous_acc_end));
+		const bool received = read && !(live && _standby.replayed(packet, _last, _previous_acc_end));
 
 		if (received && live) {
 			lost = primary().get_last_generation() != generation + 1u
@@ -1167,7 +1167,7 @@ private:
 			    && ((_pending && _faulted) || silent || matches(_requested, joined.imu))) {
 				packet = joined;
 				_second = !_second;
-				_standby.clear();
+				_standby.finishHandover();
 				_pending = false;
 				_have_sequence = false;
 				_ids.timestamp = now;
