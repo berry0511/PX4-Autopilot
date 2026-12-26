@@ -317,17 +317,8 @@ ControlAllocator::Run()
 		if (_handled_motor_failure_bitmask == 0) {
 			// We don't update the geometry after an actuator failure, as it could lead to unexpected results
 			// (e.g. a user could add/remove motors, such that the bitmask isn't correct anymore)
-#if defined(CONFIG_MODULES_KTY_CONTROL)
-			// KTY uses the startup airframe configuration for both the
-			// allocation matrix and the inverse projection of motor reports.
-			// Keep live airmode updates, not asynchronous geometry changes.
-			for (int i = 0; i < _num_control_allocation; ++i) {
-				_control_allocation[i]->updateParameters();
-			}
-#else
 			updateParams();
 			parameters_updated();
-#endif
 		}
 	}
 
@@ -650,6 +641,25 @@ ControlAllocator::update_effectiveness_matrix_if_needed(EffectivenessUpdateReaso
 			_control_allocation[i]->setEffectivenessMatrix(config.effectiveness_matrices[i], config.trim[i],
 					config.linearization_point[i], total_num_actuators, reason == EffectivenessUpdateReason::CONFIGURATION_UPDATE);
 		}
+
+#if defined(CONFIG_MODULES_KTY_CONTROL)
+		// The parameter notification does not identify when this matrix
+		// actually took effect. Publish only at the allocator commit point.
+		kty_allocation_geometry_s geometry{};
+		geometry.timestamp = hrt_absolute_time();
+		geometry.valid = _effectiveness_source_id == EffectivenessSource::MULTIROTOR
+				 && _num_control_allocation == 1 && _num_actuators[0] == 4
+				 && config.num_actuators_matrix[0] == 4 && !_param_r_rev.get()
+				 && !_handled_motor_failure_bitmask;
+
+		for (int axis = 0; axis < NUM_AXES; ++axis) {
+			for (int motor = 0; motor < 4; ++motor) {
+				geometry.effectiveness[4 * axis + motor] = config.effectiveness_matrices[0](axis, motor);
+			}
+		}
+
+		_kty_geometry_pub.publish(geometry);
+#endif
 
 		trims.timestamp = hrt_absolute_time();
 		_actuator_servos_trim_pub.publish(trims);

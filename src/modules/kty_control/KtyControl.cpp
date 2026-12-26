@@ -547,7 +547,7 @@ private:
 		if (_params.update(&update) || !_checked) {
 			if (param_get(param_find("MIS_TAKEOFF_ALT"), &_height) != PX4_OK) { _height = NAN; }
 
-			// One airframe per startup. Do not discard valid allocation
+			// One physical profile per startup. Do not discard valid allocation
 			// reports just because the stored next-boot profile changed.
 			if (!_checked) {
 				if (!_native.physicalModel()) {
@@ -561,6 +561,9 @@ private:
 				_pending_model = _native.changed();
 			}
 		}
+
+		// Layout changes follow the native allocator, not parameter delivery.
+		_configured = _native.refreshGeometry();
 
 		// An arming-state callback can arrive without a new IMU sample.
 		// Never treat a duplicate wake as a missing control command.

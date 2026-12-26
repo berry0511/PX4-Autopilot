@@ -13,7 +13,7 @@ set(kty_messages
 	KtyGnssPvt.msg
 )
 if(CONFIG_MODULES_KTY_CONTROL)
-	list(APPEND kty_messages KtyPilotStatus.msg)
+	list(APPEND kty_messages KtyAllocationGeometry.msg KtyPilotStatus.msg)
 endif()
 if(KTY_SITL_RECEIPTS)
 	list(APPEND kty_messages KtyControlReceipt.msg KtyEstimatorReceipt.msg)

@@ -143,6 +143,7 @@ public:
 		Applied applied{};
 		const Applied *learning{}; // valid only for this step; never drives prediction
 		Dynamics dynamics{};
+		bool geometry_changed{};
 		uint64_t time_us{}; // periodic model tick
 		uint64_t accel_end{};
 		uint64_t measurement{}; // real gyro endpoint; zero in synchronous unit models
@@ -396,6 +397,19 @@ private:
 		}
 
 #ifdef KTY_PX4_ALLOCATION
+		if (s.geometry_changed) {
+			// Do not correlate a drive on the old matrix with a measurement
+			// on the new one. Keep flight detection and all navigation loops.
+			freezeFit();
+			_drive_completion = 0;
+			_model = s.dynamics;
+
+			for (int i = 0; i < 3; ++i) {
+				_response[i] = {};
+				_axes[i].setEffectiveness(_model.gain(i));
+			}
+		}
+
 		_held = s.applied;
 		const bool missing = _held.missing && !s.stopped;
 #else

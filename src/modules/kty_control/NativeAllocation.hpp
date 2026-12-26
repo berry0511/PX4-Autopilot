@@ -5,7 +5,7 @@
 #include <parameters/param.h>
 #include <lib/ringbuffer/TimestampedRingBuffer.hpp>
 #include <ControlAllocationPseudoInverse.hpp>
-#include <ActuatorEffectivenessRotors.hpp>
+#include <uORB/topics/kty_allocation_geometry.h>
 #include <uORB/Publication.hpp>
 #include <uORB/Subscription.hpp>
 #include <uORB/topics/actuator_motors.h>
@@ -17,7 +17,7 @@ namespace kty
 // ControlAllocatorStatus has no sample ID and is rate limited. Project the
 // actual allocated motor sample with PX4's geometry and normalization instead.
 // Never call allocate(): only the stock control_allocator computes motors.
-class NativeAllocation : private ControlAllocationPseudoInverse, private ModuleParams
+class NativeAllocation : private ControlAllocationPseudoInverse
 {
 public:
 	// The allocator may finish after a newer demand was sent. Match the
@@ -70,7 +70,6 @@ public:
 		}
 	};
 
-	NativeAllocation() : ModuleParams(nullptr), _rotors(this) {}
 
 	const matrix::Vector3d &baseGain() const { return _model.gain; }
 	float referenceVoltage() const { return _parameters[8]; }
@@ -78,19 +77,6 @@ public:
 
 	bool changed()
 	{
-		ModuleParams::updateParams();
-		ActuatorEffectiveness::EffectivenessMatrix candidate{};
-		const auto &geometry = _rotors.geometry();
-
-		if (geometry.num_rotors != 4 || ActuatorEffectivenessRotors::computeEffectivenessMatrix(geometry, candidate) != 4
-		    || !candidate.isAllFinite()) { return true; }
-
-		for (int i = 0; i < 4; ++i) {
-			for (int j = 0; j < 6; ++j) {
-				if (fabsf(candidate(j, i) - _matrix(j, i)) > 0.f) { return true; }
-			}
-		}
-
 		ModelParameters p{};
 		if (!readModel(p)) { return true; }
 
@@ -103,15 +89,42 @@ public:
 
 	bool configure()
 	{
-		_window.reset();
-		_applied = {};
-		ModuleParams::updateParams();
-		_matrix.setZero();
-		const auto &geometry = _rotors.geometry();
+		return readModel(_parameters) && refreshGeometry();
+	}
 
-		if (geometry.num_rotors != 4 || ActuatorEffectivenessRotors::computeEffectivenessMatrix(geometry, _matrix) != 4) {
+	bool refreshGeometry()
+	{
+		kty_allocation_geometry_s g{};
+
+		if (!_geometry.update(&g)) { return _valid; }
+
+		if (!g.valid || !g.timestamp || g.timestamp > hrt_absolute_time()) {
+			_valid = false;
 			return false;
 		}
+
+		bool changed = !_valid;
+
+		for (int axis = 0; axis < NUM_AXES; ++axis) {
+			for (int motor = 0; motor < 4; ++motor) {
+				const float value = g.effectiveness[4 * axis + motor];
+
+				if (!std::isfinite(value)) {
+					_valid = false;
+					return false;
+				}
+
+				changed |= fabsf(value - _matrix(axis, motor)) > 0.f;
+				_matrix(axis, motor) = value;
+			}
+		}
+
+		if (!changed) { return true; }
+
+		_window.reset();
+		_applied = {};
+		_new_geometry = true;
+		_valid = false;
 
 		// PX4 discards weak rows. The supported 4001 geometry must have
 		// authority on all four controlled axes.
@@ -147,7 +160,8 @@ public:
 			}
 		}
 
-		return configureDynamics();
+		_valid = configureDynamics();
+		return _valid;
 	}
 
 	// Ordinary MAX 4X limits the collective rise needed for roll/pitch.
@@ -230,11 +244,15 @@ public:
 	void feedback(QuadRateLoop::Sample &sample, uint64_t now)
 	{
 		sample.dynamics = _model;
+		sample.geometry_changed = _new_geometry;
+		_new_geometry = false;
 		sample.learning = nullptr;
 
 		actuator_motors_s motors{};
 
 		if (!_window.sent.empty() && _motors.copy(&motors)
+		    // A configuration that raced this tick may already be in use.
+		    && !_geometry.updated()
 		    && _window.accept(motors.timestamp_sample, now)) {
 			ActuatorVector values{};
 			bool interior = true;
@@ -329,7 +347,7 @@ private:
 		// The generic real board has no known airframe. Keep the declared
 		// MAX reference profile for all-zero inertia; never infer X500 from
 		// the board ID or silently accept a partial physical description.
-		if (!readModel(_parameters)) { return false; }
+		// Motor curve and inertia remain the startup physical profile.
 		const auto &p = _parameters;
 		_model = {};
 		if (!(p[3] >= .004f && p[3] <= .5f && validMotorCurve(p[6], p[7])
@@ -380,8 +398,9 @@ private:
 	unsigned _received{}, _late{}, _invalid{};
 	static constexpr double rp = 1.4142135623730951 / 90.;
 	static constexpr double yaw = .5 / 90.;
-	ActuatorEffectivenessRotors _rotors;
-	ActuatorEffectiveness::EffectivenessMatrix _matrix{};
+	uORB::Subscription _geometry{ORB_ID(kty_allocation_geometry)};
+	bool _valid{}, _new_geometry{};
+	matrix::Matrix<float, NUM_AXES, NUM_ACTUATORS> _matrix{};
 	QuadRateLoop::Applied _applied{};
 	FeedbackWindow _window{};
 	uORB::Publication<vehicle_torque_setpoint_s> _torque{ORB_ID(vehicle_torque_setpoint)};

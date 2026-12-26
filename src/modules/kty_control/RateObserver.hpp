@@ -58,6 +58,9 @@ public:
 		return true;
 	}
 
+	// Only the actuator basis changed; keep the rate, disturbance and filters.
+	void setEffectiveness(double gain) { _gain = gain; }
+
 	bool correct(double measured, bool airborne, Estimate &out)
 	{
 		out = {};
