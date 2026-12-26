@@ -701,6 +701,13 @@ transition_result_t Commander::arm(arm_disarm_reason_t calling_reason, bool run_
 		return TRANSITION_DENIED;
 	}
 
+	if (!ktyLossActionReady()) {
+		events::send(events::ID("commander_kty_arm_no_loss_action"), events::Log::Critical,
+			     "Arming denied: RC loss action or Navigator unavailable");
+		tune_negative(true);
+		return TRANSITION_DENIED;
+	}
+
 	_kty_arm_sample = attitude.timestamp_sample;
 #endif
 
@@ -2125,7 +2132,7 @@ void Commander::run()
 
 			if (!isArmed()) {
 				vehicle_attitude_s attitude{};
-				pre_flight_checks_pass = pre_flight_checks_pass && ktyAttitudeReady(attitude) && ktyControlReady();
+				pre_flight_checks_pass = pre_flight_checks_pass && ktyAttitudeReady(attitude) && ktyControlReady() && ktyLossActionReady();
 			}
 
 #endif
@@ -2234,6 +2241,10 @@ void Commander::run()
 			_mode_management.getModeStatus(_vehicle_status.valid_nav_states_mask, _vehicle_status.can_set_nav_states_mask);
 #if defined(CONFIG_MODULES_KTY_CONTROL)
 			_vehicle_status.can_set_nav_states_mask &= UserModeIntention::kty_modes;
+
+			if (!UserModeIntention::ktyDirectReturn()) {
+				_vehicle_status.can_set_nav_states_mask &= ~(1u << vehicle_status_s::NAVIGATION_STATE_AUTO_RTL);
+			}
 #endif
 			_vehicle_status.accepts_offboard_setpoints = _mode_management.currentModeAcceptsOffboardSetpoints(_vehicle_status.nav_state);
 			_vehicle_status.timestamp = hrt_absolute_time();
@@ -2477,6 +2488,35 @@ static bool validKtyMotors(const actuator_motors_s &motors)
 	}
 
 	return true;
+}
+
+bool Commander::ktyLossActionReady()
+{
+	int32_t action{};
+
+	if (param_get(param_handle(px4::params::NAV_RCL_ACT), &action) != PX4_OK) { return false; }
+
+	switch (action) {
+	case 1: // Hold
+	case 3: // Land
+	case 7: // Hold as a regular mode
+		return true;
+
+	case 2: { // Return: require execution capability, not a current Home fix.
+			navigator_status_s nav{};
+			if (!UserModeIntention::ktyDirectReturn() || !_kty_navigator_sub.copy(&nav)) { return false; }
+
+			const auto now = hrt_absolute_time();
+			return nav.timestamp && nav.timestamp <= now && now - nav.timestamp <= 1500_ms;
+		}
+
+	case 5: // Terminate
+	case 6: // Disarm
+		return true;
+
+	default:
+		return false;
+	}
 }
 
 bool Commander::ktyControlReady()

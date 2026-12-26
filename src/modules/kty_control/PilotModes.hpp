@@ -8,7 +8,7 @@ namespace kty
 class PilotModes
 {
 public:
-	enum class Guidance { Pilot, Takeoff, Hold, Land, VerticalHold, Descend, Level, InertialDescend };
+	enum class Guidance { Pilot, Takeoff, Hold, Land, VerticalHold, Descend, Level, InertialDescend, Route, RouteLand };
 	enum class Mode { Stabilized, Altitude, Position };
 	struct Pilot {
 		double roll{}, pitch{}, yaw{}, throttle{}; // normalized, centered
@@ -48,6 +48,8 @@ public:
 		bool xy{}, z{};
 		matrix::Vector2<double> disturbance{}; // ENU cm/s²
 		double motion_enu{}; // map rotation, not measured airframe rotation
+		matrix::Vector3f target{}, target_velocity{}, target_acceleration{}; // Navigator path, NED SI
+		float target_yaw{NAN};
 		double down_speed{}; // commanded NED m/s in LAND or DESCEND
 	};
 
@@ -301,6 +303,36 @@ public:
 				height.command = HeightControl::Command::Velocity;
 				height.goal = guidance == Guidance::Land ? -100. * nav.down_speed : 0.;
 
+			} else if (guidance == Guidance::Route || guidance == Guidance::RouteLand) {
+				if (!_loop.airborne() || s.stopped || !nav.target.isAllFinite()
+				    || !nav.target_velocity.isAllFinite() || !nav.target_acceleration.isAllFinite()) { return false; }
+
+				// Native smoothed setpoints, not an external OFFBOARD owner.
+				horizontal.command = HorizontalControl::Command::OffboardPosition;
+				horizontal.goal = {100. * double(nav.target(1)), 100. * double(nav.target(0))};
+				horizontal.feed_velocity = {100. * double(nav.target_velocity(1)), 100. * double(nav.target_velocity(0))};
+				horizontal.feed_acceleration = {100. * double(nav.target_acceleration(1)), 100. * double(nav.target_acceleration(0))};
+
+				if (guidance == Guidance::RouteLand) {
+					height.command = HeightControl::Command::Velocity;
+					height.goal = -100. * nav.down_speed;
+
+				} else {
+					height.command = HeightControl::Command::OffboardPosition;
+					height.goal = -100. * double(nav.target(2));
+					height.feed_velocity = -100. * double(nav.target_velocity(2));
+					height.feed_acceleration = -100. * double(nav.target_acceleration(2));
+				}
+
+				if (std::isfinite(nav.target_yaw)) {
+					t.angles(2) = M_PI_2 - double(nav.target_yaw);
+					t.yaw_reference.airframe = yaw - nav.motion_enu;
+					t.yaw_reference.alignment = nav.motion_enu;
+					t.yaw_command = AngleTracker::YawCommand::Absolute;
+				}
+
+				if (due) { _landing = false; }
+
 			} else if (guidance == Guidance::Land) {
 				if (!_landing && !_land.enter(_loop.airborne(), true)) { return false; }
 				_landing = true;
@@ -318,6 +350,7 @@ public:
 				height.goal = height_cm;
 
 			} else if (_landing || entering || _guidance == Guidance::Land
+				   || _guidance == Guidance::Route || _guidance == Guidance::RouteLand
 				   || (guidance == Guidance::Hold && _guidance == Guidance::Takeoff && !finish_takeoff)) {
 				// Even if XY loss invalidated LAND's target, its last
 				// committed vertical descent still needs to be braked.

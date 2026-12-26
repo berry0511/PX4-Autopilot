@@ -26,7 +26,7 @@ px4_add_module(
 	MAIN kty_control
 	SRCS KtyControl.cpp
 	MODULE_CONFIG parameters.yaml
-	DEPENDS px4_work_queue ControlAllocation VehicleActuatorEffectiveness ActuatorEffectiveness
+	DEPENDS px4_work_queue motion_planning ControlAllocation VehicleActuatorEffectiveness ActuatorEffectiveness
 )
 target_compile_definitions(modules__kty_control PRIVATE KTY_PX4_ALLOCATION)
 if(PX4_BOARD_LABEL STREQUAL "kty_sih")

@@ -83,6 +83,7 @@
 #if defined(CONFIG_MODULES_KTY_CONTROL)
 #include <uORB/topics/actuator_motors.h>
 #include <uORB/topics/kty_flight_state.h>
+#include <uORB/topics/navigator_status.h>
 #include <uORB/topics/kty_attitude_loss.h>
 #include <uORB/topics/sensor_combined.h>
 #include <uORB/topics/vehicle_attitude.h>
@@ -318,6 +319,8 @@ private:
 #if defined(CONFIG_MODULES_KTY_CONTROL)
 	bool ktyAttitudeReady(vehicle_attitude_s &attitude);
 	bool ktyControlReady();
+	bool ktyLossActionReady();
+	uORB::Subscription _kty_navigator_sub{ORB_ID(navigator_status)};
 	void checkKtyMotorSafety();
 	hrt_abstime _kty_progress{};
 	uORB::Subscription _kty_motors_sub{ORB_ID(actuator_motors)};

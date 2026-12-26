@@ -83,6 +83,8 @@ public:
 	UserModeIntention &operator=(const UserModeIntention &) = delete;
 
 #if defined(CONFIG_MODULES_KTY_CONTROL)
+	static bool ktyDirectReturn();
+
 	// Intersect with PX4 availability; never grant a mode on this basis.
 	static constexpr uint32_t kty_modes =
 		(1u << vehicle_status_s::NAVIGATION_STATE_STAB) |
@@ -91,6 +93,7 @@ public:
 		(1u << vehicle_status_s::NAVIGATION_STATE_AUTO_TAKEOFF) |
 		(1u << vehicle_status_s::NAVIGATION_STATE_AUTO_LOITER) |
 		(1u << vehicle_status_s::NAVIGATION_STATE_AUTO_LAND) |
+		(1u << vehicle_status_s::NAVIGATION_STATE_AUTO_RTL) |
 		(1u << vehicle_status_s::NAVIGATION_STATE_DESCEND);
 #endif
 

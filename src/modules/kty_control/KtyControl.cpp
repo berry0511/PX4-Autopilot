@@ -1,5 +1,9 @@
 #include <lib/kty/Timing.hpp>
 #include "PilotModes.hpp"
+#include "../kty_estimator/PvtInput.hpp"
+#include <motion_planning/PositionSmoothing.hpp>
+#include <uORB/topics/position_setpoint_triplet.h>
+#include <uORB/topics/navigator_status.h>
 #include "../flight_mode_manager/tasks/FlightTask/LandingSpeed.hpp"
 #include <uORB/topics/home_position.h>
 #include "LandingIdle.hpp"
@@ -351,7 +355,9 @@ private:
 			return candidate.active(_arm_time);
 		}
 
-		if (!v.takeoff_time || v.takeoff_time <= _arm_time || !selected) {
+		const bool route_land = v.nav_state == Status::NAVIGATION_STATE_AUTO_RTL && _guidance == Guidance::RouteLand;
+
+		if (!v.takeoff_time || v.takeoff_time <= _arm_time || (!selected && !route_land)) {
 			candidate.interrupt();
 			return false;
 		}
@@ -371,7 +377,7 @@ private:
 					descent_sample = rc.timestamp;
 				}
 
-			} else if (v.nav_state == Status::NAVIGATION_STATE_AUTO_LAND && _guidance == Guidance::Land) {
+			} else if (route_land || (v.nav_state == Status::NAVIGATION_STATE_AUTO_LAND && _guidance == Guidance::Land)) {
 				if (_modes.allocationDown() > 0.f) { descent_sample = sample; }
 			}
 		}
@@ -573,6 +579,8 @@ private:
 				PX4_WARN("invalid PX4 landing parameters, retaining previous profile");
 			}
 
+			updateRouteLimits();
+
 			// One physical profile per startup. Do not discard valid allocation
 			// reports just because the stored next-boot profile changed.
 			if (!_checked) {
@@ -589,7 +597,7 @@ private:
 		}
 
 		// Layout changes follow the native allocator, not parameter delivery.
-		_configured = _native.refreshGeometry() && _land_max > 0.f;
+		_configured = _native.refreshGeometry() && _land_max > 0.f && _cruise > 0.f;
 
 		// An arming-state callback can arrive without a new IMU sample.
 		// Never treat a duplicate wake as a missing control command.
@@ -920,6 +928,114 @@ private:
 		return process();
 	}
 
+	void updateRouteLimits()
+	{
+		// Same limits as FlightTaskAuto::_updateTrajConstraints. Read on
+		// parameter notification, never on the high-rate waypoint path.
+		const auto read = [](const char *name) {
+			float x{};
+			return param_get(param_find(name), &x) == PX4_OK && PX4_ISFINITE(x) && x > 0.f ? x : 0.f;
+		};
+		const float xy_err = read("MPC_XY_ERR_MAX");
+		const float z_err = read("MPC_Z_ERR_MAX");
+		const float z_radius = read("NAV_MC_ALT_RAD");
+		const float xy_gain = read("MPC_XY_TRAJ_P");
+		const float accel = read("MPC_ACC_HOR");
+		const float jerk = read("MPC_JERK_AUTO");
+		const float speed = read("MPC_XY_VEL_MAX");
+		const float cruise = read("MPC_XY_CRUISE");
+		const float up = math::min(read("MPC_Z_V_AUTO_UP"), read("MPC_Z_VEL_MAX_UP"));
+		const float down = math::min(read("MPC_Z_V_AUTO_DN"), _land_max);
+		const float accel_up = read("MPC_ACC_UP_MAX");
+		const float accel_down = read("MPC_ACC_DOWN_MAX");
+		const float radius = read("NAV_ACC_RAD");
+
+		if (!(xy_gain > 0.f && accel > 0.f && jerk > 0.f && speed > 0.f && cruise > 0.f && up > 0.f
+		      && down > 0.f && accel_up > 0.f && accel_down > 0.f && radius > 0.f && z_radius > 0.f)) {
+			PX4_WARN("invalid auto limits, keeping previous values");
+			return;
+		}
+
+		_route.setMaxAllowedHorizontalError(xy_err);
+		_route.setMaxAllowedVerticalError(z_err);
+		_route.setVerticalAcceptanceRadius(z_radius);
+		_route.setHorizontalTrajectoryGain(xy_gain);
+		_route.setMaxAccelerationXY(accel);
+		_route.setMaxVelocityXY(speed);
+		_route.setMaxJerk(jerk);
+		_xy_limit = speed;
+		_cruise = cruise;
+		_auto_up = up;
+		_auto_down = down;
+		_accel_up = accel_up;
+		_accel_down = accel_down;
+		_radius = radius;
+	}
+
+	bool routeTarget(const Status &v, const vehicle_local_position_s &l, uint64_t now, Modes::Nav &nav)
+	{
+		// A triplet is an event, not a heartbeat. Use the independent
+		// navigator_status for progress and the entry time for ownership.
+		_navigator.update(&_navigator_status);
+		_setpoints.update(&_triplet);
+		const auto &sp = _triplet.current;
+		const bool land = sp.type == position_setpoint_s::SETPOINT_TYPE_LAND;
+
+		if (!v.nav_state_timestamp || v.nav_state_timestamp < _arm_time
+		    || _navigator_status.nav_state != v.nav_state || _navigator_status.timestamp < v.nav_state_timestamp
+		    || _navigator_status.timestamp > now || now - _navigator_status.timestamp > 1500000
+		    || _navigator_status.failure != navigator_status_s::FAILURE_NONE
+		    || _triplet.timestamp < v.nav_state_timestamp || _triplet.timestamp > now
+		    || !sp.valid || sp.timestamp < v.nav_state_timestamp || sp.timestamp > _triplet.timestamp
+		    || !(land || sp.type == position_setpoint_s::SETPOINT_TYPE_POSITION || sp.type == position_setpoint_s::SETPOINT_TYPE_LOITER)
+		    || !(fabs(sp.lat) < 90. && fabs(sp.lon) <= 180. && fabs(l.ref_lat) < 90. && fabs(l.ref_lon) <= 180.)
+		    || !l.xy_global || !l.ref_timestamp || _cruise <= 0.f
+		    || (!land && (!l.z_global || !PX4_ISFINITE(l.ref_alt) || !PX4_ISFINITE(sp.alt)))) {
+			return false;
+		}
+
+		// Match NavigationOutput's inverse (radius, latitude and wrap).
+		kty::PvtInput::Local map{};
+		map.initialized = true;
+		map.lat0 = l.ref_lat * (M_PI / 180.);
+		map.lon0 = l.ref_lon * (M_PI / 180.);
+		kty::PvtInput::Result point{};
+		point.available = true;
+		point.lat = sp.lat;
+		point.lon = sp.lon;
+		map.update(point, sp.timestamp, 0, true);
+
+		const matrix::Vector3f target{float(.01 * map.north), float(.01 * map.east), land ? l.z : l.ref_alt - sp.alt};
+		const matrix::Vector3f position{l.x, l.y, l.z};
+		const matrix::Vector3f velocity{l.vx, l.vy, l.vz};
+
+		if (!position.isAllFinite() || !velocity.isAllFinite() || !target.isAllFinite()) { return false; }
+
+		if (_route_entry != v.nav_state_timestamp || _route_ref != l.ref_timestamp) {
+			_route.reset({}, velocity, position);
+			_route_entry = v.nav_state_timestamp;
+			_route_ref = l.ref_timestamp;
+		}
+
+		const float requested = PX4_ISFINITE(sp.cruising_speed) && sp.cruising_speed > 0.f ? sp.cruising_speed : _cruise;
+		_route.setCruiseSpeed(math::min(requested, _xy_limit));
+		_route.setTargetAcceptanceRadius(PX4_ISFINITE(sp.acceptance_radius) && sp.acceptance_radius > 0.f ?
+					     sp.acceptance_radius : _radius);
+		_route.setMaxAccelerationZ(target(2) < l.z ? _accel_up : _accel_down);
+		_route.setMaxVelocityZ(target(2) < l.z ? _auto_up : _auto_down);
+
+		PositionSmoothing::PositionSmoothingSetpoints path{};
+		_route.generateSetpoints(position, target, {NAN, NAN, NAN}, float(kty::Timing::period_us) * 1.e-6f, false, path);
+		if (!path.unsmoothed_velocity.isAllFinite() || !path.position.isAllFinite()
+		    || !path.velocity.isAllFinite() || !path.acceleration.isAllFinite()) { return false; }
+
+		nav.target = path.position;
+		nav.target_velocity = path.velocity;
+		nav.target_acceleration = path.acceleration;
+		nav.target_yaw = sp.yaw;
+		return true;
+	}
+
 	unsigned process()
 	{
 		const auto &a = _h.attitude;
@@ -948,6 +1064,7 @@ private:
 		}
 
 		const bool automatic = v.nav_state == Status::NAVIGATION_STATE_AUTO_TAKEOFF
+				       || v.nav_state == Status::NAVIGATION_STATE_AUTO_RTL
 				       || v.nav_state == Status::NAVIGATION_STATE_AUTO_LOITER
 				       || v.nav_state == Status::NAVIGATION_STATE_AUTO_LAND
 				       || v.nav_state == Status::NAVIGATION_STATE_DESCEND;
@@ -996,6 +1113,10 @@ private:
 			} else if (previous_guidance != Guidance::Hold) {
 				_finish_takeoff = false;
 			}
+			break;
+		case Status::NAVIGATION_STATE_AUTO_RTL:
+			_mode = Modes::Mode::Position;
+			_guidance = Guidance::Hold; // brake until Navigator publishes this activation's target
 			break;
 		case Status::NAVIGATION_STATE_AUTO_LAND:
 			_mode = Modes::Mode::Position;
@@ -1062,6 +1183,11 @@ private:
 			_wind.reset();
 		}
 
+		if (_xy != l.xy_reset_counter || _vxy != l.vxy_reset_counter
+		    || _z != l.z_reset_counter || _vz != l.vz_reset_counter) {
+			_route_entry = 0;
+		}
+
 		// Keep the previous counters current even for inactive axes.
 		_xy = l.xy_reset_counter;
 		_vxy = l.vxy_reset_counter;
@@ -1112,10 +1238,19 @@ private:
 		if (_mode != Modes::Mode::Stabilized && !nav.z) { return 10; }
 		if (_mode == Modes::Mode::Position && !nav.xy) { return 11; }
 
-		if (_guidance == Guidance::Land || _guidance == Guidance::Descend) {
+		if (flying && v.nav_state == Status::NAVIGATION_STATE_AUTO_RTL && _mode == Modes::Mode::Position
+		    && !_landing.active(_arm_time) && routeTarget(v, l, now, nav)) {
+			_guidance = _triplet.current.type == position_setpoint_s::SETPOINT_TYPE_LAND ?
+				    Guidance::RouteLand : Guidance::Route;
+
+		} else {
+			_route_entry = 0;
+		}
+
+		if (_guidance == Guidance::Land || _guidance == Guidance::Descend || _guidance == Guidance::RouteLand) {
 			nav.down_speed = _land_speed;
 
-			if (v.nav_state == Status::NAVIGATION_STATE_AUTO_LAND) {
+			if (v.nav_state == Status::NAVIGATION_STATE_AUTO_LAND || _guidance == Guidance::RouteLand) {
 				home_position_s home{};
 				const bool valid_home = _home.copy(&home) && home.valid_alt && PX4_ISFINITE(home.z);
 				const float bottom = l.dist_bottom_valid && PX4_ISFINITE(l.dist_bottom) ? l.dist_bottom : NAN;
@@ -1292,6 +1427,13 @@ private:
 	px4::atomic<unsigned> _sensor_peak{0}, _read_peak{0}, _compute_peak{0}, _batch_peak{0}, _skipped{0}, _air_skipped{0};
 	Guidance _guidance{};
 	float _height{};
+	PositionSmoothing _route{};
+	uint64_t _route_entry{}, _route_ref{};
+	float _cruise{}, _xy_limit{}, _auto_up{}, _auto_down{}, _accel_up{}, _accel_down{}, _radius{};
+	uORB::Subscription _navigator{ORB_ID(navigator_status)};
+	uORB::Subscription _setpoints{ORB_ID(position_setpoint_triplet)};
+	navigator_status_s _navigator_status{};
+	position_setpoint_triplet_s _triplet{};
 	float _land_high{}, _land_low{}, _land_near{};
 	float _land_speed{}, _land_max{}, _land_crawl{};
 	uORB::Subscription _home{ORB_ID(home_position)};
