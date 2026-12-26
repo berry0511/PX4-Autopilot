@@ -16,6 +16,50 @@ struct HeadingFrames {
 	int initial{-1};
 	float health{-100.f}; // Tracking phase only; not a readiness decision.
 
+	// NED declination is east-positive. Keep the residual tracker in
+	// magnetic axes; rotate only the common navigation frame.
+	double declination_deg{};
+	double motion_enu{}; // motion-only alignment, radians about Up
+
+	// The native 10-degree table interpolates degrees, not unit vectors.
+	// Do not apply a cell that straddles the declination branch cut.
+	template<typename Lookup>
+	static bool continuousCell(float lat, float lon, Lookup lookup)
+	{
+		if (!(fabsf(lat) <= 90.f && fabsf(lon) <= 180.f)) { return false; }
+
+		const float y = fminf(80.f, floorf(lat / 10.f) * 10.f);
+		const float x = fminf(170.f, floorf(lon / 10.f) * 10.f);
+		float lo = 180.f, hi = -180.f;
+
+		for (unsigned corner = 0; corner < 4; ++corner) {
+			const float d = lookup(y + ((corner & 2) ? 10.f : 0.f), x + ((corner & 1) ? 10.f : 0.f));
+			if (!(fabsf(d) <= 180.f)) { return false; }
+			lo = fminf(lo, d);
+			hi = fmaxf(hi, d);
+		}
+
+		return hi - lo < 180.f;
+	}
+
+	void alignNorth(double target_deg, double dt, bool disarmed)
+	{
+		if (!disarmed || dao_connected || !std::isfinite(target_deg) || fabs(target_deg) > 180.
+		    || !(dt > 0. && dt <= .02)) { return; }
+
+		double delta = remainder(target_deg - declination_deg, 360.);
+
+		if (magnetic_seeded) {
+			// Late first fix: slew at most one degree per second before arming.
+			delta = fmax(-dt, fmin(dt, delta));
+		}
+
+		if (fabs(delta) > 1.e-9) {
+			declination_deg = remainder(declination_deg + delta, 360.);
+			absolute = up(motion_enu - declination_deg * (M_PI / 180.));
+		}
+	}
+
 	static bool seedStrength(double strength) { return strength >= .3 && strength <= .9; }
 
 	void seedMagnetic(double yaw, double strength)

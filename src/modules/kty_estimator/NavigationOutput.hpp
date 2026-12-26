@@ -141,7 +141,7 @@ struct NavigationOutput {
 
 	void update(uint64_t now, uint64_t sample, uint64_t session, const matrix::Quatd &q,
 		    const InertialPrediction &state, const NavigationErrors &nav, uint64_t mag, float health,
-		    const vehicle_imu_s *paired = nullptr, bool historical = false, uint64_t accel_end = 0)
+		    const vehicle_imu_s *paired = nullptr, bool historical = false, uint64_t accel_end = 0, double motion_enu = 0.)
 	{
 		if (interrupted || epoch != session || sample < last_heading_aid) {
 			last_heading_aid = 0;
@@ -367,6 +367,7 @@ struct NavigationOutput {
 			packet.up_acceleration = float(-q.rotateVector(dv)(2) * (1.e6 / imu.delta_velocity_dt) - 9.80665);
 			packet.accel_end = accel_end;
 			packet.historical = historical;
+			packet.motion_enu_rad = float(motion_enu);
 			packet.attitude = a;
 			packet.local = l;
 			history.publish(packet);

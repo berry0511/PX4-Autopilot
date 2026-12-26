@@ -245,3 +245,9 @@ arm, no change to commands, mode or arming. This is not a safety interlock.
 KTY_ESO / KTY_HITL data[57] when data[25] != 12: bits 0..2 latched
 roll/pitch/yaw warnings, 3 density usable, 4 voltage usable and enabled,
 5 learning environment unsettled. Failure 12 retains age in this slot.
+
+KTY_XY_SPEED is the startup POSCTL manual vector span (0.5–3 m/s,
+default 1 m/s). The operator chooses the envelope, not an adaptive gain.
+The existing unscaled stick deadband leaves 90% on a single axis. The
+same span scales stick error. No change to altitude, automatic guidance
+or active-stick leveling prediction. Non-default speeds are unqualified.

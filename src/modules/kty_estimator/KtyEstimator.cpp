@@ -3,10 +3,15 @@
 #include "MagneticInputs.hpp"
 #include "HeadingNotice.hpp"
 #include <uORB/topics/kty_mag_status.h>
+#include <uORB/topics/actuator_armed.h>
+#include <uORB/topics/vehicle_land_detected.h>
+#include <uORB/topics/kty_vertical_status.h>
 #include <uORB/topics/parameter_update.h>
 #include <lib/conversion/rotation.h>
 #include <drivers/drv_sensor.h>
 #include "HeadingFrames.hpp"
+#include "MotionHeading.hpp"
+#include <world_magnetic_model/geo_mag_declination.h>
 #include "PvtInput.hpp"
 #include "PvtLever.hpp"
 #include "PositionTrack.hpp"
@@ -411,6 +416,51 @@ private:
 		}
 	}
 
+	uORB::Subscription _north_arm{ORB_ID(actuator_armed)};
+	uORB::Subscription _north_land{ORB_ID(vehicle_land_detected)};
+	bool _site_checked{};
+	float _declination{NAN}, _dip{NAN}, _strength{NAN};
+
+	void updateNorth(double dt)
+	{
+		if (!_output || !_output->vehicle_enabled || _frames.dao_connected) { return; }
+
+		// One site per IMU epoch. No model lookup on unqualified packets,
+		// no resetting the reference on receiver dropouts.
+		const auto &slot = _positions[0];
+		const auto &fix = slot.result;
+
+		if (!_site_checked && fix.available && slot.receipt && slot.state.last
+		    && hrt_elapsed_time(&slot.receipt) <= 250000 && fabs(fix.lat) <= 90. && fabs(fix.lon) <= 180.) {
+			const float lat = static_cast<float>(fix.lat);
+			const float lon = static_cast<float>(fix.lon);
+			_dip = get_mag_inclination_degrees(lat, lon);
+			_strength = get_mag_strength_gauss(lat, lon);
+			_site_checked = true;
+			if (kty::HeadingFrames::continuousCell(lat, lon, get_mag_declination_degrees)
+			    && fabsf(_dip) < 85.f && _strength > 0.f && PX4_ISFINITE(_strength)) {
+				_declination = get_mag_declination_degrees(lat, lon);
+			}
+		}
+
+		if (!PX4_ISFINITE(_declination) || fabs(double(_declination) - _frames.declination_deg) < 1.e-8) { return; }
+
+		_boot_status_sub.update(&_boot_status);
+		actuator_armed_s arm{};
+		vehicle_land_detected_s land{};
+
+		if (_boot_status.arming_state != vehicle_status_s::ARMING_STATE_DISARMED
+		    || !_boot_status.timestamp || hrt_elapsed_time(&_boot_status.timestamp) > 1250000
+		    || !_north_land.copy(&land) || !land.timestamp || hrt_elapsed_time(&land.timestamp) > 1250000
+		    || !land.landed || land.freefall || !_north_arm.copy(&arm)
+		    || !arm.timestamp || hrt_elapsed_time(&arm.timestamp) > 1250000
+		    || arm.armed || arm.armed_time || arm.termination || arm.kill || arm.in_esc_calibration_mode) {
+			return;
+		}
+
+		_frames.alignNorth(_declination, dt, true);
+	}
+
 	void reportHeading(uint64_t now)
 	{
 		if (!_output || !_output->vehicle_enabled || now < _next_notice) { return; }
@@ -441,6 +491,18 @@ private:
 		_next_mag_debug = now + 500000;
 		kty_mag_status_s d{};
 		d.timestamp = now;
+		d.model_valid = PX4_ISFINITE(_declination);
+		d.declination_deg = _declination;
+		d.applied_declination_deg = static_cast<float>(_frames.declination_deg);
+		d.expected_dip_deg = _dip;
+		d.expected_ga = _strength;
+		d.motion_ned_deg = float(-_frames.motion_enu * (180. / M_PI));
+		d.motion_residual_rad = float(_motion.residual);
+		d.motion_weight = float(_motion.weight);
+		d.imu_jerk_xy = float(_motion.imu_rate);
+		d.pvt_jerk_xy = float(_motion.pvt_rate);
+		d.motion_updates = _motion.updates;
+		d.last_motion_sample = _motion.last_update;
 		d.selected = static_cast<int8_t>(selected);
 		d.health = _frames.health;
 		d.heading_aided = aided;
@@ -459,6 +521,13 @@ private:
 			d.timestamp_sample[i] = m.timestamp_sample;
 			d.field_ga[i] = matrix::Vector3f{v[0], v[1], v[2]}.norm();
 			d.tracked_ga[i] = float(slot.tracker.value.norm());
+			d.dip_deg[i] = NAN;
+
+			if (slot.initialized && !slot.stale && m.timestamp_sample && !(_fields.blocked & (1u << i))
+			    && d.tracked_ga[i] > 0.f) {
+				const auto field = _alignment.rotateVector(slot.tracker.value);
+				d.dip_deg[i] = float(atan2(field(2), hypot(field(0), field(1))) * (180. / M_PI));
+			}
 			d.score[i] = float(slot.score);
 			d.score_timestamp_sample[i] = slot.score_timestamp_sample;
 			d.spread_deg_s[i] = float((slot.high - slot.low) * (180. / M_PI));
@@ -526,7 +595,37 @@ private:
 		return false;
 	}
 
-	// Heading comes from calibrated magnetic inputs only.
+	// The absolute heading refinement is independent of magnetic aid
+	// selection. Neither a motion update nor its absence changes admission.
+	void refineNorth(uint64_t sample, double dt, const matrix::Vector3d &specific)
+	{
+		const auto &track = _position_tracks[0];
+		const auto &slot = _positions[0];
+		const auto now = hrt_absolute_time();
+		if (!_output || !_output->vehicle_enabled || !_mid || !_frames.initial_scan_done
+		    || !track.group || !usablePvt(0) || track.epoch != slot.epoch || track.stamp != slot.state.last
+		    || !(_accuracy[0][1] > 0.f && _accuracy[0][1] <= .5f)) {
+			_motion.interrupt();
+			return;
+		}
+
+		actuator_armed_s arm{};
+		vehicle_land_detected_s land{};
+		const bool live = sample <= now && now - sample <= kty::Timing::pair_age_us
+#if defined(CONFIG_ARCH_BOARD_PX4_SITL)
+				  && !_backlog && !_imu.updated()
+#endif
+				  ;
+		const bool flying = _north_arm.copy(&arm) && arm.timestamp && arm.timestamp <= now && now - arm.timestamp <= 1250000
+				    && arm.armed && arm.armed_time && arm.armed_time < sample && !arm.kill && !arm.termination
+				    && !arm.force_motor_stop && !arm.in_esc_calibration_mode
+				    && _north_land.copy(&land) && land.timestamp && land.timestamp <= now && now - land.timestamp <= 1250000
+				    && !land.landed && !land.maybe_landed && !land.ground_contact && !land.freefall;
+		_motion.observe(_frames, sample, track.started, dt, track.delay,
+				{specific(1) * 100., specific(0) * 100., 0.}, track.stamp, track.previous, flying, live);
+	}
+
+	// Magnetic residuals stay in the pre-absolute frame.
 	void trackHeading([[maybe_unused]] uint64_t sample, double dt)
 	{
 		kty::HeadingSelection::Source sources[kty::HeadingSelection::count]{};
@@ -614,12 +713,15 @@ private:
 #endif
 	}
 
+	kty::MotionHeading _motion{};
 	kty::AccMidHistory *_mid{};
 	kty::PositionSelection _position_selection{};
 	bool _selected_latched{};
 	static constexpr int first_gps_slot = 6;
 	kty::PositionTrack _position_tracks[2]{};
 	kty::PvtLever _arms[2]{};
+	kty::PvtLever::PriorAlignment _prior_alignment{};
+	uint64_t _qualified_alignment{};
 	kty::PvtInput _positions[2]{};
 	uORB::Subscription _pvt{ORB_ID(kty_gnss_pvt)};
 
@@ -792,6 +894,7 @@ private:
 			}
 
 			const bool gap = _pvt.get_last_generation() != generation + 1u;
+			if (gap) { ++_z_log.pvt_gaps; }
 			const auto prior = slot.state.last;
 			// Single standard receiver; keep the existing ground accuracy limits.
 			slot.observe(packet, hrt_absolute_time(), _epoch, false, false);
@@ -808,7 +911,22 @@ private:
 				arm.clear();
 
 			} else if (arm.configured() && prior != slot.state.last) {
-				arm.update(slot, *_history, _frames.attitude(_alignment), _last.timestamp_sample, gap);
+				const auto receipt = slot.state.last;
+				const auto latest = _last.timestamp_sample;
+				const bool use_prior = _prior_alignment.usable(receipt, latest, gap);
+				const auto stamp = use_prior ? _prior_alignment.sample : latest;
+				if (!_qualified_alignment || _qualified_alignment != latest) {
+					arm.clear();
+				} else {
+					arm.update(slot, *_history, use_prior ? _prior_alignment.rotation : _frames.attitude(_alignment), stamp, gap);
+				}
+				_z_log.pair_receipt = receipt;
+				_z_log.pair_latest = latest;
+				_z_log.pair_alignment = stamp;
+				_z_log.pair_gyro = arm.gyro_stamp;
+				if (receipt < latest && !use_prior) { ++_z_log.pair_late_rejects; }
+				if (use_prior && arm.ready) { ++_z_log.pair_recoveries; }
+				if (!arm.ready) { ++_z_log.pair_rejects; }
 			}
 		}
 
@@ -822,7 +940,7 @@ private:
 	void trackPositions(uint64_t sample, double dt)
 	{
 		// Gyro-relative FRD to the initial Z-up basis, before tilt or heading correction.
-		_mid->push(kty::accMid(_acc.value));
+		_mid->push(sample, kty::accMid(_acc.value));
 
 		for (unsigned j = 0; j < 2; ++j) {
 			const auto &slot = _positions[j];
@@ -1136,10 +1254,21 @@ private:
 				_mag_start.wait(Startup::Changed);
 			}
 
+			// Do not change north during an in-flight estimator restart.
+			const double prior_declination = _frames.declination_deg;
+			const double prior_motion = _frames.motion_enu;
+			_motion.interrupt();
 			_frames = {};
+			_frames.motion_enu = prior_motion;
+			_frames.declination_deg = prior_declination;
+			_frames.absolute = kty::HeadingFrames::up(prior_motion - prior_declination * (M_PI / 180.));
+			_site_checked = false;
+			_declination = _dip = _strength = NAN;
 
 			if (_history) {
 				_history->reset();
+				_prior_alignment = {};
+				_qualified_alignment = 0;
 
 				if (_mid) {
 					_mid->reset();
@@ -1190,7 +1319,16 @@ private:
 				_last_gyro_dt_us = imu.delta_angle_dt;
 
 				if (_mid) {
+					if (bad_force || quarantine || recovering || _qualified_alignment != _last.timestamp_sample) {
+						_prior_alignment = {};
+					}
 					updatePvt();
+					_prior_alignment = {};
+					if (_arms[0].configured() && _initialization == tilt_aligned && _frames.magnetic_seeded
+					    && kty::PvtLever::PriorAlignment::canStore(_qualified_alignment, _last.timestamp_sample, _epoch,
+									       bad_force || quarantine || recovering || _restart)) {
+						_prior_alignment = {_last.timestamp_sample, _frames.attitude(_alignment)};
+					}
 				}
 			}
 		}
@@ -1220,6 +1358,7 @@ private:
 #endif
 		// Trapezoid integration shares one boundary sample with the next window.
 		if (bad_force || quarantine) {
+			_motion.interrupt();
 			_clip_accel_end = accel_stamp;
 			// Keep the rate tracker on the same validated gyro as the quaternion.
 			_restart = _restart || !_gyro.update(gyro, gyro_dt, _gain);
@@ -1422,6 +1561,7 @@ private:
 
 	void resetBaro()
 	{
+		if (_z_log.steps) { ++_z_log.baro_resets; }
 		_air = {};
 		_baro_start = 0;
 		_interval = 0.;
@@ -1474,14 +1614,24 @@ private:
 		return now;
 	}
 
+	// Account all integration windows, even when the logger samples at 10 Hz.
+	// Never feed these counters back into the state or selection.
+	uORB::Publication<kty_vertical_status_s> _z_report{ORB_ID(kty_vertical_status)};
+	kty_vertical_status_s _z_log{};
+	double _sum_gyro{}, _sum_accel{}, _dz_pred{}, _dv_pred{}, _dz_update{}, _dv_update{};
+
 	// The same MAX bank owns prediction, delayed observations, Z then XY
 	// feedback and the single decimated history write. No GPS requirement for Z.
-	bool navigate(double dt, double force_dt, const matrix::Quatd &attitude, const matrix::Vector3d &force)
+	bool navigate(uint64_t sample, double dt, double force_dt, const matrix::Quatd &attitude, const matrix::Vector3d &force)
 	{
 		auto &nav = *_errors;
 		const auto now = updateBaro();
+		const double start_z = _prediction.position(2);
+		const double start_v = _prediction.velocity(2);
 		if (!_cycle.predictPx4(nav, _prediction, attitude, force, dt, force_dt)) { return false; }
 
+		const double pred_z = _prediction.position(2);
+		const double pred_v = _prediction.velocity(2);
 		const double hz = 1. / dt;
 		kty::GlobalPvtGate::Packet p{};
 		p.readable = p.available = _baro_start && _interval > 0.;
@@ -1514,6 +1664,54 @@ private:
 		const bool baro_ready = result.z.correct && _gate[2].outer && vertical.acquired
 					&& qualified && _peer[2].stability.axis[2].present;
 		nav.z.index = baro_ready ? source : -1;
+
+		auto &z = _z_log;
+		if (!z.steps) {
+			z.epoch = sample;
+			_sum_gyro = _sum_accel = _dz_pred = _dv_pred = _dz_update = _dv_update = 0.;
+		}
+
+		_sum_gyro += dt;
+		_sum_accel += force_dt;
+		_dz_pred += pred_z - start_z;
+		_dv_pred += pred_v - start_v;
+		_dz_update += _prediction.position(2) - pred_z;
+		_dv_update += _prediction.velocity(2) - pred_v;
+		if (z.steps && z.primary != source) { ++z.source_changes; }
+		z.primary = static_cast<int8_t>(source);
+		if (result.z.captured) { ++z.captures; }
+		z.source = static_cast<int8_t>(nav.z.index);
+		++z.steps;
+		if (result.z.correct) { ++z.corrections; }
+
+		// Count even a single rejected tick, without providing feedback to the selector.
+		if (!_gate[0].outer) { ++z.pvt_unavailable; }
+		if (!result.xy.correct) { ++z.xy_uncorrected; }
+
+		if (now - z.timestamp >= 100000) {
+			z.xy_primary = static_cast<int8_t>(_cycle.horizontal.selected);
+			z.pvt_history = _peer[0].channel.history_time;
+			z.baro_history = _peer[2].channel.history_time;
+			z.pvt_position_z = float(_peer[0].channel.position.value(2) * .01);
+			z.pvt_velocity_z = float(_peer[0].channel.velocity.value(2) * .01);
+			z.timestamp = now;
+			z.timestamp_sample = sample;
+			z.baro_sample = _air.timestamp_sample;
+			z.pvt_receipt = _positions[0].receipt;
+			z.dt_gyro_s = float(_sum_gyro);
+			z.dt_accel_s = float(_sum_accel);
+			z.position_m = float(_prediction.position(2) * .01);
+			z.velocity_m_s = float(_prediction.velocity(2) * .01);
+			z.predicted_m = float(_dz_pred * .01);
+			z.predicted_m_s = float(_dv_pred * .01);
+			z.feedback_m = float(_dz_update * .01);
+			z.feedback_m_s = float(_dv_update * .01);
+			z.captured = result.z.captured;
+			z.corrected = result.z.correct;
+			for (int j = 0; j < 3; ++j) { z.bias_flu_m_s2[j] = float(vertical.feedback.body_bias(j) * .01); }
+			_z_report.publish(z);
+		}
+
 		_output->relative_height = true;
 		const int selected = _cycle.horizontal.selected - 6;
 		nav.xy.index = -1;
@@ -1549,6 +1747,7 @@ private:
 
 	void resetPrediction()
 	{
+		_z_log = {};
 		if (_output) {
 			_output->interrupted = true;
 			_output->last_heading_aid = 0;
@@ -1690,6 +1889,8 @@ private:
 		// MAX calls MS_AttitudeHeading before selecting the position correction.
 		// Consume this tick's heading, but project heading inputs with the prior tilt.
 		if (tilt_valid) {
+			updateNorth(imu.delta_angle_dt * 1.e-6);
+			refineNorth(sample, dt, (_frames.correction * _alignment * integral).rotateVector(specific_frd));
 			trackHeading(sample, imu.delta_angle_dt * 1.e-6);
 			_slot.store(_frames.selection.selected);
 
@@ -1716,7 +1917,7 @@ private:
 
 			if (index >= 0 && index < 2 && selected_weight > 0.) {
 				const auto &track = _position_tracks[index];
-				const auto mid = _mid->read(track.delay, 1. / dt, covered);
+				const auto mid = _mid->read(track.delay, covered);
 
 				if (covered) {
 					aided.compute(_frames.correction * _alignment, _frames.absolute, integral,
@@ -1731,6 +1932,7 @@ private:
 		const double weight = _health.weight(score, sample - _epoch);
 
 		if (!tilt_valid) {
+			_motion.interrupt();
 			resetPrediction();
 			return;
 		}
@@ -1767,12 +1969,14 @@ private:
 			}
 		}
 
+		_qualified_alignment = sample;
+
 		// Prediction coverage is separate from navigation selection and tilt aid.
 		const int group = _feedback && !_output ? predictionGroup() : 0;
 
 		if (_feedback) {
 			if (_output) {
-				if (!navigate(imu.delta_angle_dt * 1.e-6, dt, _frames.attitude(_alignment * integral), specific_frd)) {
+				if (!navigate(sample, imu.delta_angle_dt * 1.e-6, dt, _frames.attitude(_alignment * integral), specific_frd)) {
 					resetPrediction();
 					return;
 				}
@@ -1802,7 +2006,7 @@ private:
 #endif
 				const bool historical = buffered() && (backlog || sample > now || now - sample > kty::Timing::pair_age_us);
 				_output->update(now, sample, _epoch, _frames.attitude(_alignment * integral),
-						_prediction, *_errors, mag, _frames.health, buffered() ? &imu : nullptr, historical, accel_end);
+						_prediction, *_errors, mag, _frames.health, buffered() ? &imu : nullptr, historical, accel_end, _frames.motion_enu);
 			}
 		}
 

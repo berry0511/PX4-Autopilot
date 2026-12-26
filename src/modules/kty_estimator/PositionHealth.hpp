@@ -1,6 +1,7 @@
 #pragma once
 
 #include "TiltCorrection.hpp"
+#include "DelayedSample.hpp"
 #include <cstdint>
 
 namespace kty
@@ -11,40 +12,36 @@ class AccMidHistory
 public:
 	void reset() { _count = _next = 0; }
 
-	void push(const matrix::Vector3d &mid)
+	void push(uint64_t now, const matrix::Vector3d &mid)
 	{
+		if (_count && (now <= _last || now - _last > 20000)) { reset(); }
+
+		_last = now;
+		_stamps[_next] = uint32_t(now);
 		_values[_next] = mid;
 		_next = (_next + 1u) % capacity;
-
-		if (_count < capacity) {
-			++_count;
-		}
+		if (_count < capacity) { ++_count; }
 	}
 
-	// Reproduce MAX zero prefill and oldest-sample saturation for scoring.
-	// Separately report whether actual data spans the requested delay.
-	matrix::Vector3d read(double delay, double hz, bool &covered) const
+	matrix::Vector3d read(double delay, bool &covered) const
 	{
-		covered = false;
-
-		if (!std::isfinite(delay) || !std::isfinite(hz) || !(hz > 0.)) {
-			return {};
-		}
-
-		const double steps = delay > 0. ? delay * hz : 0.;
-		const unsigned lag = steps >= capacity ? capacity - 1u : static_cast<unsigned>(steps);
-
-		if (lag >= _count) {
-			return {};
-		}
-
-		covered = steps < capacity;
-		return _values[(_next + capacity - 1u - lag) % capacity];
+		const auto slot = [&](unsigned lag) { return (_next + capacity - 1u - lag) % capacity; };
+		// 1500 x 20 ms at most. Unsigned modular ages remain valid across wrap.
+		const unsigned lag = delayedSample(_count, delay, [&](unsigned n) {
+			return uint32_t(_last) - _stamps[slot(n)];
+		});
+		covered = lag < _count;
+		if (covered) { return _values[slot(lag)]; }
+		// Preserve MAX saturation only as a score input, never as real coverage.
+		if (_count == capacity && std::isfinite(delay) && delay >= 0.) { return _values[_next]; }
+		return {};
 	}
 
 private:
 	static constexpr unsigned capacity = 1500;
 	matrix::Vector3d _values[capacity];
+	uint64_t _last{};
+	uint32_t _stamps[capacity];
 	unsigned _next{}, _count{};
 };
 
@@ -62,7 +59,7 @@ struct PositionHealth {
 	void update(const AccMidHistory &history, double delay, const matrix::Vector3d &td, uint64_t age, double dt)
 	{
 		const double hz = 1. / dt;
-		const auto mid = history.read(delay, hz, covered);
+		const auto mid = history.read(delay, covered);
 		const auto reference = td + matrix::Vector3d{0., 0., 980.665};
 		const double a = mid.norm(), b = reference.norm(), difference = a - b;
 		const double alpha = .8 * dt;

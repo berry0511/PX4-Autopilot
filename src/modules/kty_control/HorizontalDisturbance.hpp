@@ -11,6 +11,9 @@ namespace kty
 class HorizontalDisturbance
 {
 public:
+	uint32_t gapResets() const { return _gaps; }
+	uint32_t joinedPairs() const { return _pairs; }
+
 	void reset()
 	{
 		_last = 0;
@@ -18,7 +21,7 @@ public:
 	}
 
 	matrix::Vector2<double> update(uint64_t tick, bool flying, const matrix::Vector3d &force,
-				      const matrix::Vector3d &axis)
+				      const matrix::Vector3d &axis, uint64_t pair_start = 0, uint64_t split = 0)
 	{
 		if (!flying || !tick || !force.isAllFinite() || !axis.isAllFinite()) {
 			reset();
@@ -29,7 +32,13 @@ public:
 
 		if (tick == _last) { return {_residual.value(0), _residual.value(1)}; }
 
-		const bool continuous = _last && tick > _last && tick - _last < 2 * Timing::period_us;
+		// A validated two-tuple drain is not a sensor gap. Keep the TD state,
+		// advance on the newest measurement only. No stale command or catch-up.
+		const bool joined = _last && _last == pair_start && split > _last && tick > split
+				    && split - _last < 2 * Timing::period_us && tick - split < 2 * Timing::period_us;
+		const bool continuous = joined || (_last && tick > _last && tick - _last < 2 * Timing::period_us);
+		if (joined) { ++_pairs; }
+		if (!continuous && _last) { ++_gaps; }
 		const double dt = continuous ? (tick - _last) * 1.e-6 : 1. / Timing::observer_hz;
 
 		if (!continuous) {
@@ -69,6 +78,7 @@ public:
 	}
 
 private:
+	uint32_t _gaps{}, _pairs{};
 	uint64_t _last{};
 	math::LowPassFilter2p<matrix::Vector3f> _direction{Timing::observer_hz, 5.f};
 	ObserverSection _force[3][2]{};

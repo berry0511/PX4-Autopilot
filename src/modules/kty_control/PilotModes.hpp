@@ -28,10 +28,10 @@ public:
 
 	// Deadband-removed sticks. Use one physical velocity span for both
 	// the requested speed and the M32 error in 50-unit stick coordinates.
-	static void velocityIntent(HorizontalControl::Input &horizontal, double yaw, double pitch, double roll)
+	static void velocityIntent(HorizontalControl::Input &horizontal, double yaw, double pitch, double roll,
+				   double pilot_speed = 100.)
 	{
-		constexpr double pilot_speed = 100.; // cm/s
-		constexpr double velocity_per_unit = pilot_speed / 50.; // same span for demand and measured error
+		const double velocity_per_unit = pilot_speed / 50.; // same span for demand and measured error
 		const matrix::Vector2<double> body{pitch, -roll};
 		const matrix::Vector2<double> intent = matrix::Dcm2<double>(yaw) * body * pilot_speed;
 		const double error = (intent - horizontal.velocity).norm() / velocity_per_unit;
@@ -41,10 +41,13 @@ public:
 		horizontal.goal = intent / fmax(1., body.norm());
 	}
 
+	double speed_cm_s{100.};
+
 	struct Nav {
 		double north{}, east{}, vn{}, ve{}, down{}, vd{}, ad{}; // local NED, SI
 		bool xy{}, z{};
 		matrix::Vector2<double> disturbance{}; // ENU cm/s²
+		double motion_enu{}; // map rotation, not measured airframe rotation
 	};
 
 	void recapture(const Nav &nav)
@@ -82,6 +85,16 @@ public:
 	void resumeAirborne(double published) { _loop.resumeAirborne(published); _allocation_down = NAN; }
 
 	void clear() { _started = _relock_xy = false; _guidance = Guidance::Pilot; _landing = false; _allocation_down = NAN; }
+
+#ifdef KTY_PX4_ALLOCATION
+	void resolveLandingIdle(QuadRateLoop::Command &trace)
+	{
+		trace.request.zero();
+		trace.throttle = 0.;
+		_loop.retainResolvedCommand(trace);
+	}
+
+#endif
 
 	// NED velocity intent for the completed allocation, not the
 	// filtered vertical velocity or the output of the tracker.
@@ -152,6 +165,7 @@ public:
 		QuadRateLoop::AngleTarget t{};
 		t.gain_scale = s.environment;
 		t.yaw = yaw;
+		t.motion_enu = nav.motion_enu;
 		const double pitch = z ? stick(pilot.pitch) : pilot.pitch;
 		const double roll = z ? stick(pilot.roll) : pilot.roll;
 		t.yaw_command = fabs(pilot.yaw) > (z ? neutral : .05) ? AngleTracker::YawCommand::Rate : AngleTracker::YawCommand::Lock;
@@ -201,7 +215,7 @@ public:
 		horizontal.velocity = {nav.ve * 100., nav.vn * 100.};
 
 		if (guidance == Guidance::Pilot && xy && (fabs(pitch) > 0. || fabs(roll) > 0.)) {
-			velocityIntent(horizontal, yaw, pitch, roll);
+			velocityIntent(horizontal, yaw, pitch, roll, speed_cm_s);
 
 		} else if (xy) {
 			// MAX XYLock brakes on entry. Once captured, repeated
@@ -238,7 +252,7 @@ public:
 
 			const bool entering = _guidance == Guidance::Pilot || _guidance == Guidance::VerticalHold
 					      || _guidance == Guidance::Descend;
-			if (entering) { _yaw_goal = yaw; }
+			if (entering) { _yaw_goal = yaw - nav.motion_enu; }
 
 			t.angles = {0., 0., _yaw_goal};
 			t.yaw_command = AngleTracker::YawCommand::Lock;

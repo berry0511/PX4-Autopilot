@@ -82,3 +82,58 @@ write is not rolled back; inspect the ESC separately before any reuse.
 For KTY, inhibit ESC configuration while armed even if demand is zero.
 Discard cached actuator-test overrides at stop and release; deny tests
 while stopped. Does not suppress fresh flight commands on RC release.
+
+## sess159 local navigation investigation — no flight or hardware qualification
+The first admitted site provides a PX4 geomagnetic-table reference. Apply
+declination once in the common NED absolute frame, never to the gyro or
+per-source magnetic residual. Before initial magnetic seed this is direct;
+late changes slew only with fresh disarmed status, at most 1 degree/s.
+No in-flight first-fix step. A late or high-dip fix may leave a partially
+aligned or magnetic heading; heading aid is NOT true-north certification.
+Inspect applied vs model angles. WMM-2020 table epoch 2024.41257 is not a
+live survey. This is not MAX's movement-based heading observer.
+kty_vertical_status accounts prediction and correction separately, not
+a new height estimator. Z response, motion alignment, post-landing torque
+and independent physical compass checks remain open. No release.
+
+North reference follow-up: reject native table cells spanning 180 degrees
+or more, high dip, missing/stale ground or arming reports. This guard does
+not replace the magnetic residual or declare true heading valid. A late
+reference can remain incomplete during flight. Vertical diagnostics include
+primary/capture/barometer reset counters independent of output qualification.
+
+### 2026-12-24 — post-landing idle candidate (not flight qualified)
+
+Approved policy: after actual liftoff, confirmed native landing, continuing assisted RC descent
+(fresh matching channels) or explicit descending AUTO_LAND, low demand and quiet motion for
+150 ms, restrict KTY requests to zero torque and thrust for this arming epoch. This is idle,
+not motor stop. RC kill, loss-stop and termination retain priority. Reflight requires disarm
+and a new arm. A persistent false landing or a bounce after capture cannot be recovered by
+reapplying throttle in the same arm. This does not address impacts before landing confirmation.
+No hardware deployment. See engineering/reports/land-1224-latch for validation and limitations.
+Block new capture on failsafe or substituted navigation. After an observed RC source/count
+change, require a subsequent valid manual sample and matching fresh channels. Exception:
+short hops with no post-lift free-flight land report will not qualify; an unreported switch
+between receivers with the same source identifier is not independently observable.
+The landing RC path rejects MAVLink channel overrides and requires a matching receiver
+frame at or beyond the end of the dwell. A retained but aging stick cannot close the window.
+Simulated receiver transport tests are distinct from unmodified SITL override tests.
+
+Local candidate: single-role PVT / inertial horizontal TD4 derivative
+alignment in the absolute navigation frame, separate from magnetic health
+and the WMM site correction. Map alignment is not an airframe yaw change.
+Loss of coverage freezes learning, not a new heading validity source.
+Physical calibration, magnetic interference and flight accuracy unresolved.
+No flight qualification.
+- Motion follow-up: discard motion history when not flying; rewarm in air. Consume a delayed receiver velocity difference once, at a covering IMU tick. Ground and delayed-PVT boundary checks added. Local software candidate only; no flight clearance.
+
+2026-12-25 · sess162 local candidate, no flight authorization. Match full-rate
+motion and AccMid history by bounded timestamp brackets rather than an
+accelerometer integration duration. Preserve the prior qualified alignment
+for a one-tick PVT delivery inversion, never a newer alignment. Two fully
+validated contiguous input tuples may retain horizontal TD state; only the
+newest force enters once. No change to control deadlines, pre-braking, motor
+parameters, magnetic admission, or the horizontal propagation horizon.
+Added timing and source diagnostics. Hardware causality, field interference,
+height bias, stick response and first XY dropout still require evidence.
+Do not timestamp an alignment from a quarantined tick; only retain completed tilt samples. Reject fallback across reset, quarantine and recovery.

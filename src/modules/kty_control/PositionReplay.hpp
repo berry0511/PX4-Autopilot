@@ -203,7 +203,7 @@ struct PositionReplay {
 			auto &h = health;
 			const auto age = now - started;
 			const double hz = 1. / dt;
-			const Vec mid = history.read(delay, hz, h.covered);
+			const Vec mid = history.read(delay, h.covered);
 			const Vec reference = td.value + Vec{0., 0., 980.665};
 			const double a = sqrt(replay::dot(mid, mid)), b = sqrt(replay::dot(reference, reference));
 			const double difference = a - b;
@@ -302,7 +302,7 @@ struct PositionReplay {
 			phase = Phase::aligned;
 		} else {
 			last = now;
-			history.push(AttitudeReplay::flu(imu.force.value));
+			history.push(now, AttitudeReplay::flu(imu.force.value));
 		}
 		return true;
 	}
@@ -465,7 +465,7 @@ private:
 			return false; // Degenerate quaternion: retry without consuming this tick.
 		} else {
 			last = now;
-			history.push(AttitudeReplay::flu(next.force.value));
+			history.push(now, AttitudeReplay::flu(next.force.value));
 		}
 		imu = next;
 		return true;
@@ -513,7 +513,7 @@ public:
 		}
 		alignment_tick = 0;
 		last = now;
-		history.push(force_flu);
+		history.push(now, force_flu);
 		pure = assessInputs(now, dt, gain, force_flu, inputs, gravity, tracks, selection);
 		// MS_Attitude +44c tests IErr before heading (+2cc4) and the
 		// current score gate (+3054). Even an empty scan finishes at
@@ -530,7 +530,7 @@ public:
 		if (selection.selected.id >= 0) {
 			const auto &t = tracks[selection.selected.id - first];
 			bool covered = false;
-			aid.delayed_flu = history.read(t.delay, 1. / dt, covered);
+			aid.delayed_flu = history.read(t.delay, covered);
 			if (!covered) {
 				return false;
 			}

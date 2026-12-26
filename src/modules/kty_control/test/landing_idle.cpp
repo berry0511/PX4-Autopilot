@@ -1,0 +1,110 @@
+#include "../LandingIdle.hpp"
+#include "../PilotModes.hpp"
+#include <cassert>
+#include <cstdio>
+
+int main()
+{
+	using namespace kty;
+	constexpr uint64_t step = Timing::period_us * Timing::control_divisor;
+	constexpr uint64_t arm = 1000000, lift = 2000000, touchdown = 3000000;
+	manual_control_setpoint_s m{};
+	rc_channels_s rc{};
+	m.data_source = m.SOURCE_RC;
+	m.valid = true;
+	m.timestamp_sample = lift;
+	m.throttle = -.7f;
+	rc.channel_count = 4;
+	for (unsigned i = 0; i < 4; ++i) { rc.function[i] = i; }
+	rc.channels[0] = m.throttle;
+	rc.timestamp = touchdown;
+	assert(LandingIdle::lowStick(m, rc, touchdown));
+	assert(!LandingIdle::lowStick(m, rc, touchdown + 200000));
+	assert(!LandingIdle::lowStick(m, rc, touchdown - 1));
+
+	for (int i = 0; i < 4; ++i) {
+		auto other = rc;
+		other.channels[i] += .01f;
+		assert(!LandingIdle::lowStick(m, other, touchdown));
+		other = rc;
+		other.function[i] = -1;
+		assert(!LandingIdle::lowStick(m, other, touchdown));
+	}
+
+	rc.signal_lost = true;
+	assert(!LandingIdle::lowStick(m, rc, touchdown));
+	rc.signal_lost = false;
+	LandingIdle change{};
+	input_rc_s raw{};
+	raw.input_source = input_rc_s::RC_INPUT_SOURCE_MAVLINK;
+	raw.channel_count = 4;
+	raw.timestamp_last_signal = touchdown;
+	assert(!change.receiverReady(raw, rc, m, touchdown));
+	assert(!change.receiverReady(raw, rc, m, touchdown));
+	m.timestamp_sample = raw.timestamp_last_signal = rc.timestamp = touchdown + step;
+	assert(!change.receiverReady(raw, rc, m, rc.timestamp));
+	raw.input_source = input_rc_s::RC_INPUT_SOURCE_PX4FMU_SBUS;
+	assert(!change.receiverReady(raw, rc, m, rc.timestamp));
+	m.timestamp_sample = raw.timestamp_last_signal = rc.timestamp = touchdown + 2 * step;
+	assert(change.receiverReady(raw, rc, m, rc.timestamp));
+	raw.input_source = input_rc_s::RC_INPUT_SOURCE_PX4FMU_CRSF;
+	assert(!change.receiverReady(raw, rc, m, rc.timestamp));
+	assert(!change.receiverReady(raw, rc, m, rc.timestamp));
+	m.timestamp_sample = raw.timestamp_last_signal = rc.timestamp = touchdown + 3 * step;
+	assert(change.receiverReady(raw, rc, m, rc.timestamp));
+	raw.rc_failsafe = true;
+	assert(!change.receiverReady(raw, rc, m, rc.timestamp));
+	assert(!LandingIdle::authorized(true, 18, 18));
+	assert(!LandingIdle::authorized(false, 2, 18));
+	assert(LandingIdle::authorized(false, 18, 18));
+	m.data_source = m.SOURCE_MAVLINK_0;
+	assert(!LandingIdle::lowStick(m, rc, rc.timestamp));
+
+	for (unsigned fault = 0; fault <= 24; ++fault) {
+		LandingIdle hold{};
+		vehicle_land_detected_s d{};
+		d.timestamp = lift + 10000;
+		assert(!hold.update(d.timestamp, arm, lift, 2, d, fault != 1, false, 50., 1., .1));
+		d.timestamp = touchdown;
+		d.landed = d.maybe_landed = d.ground_contact = d.has_low_throttle = d.in_descend = true;
+		bool active = false;
+		for (uint64_t dt = 0; dt <= 200000; dt += step) {
+			auto l = d;
+			switch (fault) {
+			case 2: l.landed = false; break;
+			case 3: l.maybe_landed = false; break;
+			case 4: l.ground_contact = false; break;
+			case 5: l.freefall = true; break;
+			case 6: l.horizontal_movement = true; break;
+			case 7: l.vertical_movement = true; break;
+			case 8: l.rotational_movement = true; break;
+			case 9: l.has_low_throttle = false; break;
+			case 10: l.in_descend = false; break;
+			case 11: l.timestamp = arm - 1; break;
+			case 12: l.timestamp = touchdown + 500000; break;
+			case 13: if (dt >= 100000 && dt < 120000) { l.landed = false; } break;
+			case 14: if (dt >= 100000 && dt < 120000) { hold.interrupt(); } break;
+			case 15: if (dt >= 100000 && dt < 140000) { continue; } break;
+			default: break;
+			}
+			active = hold.update(touchdown + dt, fault == 16 ? lift : arm, fault == 17 ? 0 : lift,
+					     fault == 18 && dt >= 100000 ? 1 : 2, l, false, fault == 24 ? touchdown : (fault != 19 ? touchdown + dt : 0),
+					     fault == 20 ? 15. : 10., fault == 21 ? .12 : fault == 22 ? NAN : 0.,
+					     fault == 23 ? .15 : .05);
+			assert(active == (!fault && dt >= 150000));
+		}
+		if (!fault) {
+			hold.interrupt();
+			assert(hold.update(4000000, arm, 0, 0, {}, false, false, 90., 2., 3.));
+			assert(!hold.active(0) && !hold.update(5000000, 4500000, 0, 2, d, false, false, 45., 0., 0.));
+		}
+	}
+	PilotModes modes;
+	QuadRateLoop::Trace trace{};
+	trace.request = {1., 2., 3.};
+	trace.throttle = 91.;
+	trace.flight.airborne = true;
+	modes.resolveLandingIdle(trace);
+	assert(trace.request.norm() == 0. && trace.throttle == 0. && trace.flight.airborne);
+	printf("PASS %u Hz: entry, 24 counterexamples, RC freshness/mapping, epoch and resolved output\n", Timing::observer_hz);
+}
