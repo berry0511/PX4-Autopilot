@@ -815,9 +815,6 @@ transition_result_t Commander::disarm(arm_disarm_reason_t calling_reason, bool f
 	_vehicle_status.arming_state = vehicle_status_s::ARMING_STATE_DISARMED;
 	_vehicle_status.latest_disarming_reason = (uint8_t)calling_reason;
 	_vehicle_status.takeoff_time = 0;
-#if defined(CONFIG_MODULES_KTY_CONTROL)
-	_kty_last_landing = _kty_last_lift = 0;
-#endif
 
 	_have_taken_off_since_arming = false;
 
@@ -2460,18 +2457,10 @@ void Commander::landDetectorUpdate()
 		// Only take actions if armed
 		if (isArmed()) {
 			if (!was_landed && _vehicle_land_detected.landed) {
-#if defined(CONFIG_MODULES_KTY_CONTROL)
-				// A cancelled ground ramp can also restore landed. Retire
-				// that interval without inventing a landing event.
-				const bool report_landing = _kty_last_lift > _kty_last_landing;
-				_kty_last_landing = _vehicle_land_detected.timestamp;
-#else
-				const bool report_landing = true;
+#if !defined(CONFIG_MODULES_KTY_CONTROL)
+				mavlink_log_info(&_mavlink_log_pub, "Landing detected\t");
+				events::send(events::ID("commander_landing_detected"), events::Log::Info, "Landing detected");
 #endif
-				if (report_landing) {
-					mavlink_log_info(&_mavlink_log_pub, "Landing detected\t");
-					events::send(events::ID("commander_landing_detected"), events::Log::Info, "Landing detected");
-				}
 
 			} else if (was_landed && !_vehicle_land_detected.landed) {
 				// Preserve PX4's auto-disarm interlock even without a control-state report.
@@ -2499,15 +2488,17 @@ void Commander::landDetectorUpdate()
 #if defined(CONFIG_MODULES_KTY_CONTROL)
 	// A throttle ramp can clear landed before lift. Consume the MAX observation
 	// independently of the slower land detector; never use it to grant disarm.
-	if (isArmed() && !_vehicle_land_detected.landed && _kty_last_lift <= _kty_last_landing) {
+	if (isArmed() && !_vehicle_status.takeoff_time && !_vehicle_land_detected.landed) {
 		kty_flight_state_s state{};
 
-		if (_kty_flight_state_sub.copy(&state)
-		    && kty::confirmedLift(hrt_absolute_time(), _vehicle_status.armed_time, _kty_last_landing,
-					 _kty_last_lift, state)) {
-			_kty_last_lift = state.lift_time;
-			reportTakeoff(state.lift_time);
-			_status_changed = true;
+		if (_kty_flight_state_sub.update(&state) && state.airborne) {
+			const hrt_abstime now = hrt_absolute_time();
+
+			if (state.timestamp_sample > _vehicle_status.armed_time && state.timestamp_sample <= state.timestamp
+			    && state.timestamp <= now && now - state.timestamp_sample <= 50_ms) {
+				reportTakeoff(state.timestamp_sample);
+				_status_changed = true;
+			}
 		}
 	}
 #endif
@@ -2748,12 +2739,9 @@ void Commander::checkKtyMotorSafety()
 
 void Commander::reportTakeoff(hrt_abstime sample)
 {
+#if !defined(CONFIG_MODULES_KTY_CONTROL)
 	mavlink_log_info(&_mavlink_log_pub, "Takeoff detected\t");
 	events::send(events::ID("commander_takeoff_detected"), events::Log::Info, "Takeoff detected");
-
-#if defined(CONFIG_MODULES_KTY_CONTROL)
-	// Do not restart COM_FLT_TIME_MAX or the Home correction window on a re-lift.
-	if (_vehicle_status.takeoff_time) { return; }
 #endif
 	_vehicle_status.takeoff_time = sample;
 	_home_position.setTakeoffTime(sample);

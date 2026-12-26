@@ -173,6 +173,7 @@ private:
 	vehicle_land_detected_s _land_detected{};
 #if defined(CONFIG_MODULES_KTY_CONTROL)
 	kty::FlightClock _flight_clock{};
+	orb_advert_t _flight_log_pub{nullptr};
 #else
 	hrt_abstime _takeoff_time{0};
 #endif

@@ -83,7 +83,6 @@
 #if defined(CONFIG_MODULES_KTY_CONTROL)
 #include <uORB/topics/actuator_motors.h>
 #include <uORB/topics/kty_flight_state.h>
-#include <lib/kty/FlightEvidence.hpp>
 #include <uORB/topics/kty_hold_transition.h>
 #include <uORB/topics/navigator_status.h>
 #include <uORB/topics/kty_attitude_loss.h>
@@ -342,7 +341,6 @@ private:
 	uORB::Subscription _kty_ground_imu{ORB_ID(sensor_combined)};
 	uORB::Subscription _kty_loss_sub{ORB_ID(kty_attitude_loss)};
 	uORB::Subscription _kty_attitude_sub{ORB_ID(vehicle_attitude)};
-	hrt_abstime _kty_last_landing{}, _kty_last_lift{};
 	uORB::Subscription _kty_flight_state_sub{ORB_ID(kty_flight_state)};
 #endif
 	uORB::Subscription					_vtol_vehicle_status_sub{ORB_ID(vtol_vehicle_status)};

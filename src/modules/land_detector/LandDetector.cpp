@@ -39,6 +39,9 @@
  */
 
 #include "LandDetector.h"
+#if defined(CONFIG_MODULES_KTY_CONTROL)
+#include "KtyFlightEvents.hpp"
+#endif
 
 using namespace time_literals;
 
@@ -184,8 +187,16 @@ void LandDetector::Run()
 	// set the flight time when disarming (not necessarily when landed, because all param changes should
 	// happen on the same event and it's better to set/save params while not in armed state)
 #if defined(CONFIG_MODULES_KTY_CONTROL)
-	const bool confirmed = kty::confirmedLift(now_us, _armed_time, _flight_clock.closed, _flight_clock.start, _flight);
-	const uint64_t elapsed = _flight_clock.update(now_us, _armed_time, landDetected, confirmed ? _flight.lift_time : 0);
+	// Observe both edges at their source: the depth-one land report may
+	// coalesce a short touchdown before Commander next runs.
+	const uint64_t elapsed = _flight_clock.observe(now_us, _armed_time, landDetected, _flight);
+
+	if (_flight_clock.event == kty::FlightClock::Event::Lift) {
+		kty_flight_events::takeoff(&_flight_log_pub);
+
+	} else if (_flight_clock.event == kty::FlightClock::Event::Land) {
+		kty_flight_events::landing(&_flight_log_pub);
+	}
 
 	if (elapsed) {
 		_total_flight_time += elapsed;

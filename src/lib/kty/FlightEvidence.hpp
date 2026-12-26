@@ -19,11 +19,22 @@ inline bool confirmedLift(uint64_t now, uint64_t arm, uint64_t last_land, uint64
 // Consume each MAX lift stamp once, including when several flights
 // share one arm epoch. Only LandDetector persists the total, on disarm.
 struct FlightClock {
+	enum class Event { None, Lift, Land };
+	Event event{Event::None};
 	uint64_t start{}, closed{}, pending{}, epoch{};
+
+	uint64_t observe(uint64_t now, uint64_t arm, bool landed, const kty_flight_state_s &s)
+	{
+		const bool lift = confirmedLift(now, arm, closed, start, s);
+		return update(now, arm, landed, lift ? s.lift_time : 0);
+	}
 
 	uint64_t update(uint64_t now, uint64_t arm, bool landed, uint64_t takeoff)
 	{
+		event = Event::None;
+
 		if (start && (landed || arm != epoch)) {
+			if (arm == epoch && landed) { event = Event::Land; }
 			if (now > start) { pending += now - start; }
 			start = 0;
 		}
@@ -35,6 +46,7 @@ struct FlightClock {
 
 		} else if (!start && takeoff > arm && takeoff > closed && takeoff <= now) {
 			start = takeoff;
+			event = Event::Lift;
 		}
 
 		if (arm) { return 0; }

@@ -31,6 +31,21 @@ int main()
 	s.landing_idle = true;
 	assert(!kty::confirmedLift(now, arm, 0, 0, s));
 
+	// A one-sample landing can be shorter than a Commander poll. Count
+	// it once, ignore the previous lift and wait for a genuinely new one.
+	kty::FlightClock pulse{};
+	using Event = kty::FlightClock::Event;
+	s.landing_idle = false;
+	s.lift_time = now - dt;
+	assert(!pulse.observe(now, arm, false, s) && pulse.event == Event::Lift);
+	assert(!pulse.observe(now + dt, arm, true, s) && pulse.event == Event::Land);
+	s.timestamp = s.timestamp_sample = now + 2 * dt;
+	assert(!pulse.observe(now + 2 * dt, arm, false, s) && pulse.event == Event::None);
+	s.lift_time = s.timestamp = s.timestamp_sample = now + 3 * dt;
+	assert(!pulse.observe(now + 3 * dt, arm, false, s) && pulse.event == Event::Lift);
+	assert(!pulse.observe(now + 4 * dt, arm, false, s) && pulse.event == Event::None);
+	assert(pulse.observe(now + 5 * dt, 0, true, s) == 4 * dt && pulse.event == Event::None);
+
 	kty::FlightClock c{};
 	assert(!c.update(arm, arm, true, 0));
 	assert(!c.update(arm + dt, arm, false, 0));
