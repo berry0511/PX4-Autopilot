@@ -120,7 +120,7 @@ private:
 				_msg.landed_state = MAV_LANDED_STATE_ON_GROUND;
 
 #if defined(CONFIG_MODULES_KTY_CONTROL)
-			} else if (!current || !state.airborne || state.landing_idle
+			} else if (!current || !state.airborne || !state.lift_confirmed || state.landing_idle
 				   || status.takeoff_time <= status.armed_time || status.takeoff_time > now) {
 				if (current && !state.airborne) {
 					_msg.landed_state = MAV_LANDED_STATE_ON_GROUND;

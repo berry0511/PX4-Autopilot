@@ -140,6 +140,9 @@ private:
 	using Guidance = Modes::Guidance;
 	using Status = vehicle_status_s;
 
+	// Presentation only. Neither PX4 landing nor an idle release can
+	// create a new MAX lift transition. A zero-sample withdrawal is not
+	// an observation that MAX returned to ground.
 	void reportFlight(uint64_t now, uint64_t sample)
 	{
 		kty_flight_state_s state{};
@@ -147,6 +150,32 @@ private:
 		state.timestamp_sample = sample;
 		state.airborne = sample && _trace.flight.airborne;
 		state.landing_idle = _landing.active(_arm_time);
+
+		if (sample) {
+			vehicle_land_detected_s land{};
+
+			if (!state.airborne || state.landing_idle) {
+				_lift_confirmed = false;
+
+			} else if (!_reported_airborne) {
+				_lift_confirmed = true;
+				_seen_unlanded = false;
+			}
+
+			if (_lift_confirmed && _land.copy(&land) && land.timestamp > _arm_time
+			    && land.timestamp <= now && now - land.timestamp <= 1250000) {
+				if (!land.landed) {
+					_seen_unlanded = true;
+
+				} else if (_seen_unlanded) {
+					_lift_confirmed = false;
+				}
+			}
+
+			_reported_airborne = state.airborne;
+			state.lift_confirmed = _lift_confirmed;
+		}
+
 		_flight_state.publish(state);
 	}
 
@@ -1098,6 +1127,7 @@ private:
 			stop(hrt_absolute_time());
 			clear();
 			_arm_time = v.armed_time;
+			_reported_airborne = _lift_confirmed = _seen_unlanded = false;
 			_sent = 0;
 			_ready_sample = 0;
 			if (_arm_time) {
@@ -1517,6 +1547,7 @@ private:
 	uint64_t _arm_time{}, _failure_time{}, _failure_gyro{}, _failure_accel{};
 	uint32_t _failure_gdt{}, _failure_adt{};
 	uint8_t _nav_state{};
+	bool _reported_airborne{}, _lift_confirmed{}, _seen_unlanded{};
 	uORB::Publication<kty_flight_state_s> _flight_state{ORB_ID(kty_flight_state)};
 	uORB::Subscription _mission{ORB_ID(mission_result)};
 	uint64_t _takeoff_entry{};
