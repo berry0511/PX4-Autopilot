@@ -336,9 +336,20 @@ private:
 
 	bool landingIdle(kty::LandingIdle &candidate, const Status &v, uint64_t sample)
 	{
-		if (candidate.active(_arm_time)) { return true; }
-		if (!v.takeoff_time || v.takeoff_time <= _arm_time
-		    || !kty::LandingIdle::authorized(v.failsafe, v.nav_state_user_intention, v.nav_state)) {
+		const bool selected = kty::LandingIdle::authorized(v.failsafe, v.nav_state_user_intention, v.nav_state);
+
+		if (candidate.active(_arm_time)) {
+			if (selected && !_queued && _guidance == Guidance::Takeoff) {
+				candidate.release(_arm_time, sample, v.nav_state_timestamp);
+
+			} else if (selected && !_queued && _guidance == Guidance::Pilot && _takeoff_stick) {
+				candidate.release(_arm_time, sample, _pilot_stamp);
+			}
+
+			return candidate.active(_arm_time);
+		}
+
+		if (!v.takeoff_time || v.takeoff_time <= _arm_time || !selected) {
 			candidate.interrupt();
 			return false;
 		}
@@ -1032,8 +1043,9 @@ private:
 
 		// A mode switch can arrive on an observer-only tick.
 		// Invalidate both commands even when the divider is not due.
-		_climb = _running && _guidance == Guidance::Pilot && _mode != Modes::Mode::Stabilized
-			 && pilot.throttle > Modes::neutral;
+		_takeoff_stick = _running && _guidance == Guidance::Pilot
+				 && !Modes::idleStick(_mode == Modes::Mode::Stabilized, pilot.throttle);
+		_climb = _takeoff_stick && _mode != Modes::Mode::Stabilized;
 		if (_source != m.data_source) { _landing.interrupt(); }
 		if (!_climb || _source != m.data_source) { _ramp_sequence = false; }
 		_source = m.data_source;
@@ -1162,6 +1174,7 @@ private:
 	bool _running{}, _queued{}, _climb{}, _ramp_sequence{}, _skipped_once{};
 	double _sent_throttle{};
 	uint8_t _source{};
+	bool _takeoff_stick{};
 	uint64_t _pilot_stamp{};
 	uint64_t _candidate_start{}, _read_delay{};
 	float _failure_read{}, _failure_compute{}, _failure_age{};

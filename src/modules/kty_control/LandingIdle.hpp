@@ -10,9 +10,9 @@
 namespace kty
 {
 // This is a restriction on KTY allocation requests, never an arming or
-// landing decision. Only a later Commander arming epoch can lift it.
+// landing decision. A fresh takeoff demand can end idle within one arm.
 struct LandingIdle {
-	uint64_t epoch{}, airborne_stamp{}, last{}, since{}, captured_arm{};
+	uint64_t epoch{}, airborne_stamp{}, last{}, since{}, captured_at{};
 	uint8_t mode{}, receiver{}, channels{};
 	uint64_t receiver_since{};
 
@@ -45,7 +45,16 @@ struct LandingIdle {
 		return !failsafe && intended == actual;
 	}
 
-	bool active(uint64_t arm) const { return captured_arm && arm == captured_arm; }
+	bool active(uint64_t arm) const { return captured_at && arm == epoch; }
+	// A mode change, neutral stick, or stale demand alone must not
+	// re-enable differential thrust on the ground.
+	bool release(uint64_t arm, uint64_t sample, uint64_t demand)
+	{
+		if (!active(arm) || demand <= captured_at || demand > sample) { return false; }
+		*this = {};
+		return true;
+	}
+
 	void interrupt() { last = since = 0; }
 
 	static bool lowStick(const manual_control_setpoint_s &m, const rc_channels_s &rc, uint64_t now)
@@ -72,6 +81,7 @@ struct LandingIdle {
 		if (active(arm)) { return true; }
 
 		if (epoch != arm) {
+			captured_at = 0;
 			epoch = arm;
 			airborne_stamp = 0;
 			interrupt();
@@ -98,7 +108,7 @@ struct LandingIdle {
 		// The deadline must also be crossed by an actual descent input.
 		// A repeated, still-fresh last RC frame cannot complete the dwell.
 		if (sample - since < 150000 || descent_sample < since + 150000) { return false; }
-		captured_arm = arm;
+		captured_at = sample;
 		return true;
 	}
 };

@@ -96,6 +96,16 @@ int main()
 		if (!fault) {
 			hold.interrupt();
 			assert(hold.update(4000000, arm, 0, 0, {}, false, false, 90., 2., 3.));
+			auto retry = hold;
+			assert(!retry.release(arm, 4000000, 0));
+			assert(!retry.release(arm, 4000000, touchdown));
+			assert(!retry.release(arm, 4000000, retry.captured_at));
+			assert(!retry.release(arm, 4000000, 4000001));
+			assert(!retry.release(arm + 1, 4000000, 3900000));
+			assert(retry.active(arm));
+			assert(retry.release(arm, 4000000, 3900000));
+			assert(!retry.active(arm) && !retry.airborne_stamp);
+			assert(!retry.update(4100000, arm, lift, 2, d, false, 4100000, 0., 0., 0.));
 			assert(!hold.active(0) && !hold.update(5000000, 4500000, 0, 2, d, false, false, 45., 0., 0.));
 		}
 	}
