@@ -210,7 +210,11 @@ int do_esc_calibration(orb_advert_t *mavlink_log_pub)
 	// 3 Wait for user to connect power
 	while (output_ok) {
 		hrt_abstime now = hrt_absolute_time();
+#if defined(CONFIG_MODULES_KTY_CONTROL)
+		const bool new_battery = battery_status_sub.update();
+#else
 		battery_status_sub.update();
+#endif
 
 		if (now > (timeout_start + 1_s) && (battery_status_sub.get().current_a > current_before_calibration + 1.f)) {
 			// Safety termination, current rises immediately, user didn't unplug power before
@@ -221,7 +225,7 @@ int do_esc_calibration(orb_advert_t *mavlink_log_pub)
 		if (!battery_connected_before_calibration && battery_status_sub.get().connected) {
 #if defined(CONFIG_MODULES_KTY_CONTROL)
 			const auto stamp = battery_status_sub.get().timestamp;
-			connection_observed = stamp > timeout_start && stamp <= now && now <= timeout_start + 6_s;
+			connection_observed = new_battery && stamp > timeout_start && stamp <= now && now <= timeout_start + 6_s;
 
 			if (connection_observed) { break; }
 
@@ -241,6 +245,19 @@ int do_esc_calibration(orb_advert_t *mavlink_log_pub)
 		px4_usleep(50_ms);
 	}
 
+#if defined(CONFIG_MODULES_KTY_CONTROL)
+	// A stale connection sample cannot confirm either endpoint. This
+	// affects reporting only; always retain the low and release sequence.
+	auto still_connected = [&]() {
+		if (!battery_status_sub.update()) { return false; }
+
+		const auto &battery = battery_status_sub.get();
+		const hrt_abstime now = hrt_absolute_time();
+		return battery.connected && battery.timestamp > timeout_start
+		       && battery.timestamp <= now && now - battery.timestamp < 1_s;
+	};
+#endif
+
 	// 4 Wait for ESCs to measure high signal
 	if (output_ok && !calibration_failed) {
 #if defined(CONFIG_MODULES_KTY_CONTROL)
@@ -253,6 +270,9 @@ int do_esc_calibration(orb_advert_t *mavlink_log_pub)
 		calibration_log_info(mavlink_log_pub, "[cal] Battery connected");
 #endif
 		px4_usleep(3_s);
+#if defined(CONFIG_MODULES_KTY_CONTROL)
+		connection_observed = connection_observed && still_connected();
+#endif
 	}
 
 	// 5 Set motors to low
@@ -265,6 +285,7 @@ int do_esc_calibration(orb_advert_t *mavlink_log_pub)
 		px4_usleep(5_s);
 #if defined(CONFIG_MODULES_KTY_CONTROL)
 		output_ok = kty_pwm_calibration_available(1000);
+		connection_observed = connection_observed && still_connected();
 #endif
 	}
 
@@ -279,7 +300,7 @@ int do_esc_calibration(orb_advert_t *mavlink_log_pub)
 
 #if defined(CONFIG_MODULES_KTY_CONTROL)
 	if (!connection_observed) {
-		calibration_log_critical(mavlink_log_pub, CAL_QGC_FAILED_MSG, "ESC calibration unconfirmed: no battery connection");
+		calibration_log_critical(mavlink_log_pub, CAL_QGC_FAILED_MSG, "ESC calibration unconfirmed: battery status");
 		return PX4_ERROR;
 	}
 
