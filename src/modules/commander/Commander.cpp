@@ -703,7 +703,7 @@ transition_result_t Commander::arm(arm_disarm_reason_t calling_reason, bool run_
 
 	if (!ktyLossActionReady()) {
 		events::send(events::ID("commander_kty_arm_no_loss_action"), events::Log::Critical,
-			     "Arming denied: RC loss action or Navigator unavailable");
+			     "Arming denied: Loss action or Navigator unavailable");
 		tune_negative(true);
 		return TRANSITION_DENIED;
 	}
@@ -1552,7 +1552,11 @@ Commander::handle_command(const vehicle_command_s &cmd)
 				} else if ((int)(cmd.param7) == 1) {
 					/* do esc calibration */
 #if defined(CONFIG_MODULES_KTY_CONTROL)
-					if (_kty_stop_arm) {
+					const hrt_abstime now = hrt_absolute_time();
+
+					if (_kty_stop_arm || _actuator_armed.kill || _actuator_armed.termination || _actuator_armed.lockdown
+					    || cmd.timestamp <= _actuator_armed.authorization_timestamp || cmd.timestamp > now
+					    || now - cmd.timestamp > 100_ms || (_safety.isButtonAvailable() && !_safety.isSafetyOff())) {
 						answer_command(cmd, vehicle_command_ack_s::VEHICLE_CMD_RESULT_DENIED);
 						return true;
 					}
@@ -1836,7 +1840,8 @@ void Commander::handleCommandsFromModeExecutors()
 unsigned Commander::handleCommandActuatorTest(const vehicle_command_s &cmd)
 {
 #if defined(CONFIG_MODULES_KTY_CONTROL)
-	if (_actuator_armed.kill || _actuator_armed.force_motor_stop) {
+	if (_actuator_armed.kill || _actuator_armed.lockdown || _actuator_armed.termination
+	    || _actuator_armed.in_esc_calibration_mode || (_actuator_armed.force_motor_stop && !_kty_ground_test)) {
 		return vehicle_command_ack_s::VEHICLE_CMD_RESULT_DENIED;
 	}
 
@@ -1896,6 +1901,7 @@ unsigned Commander::handleCommandActuatorTest(const vehicle_command_s &cmd)
 		}
 
 		actuator_test.timestamp = cmd.timestamp;
+		actuator_test.fault_ground_test = _actuator_armed.force_motor_stop && _kty_ground_test;
 	}
 
 #endif
@@ -2208,6 +2214,16 @@ void Commander::run()
 		// _actuator_armed.in_esc_calibration_mode // VEHICLE_CMD_PREFLIGHT_CALIBRATION
 
 #if defined(CONFIG_MODULES_KTY_CONTROL)
+		// Finish or revoke calibration before publishing this snapshot. A
+		// disallowed interval ends the session, even after kill is released.
+		checkWorkerThread();
+
+		if (_actuator_armed.kill || _actuator_armed.lockdown || _actuator_armed.termination
+		    || _kty_stop_arm || (_safety.isButtonAvailable() && !_safety.isSafetyOff())) {
+			_actuator_armed.in_esc_calibration_mode = false;
+		}
+
+		const bool previous_ground_test = _kty_ground_test;
 		checkKtyMotorSafety();
 
 		// Keep the most recent edge in the same snapshot even when an output
@@ -2217,6 +2233,8 @@ void Commander::run()
 		    || _actuator_armed.kill != actuator_armed_prev.kill
 		    || _actuator_armed.lockdown != actuator_armed_prev.lockdown
 		    || _actuator_armed.termination != actuator_armed_prev.termination
+		    || _actuator_armed.in_esc_calibration_mode != actuator_armed_prev.in_esc_calibration_mode
+		    || previous_ground_test != _kty_ground_test
 		    || _actuator_armed.force_motor_stop != actuator_armed_prev.force_motor_stop) {
 			_actuator_armed.authorization_timestamp = hrt_absolute_time();
 		}
@@ -2253,8 +2271,9 @@ void Commander::run()
 			_failure_detector.publishStatus(_health_and_arming_checks.getEscArmStatus(), _health_and_arming_checks.getMotorFailureMask());
 		}
 
+#if !defined(CONFIG_MODULES_KTY_CONTROL)
 		checkWorkerThread();
-
+#endif
 		updateTunes();
 		control_status_leds(_status_changed, _battery_warning);
 
@@ -2492,31 +2511,29 @@ static bool validKtyMotors(const actuator_motors_s &motors)
 
 bool Commander::ktyLossActionReady()
 {
-	int32_t action{};
+	int32_t rc{}, link{};
 
-	if (param_get(param_handle(px4::params::NAV_RCL_ACT), &action) != PX4_OK) { return false; }
-
-	switch (action) {
-	case 1: // Hold
-	case 3: // Land
-	case 7: // Hold as a regular mode
-		return true;
-
-	case 2: { // Return: require execution capability, not a current Home fix.
-			navigator_status_s nav{};
-			if (!UserModeIntention::ktyDirectReturn() || !_kty_navigator_sub.copy(&nav)) { return false; }
-
-			const auto now = hrt_absolute_time();
-			return nav.timestamp && nav.timestamp <= now && now - nav.timestamp <= 1500_ms;
-		}
-
-	case 5: // Terminate
-	case 6: // Disarm
-		return true;
-
-	default:
+	if (param_get(param_handle(px4::params::NAV_RCL_ACT), &rc) != PX4_OK
+	    || param_get(param_handle(px4::params::NAV_DLL_ACT), &link) != PX4_OK) {
 		return false;
 	}
+
+	// Only data-link loss allows Disabled; only RC allows regular Hold.
+	const auto supported = [](int32_t action) {
+		return action == 1 || action == 2 || action == 3 || action == 5 || action == 6;
+	};
+
+	if ((!supported(rc) && rc != 7) || (!supported(link) && link != 0)) { return false; }
+
+	if (rc != 2 && link != 2) { return true; }
+
+	// Return requires execution capability, not a current Home fix.
+	navigator_status_s nav{};
+
+	if (!UserModeIntention::ktyDirectReturn() || !_kty_navigator_sub.copy(&nav)) { return false; }
+
+	const auto now = hrt_absolute_time();
+	return nav.timestamp && nav.timestamp <= now && now - nav.timestamp <= 1500_ms;
 }
 
 bool Commander::ktyControlReady()
@@ -2568,39 +2585,60 @@ void Commander::checkKtyMotorSafety()
 		}
 	}
 
-	// Monitor completed allocations, not changes of thrust, callback count
-	// or actuator publication time. A controller receipt starts the clock
-	// even when the allocator never delivers the first result. Merely being
-	// armed, or waiting for a first control demand, is not a failure.
-	if (!arm || _kty_stop_arm || _actuator_armed.kill || _actuator_armed.lockdown
-	    || _actuator_armed.termination || _actuator_armed.in_esc_calibration_mode) {
+	// Separate producer liveness from flight progress. The allocator only
+	// publishes on a matched pair. A zero pair can prove a live callback
+	// during kill, but can never extend a flight command's deadline.
+	if (!arm || _kty_stop_arm || _actuator_armed.lockdown || _actuator_armed.termination
+	    || _actuator_armed.in_esc_calibration_mode) {
 		_kty_progress = 0;
+		_kty_live = 0;
 
 	} else {
 		const hrt_abstime edge = math::max(arm, _actuator_armed.authorization_timestamp);
 
-		if (_kty_progress <= edge) {
-			_kty_progress = 0;
-			kty_flight_state_s state{};
+		if (_kty_live < arm) { _kty_live = arm; }
 
-			if (_kty_flight_state_sub.copy(&state) && state.timestamp_sample > edge
-			    && state.timestamp_sample <= state.timestamp && state.timestamp <= hrt_absolute_time()) {
-				_kty_progress = state.timestamp_sample;
-			}
-		}
-
+		kty_flight_state_s state{};
+		const bool waiting = _kty_progress <= edge || _actuator_armed.kill;
+		const bool receipt = waiting && _kty_flight_state_sub.copy(&state);
 		actuator_motors_s motors{};
 		const bool available = _kty_motors_sub.copy(&motors);
 		const hrt_abstime now = hrt_absolute_time();
 
-		if (available && validKtyMotors(motors) && motors.timestamp <= now
-		    && motors.timestamp_sample > edge && motors.timestamp_sample > _kty_progress) {
-			_kty_progress = motors.timestamp_sample;
+		if (waiting) {
+			_kty_progress = 0;
+
+			if (!_actuator_armed.kill && receipt && state.timestamp_sample > edge
+			    && state.timestamp_sample <= state.timestamp && state.timestamp <= now) {
+				_kty_progress = state.timestamp_sample;
+			}
 		}
 
-		// Independent of the observer's shorter scheduling deadline. At
-		// 250/400 Hz this requires at least 25/40 missing control periods.
-		if (_kty_progress && now > _kty_progress && now - _kty_progress > 100_ms && !_kty_motors_sub.updated()) {
+		if (available && validKtyMotors(motors) && motors.timestamp <= now) {
+			if (!_actuator_armed.kill && motors.timestamp_sample > edge) {
+				_kty_progress = math::max(_kty_progress, motors.timestamp_sample);
+			}
+
+			if (motors.timestamp_sample > arm) {
+				_kty_live = math::max(_kty_live, motors.timestamp_sample);
+
+			} else if (!motors.timestamp_sample && motors.timestamp > arm) {
+				if (_actuator_armed.kill) {
+					_kty_live = math::max(_kty_live, motors.timestamp);
+
+				} else if (receipt && state.observer_sample > edge && state.observer_sample <= state.timestamp
+					   && state.timestamp <= now) {
+					_kty_live = math::max(_kty_live, math::min(state.observer_sample, motors.timestamp));
+				}
+			}
+		}
+
+		// A first flight request starts the allocation deadline. Before it,
+		// check for loss of the previously proven producer chain, including
+		// across kill/release. Neither edge refreshes a silent producer.
+		const hrt_abstime progress = _kty_progress ? _kty_progress : _kty_live;
+
+		if (now > progress && now - progress > 100_ms) {
 			_kty_stop_arm = arm;
 			PX4_ERR("KTY: motor allocation stale; motor stop latched");
 			events::send(events::ID("commander_kty_allocation_stop"), events::Log::Critical,
@@ -2622,14 +2660,65 @@ void Commander::checkKtyMotorSafety()
 		const hrt_abstime now = hrt_absolute_time();
 		ground_test = land.timestamp > _last_disarmed_timestamp && land.timestamp <= now
 			      && now - land.timestamp <= 1250_ms && land.landed && land.at_rest && !land.freefall
+			      && !land.rotational_movement && !land.horizontal_movement
 			      && received && imu.timestamp > _last_disarmed_timestamp && imu.timestamp <= now
 			      && now - imu.timestamp <= 100_ms && !imu.accelerometer_clipping && !imu.gyro_clipping
 			      && imu.accelerometer_timestamp_relative != sensor_combined_s::RELATIVE_TIMESTAMP_INVALID
-			      && matrix::Vector3f{imu.accelerometer_m_s2}.isAllFinite()
-			      && matrix::Vector3f{imu.gyro_rad}.isAllFinite();
+			      && imu.accelerometer_timestamp_relative >= -100000
+			      && int64_t(imu.timestamp) + imu.accelerometer_timestamp_relative > int64_t(_last_disarmed_timestamp)
+			      && int64_t(imu.timestamp) + imu.accelerometer_timestamp_relative <= int64_t(now)
+			      && int64_t(imu.timestamp) + imu.accelerometer_timestamp_relative >= int64_t(now) - 100000
+			      && fabsf(matrix::Vector3f{imu.accelerometer_m_s2}.norm() - CONSTANTS_ONE_G) < 0.5f
+			      && matrix::Vector3f{imu.gyro_rad}.norm() < 0.15f;
+
+		// Native at_rest alone can age true after its IMU source stops.
+		// Match the selected sensor and require a continuous quiet interval.
+		sensor_selection_s selection{};
+		bool quiet = false;
+
+		if (ground_test && _kty_selection.copy(&selection) && selection.gyro_device_id && selection.accel_device_id) {
+			for (auto &sub : _kty_imu_status) {
+				vehicle_imu_status_s status{};
+
+				if (sub.copy(&status) && status.gyro_device_id == selection.gyro_device_id
+				    && status.accel_device_id == selection.accel_device_id && status.timestamp > _last_disarmed_timestamp
+				    && status.timestamp <= now && now - status.timestamp <= 250_ms
+				    && status.gyro_vibration_metric <= 0.02f && status.accel_vibration_metric <= 1.2f) {
+					quiet = true;
+					break;
+				}
+			}
+		}
+
+		// Without a current velocity solution, vibration and gravity alone
+		// cannot distinguish steady translation from a stationary bench.
+		vehicle_local_position_s local{};
+		sensor_gps_s gps{};
+		const bool local_motion = _kty_position.copy(&local) && local.timestamp_sample > _last_disarmed_timestamp
+					  && local.timestamp_sample <= now && now - local.timestamp_sample <= 100_ms;
+		const bool gps_motion = _kty_gps.copy(&gps) && gps.timestamp > _last_disarmed_timestamp
+					&& gps.timestamp <= now && now - gps.timestamp <= 250_ms && gps.fix_type >= 3 && gps.vel_ned_valid;
+		const bool local_xy = local_motion && local.v_xy_valid;
+		const bool local_z = local_motion && local.v_z_valid;
+		ground_test = quiet && ((local_xy && local_z) || gps_motion)
+			      && (!local_xy || hypotf(local.vx, local.vy) < 0.3f)
+			      && (!local_z || fabsf(local.vz) < 0.12f)
+			      && (!gps_motion || (hypotf(gps.vel_n_m_s, gps.vel_e_m_s) < 0.3f && fabsf(gps.vel_d_m_s) < 0.3f));
 	}
 
-	_actuator_armed.force_motor_stop = _kty_stop_arm != 0 && !ground_test;
+	if (!ground_test) {
+		_kty_quiet_since = 0;
+
+	} else if (!_kty_quiet_since) {
+		_kty_quiet_since = hrt_absolute_time();
+		ground_test = false;
+
+	} else {
+		ground_test = hrt_elapsed_time(&_kty_quiet_since) >= 1_s;
+	}
+
+	_kty_ground_test = ground_test;
+	_actuator_armed.force_motor_stop = _kty_stop_arm != 0;
 }
 #endif
 

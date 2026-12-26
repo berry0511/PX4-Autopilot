@@ -52,6 +52,9 @@
 #include <uORB/Subscription.hpp>
 #include <uORB/topics/battery_status.h>
 #include <uORB/topics/actuator_test.h>
+#if defined(CONFIG_MODULES_KTY_CONTROL)
+#include <uORB/topics/actuator_armed.h>
+#endif
 #include <parameters/param.h>
 
 using namespace time_literals;
@@ -76,9 +79,28 @@ static void set_motor_actuators(uORB::Publication<actuator_test_s> &publisher, f
 {
 	actuator_test_s actuator_test{};
 	actuator_test.timestamp = hrt_absolute_time();
+#if defined(CONFIG_MODULES_KTY_CONTROL)
+	// Date the request BEFORE checking permission. A concurrent revocation
+	// also invalidates an unread test at the mixer's authorization barrier.
+	if (!release_control) {
+		uORB::Subscription armed_sub{ORB_ID(actuator_armed)};
+		actuator_armed_s armed{};
+
+		if (!armed_sub.copy(&armed) || !armed.in_esc_calibration_mode || armed.armed || armed.kill
+		    || armed.lockdown || armed.termination || armed.force_motor_stop
+		    || actuator_test.timestamp <= armed.authorization_timestamp) {
+			return;
+		}
+	}
+
+#endif
 	actuator_test.value = value;
 	actuator_test.action = release_control ? actuator_test_s::ACTION_RELEASE_CONTROL : actuator_test_s::ACTION_DO_CONTROL;
+#if defined(CONFIG_MODULES_KTY_CONTROL)
+	actuator_test.timeout_ms = 10000; // bound the high (6 + 3 s) and low (5 s) phases
+#else
 	actuator_test.timeout_ms = 0;
+#endif
 
 	for (int i = 0; i < actuator_test_s::MAX_NUM_MOTORS; ++i) {
 		actuator_test.function = actuator_test_s::FUNCTION_MOTOR1 + i;

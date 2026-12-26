@@ -57,7 +57,8 @@ public:
 
 	void reset();
 
-	void update(int num_outputs, float thrust_curve, float motor_full = 1.f, hrt_abstime motor_barrier = 0);
+	void update(int num_outputs, float thrust_curve, float motor_full = 1.f, hrt_abstime motor_barrier = 0,
+		    bool fault_stop = false);
 
 	void overrideValues(float outputs[MAX_ACTUATORS], int num_outputs);
 

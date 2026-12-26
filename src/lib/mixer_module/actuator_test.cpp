@@ -43,13 +43,25 @@ ActuatorTest::ActuatorTest(const OutputFunction function_assignments[MAX_ACTUATO
 	reset();
 }
 
-void ActuatorTest::update(int num_outputs, float thrust_curve, float motor_full, hrt_abstime motor_barrier)
+void ActuatorTest::update(int num_outputs, float thrust_curve, float motor_full, hrt_abstime motor_barrier, bool fault_stop)
 {
 	const hrt_abstime now = hrt_absolute_time();
 
 	actuator_test_s actuator_test;
 
 	while (_actuator_test_sub.update(&actuator_test)) {
+#if defined(CONFIG_MODULES_KTY_CONTROL)
+		if (actuator_test.action == actuator_test_s::ACTION_DO_CONTROL
+		    && (fault_stop != actuator_test.fault_ground_test
+			|| (fault_stop && (!actuator_test.timeout_ms || actuator_test.timeout_ms > 3000
+					   || actuator_test.function < actuator_test_s::FUNCTION_MOTOR1
+					   || actuator_test.function >= actuator_test_s::FUNCTION_MOTOR1 + actuator_test_s::MAX_NUM_MOTORS)))) {
+			continue;
+		}
+
+#else
+		(void)fault_stop;
+#endif
 		// A release is not a drive command. Do not discard it at an arm/kill edge.
 		if (actuator_test.action == actuator_test_s::ACTION_DO_CONTROL
 		    && actuator_test.function >= actuator_test_s::FUNCTION_MOTOR1

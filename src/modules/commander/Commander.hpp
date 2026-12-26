@@ -86,6 +86,9 @@
 #include <uORB/topics/navigator_status.h>
 #include <uORB/topics/kty_attitude_loss.h>
 #include <uORB/topics/sensor_combined.h>
+#include <uORB/topics/sensor_selection.h>
+#include <uORB/topics/vehicle_imu_status.h>
+#include <uORB/topics/vehicle_local_position.h>
 #include <uORB/topics/vehicle_attitude.h>
 #include <lib/kty/Timing.hpp>
 #endif
@@ -323,9 +326,16 @@ private:
 	uORB::Subscription _kty_navigator_sub{ORB_ID(navigator_status)};
 	void checkKtyMotorSafety();
 	hrt_abstime _kty_progress{};
+	hrt_abstime _kty_live{};
 	uORB::Subscription _kty_motors_sub{ORB_ID(actuator_motors)};
 	hrt_abstime _kty_stop_arm{};
 	hrt_abstime _kty_arm_sample{};
+	bool _kty_ground_test{};
+	hrt_abstime _kty_quiet_since{};
+	uORB::Subscription _kty_position{ORB_ID(vehicle_local_position)};
+	uORB::Subscription _kty_gps{ORB_ID(sensor_gps)};
+	uORB::Subscription _kty_selection{ORB_ID(sensor_selection)};
+	uORB::SubscriptionMultiArray<vehicle_imu_status_s> _kty_imu_status{ORB_ID::vehicle_imu_status};
 	uORB::Subscription _kty_ground_imu{ORB_ID(sensor_combined)};
 	uORB::Subscription _kty_loss_sub{ORB_ID(kty_attitude_loss)};
 	uORB::Subscription _kty_attitude_sub{ORB_ID(vehicle_attitude)};

@@ -18,4 +18,6 @@ float32 value					# range: [-1, 1], where 1 means maximum positive output,
                    				# and NaN maps to disarmed (stop the motors)
 uint32 timeout_ms				# timeout in ms after which to exit test mode (if 0, do not time out)
 
+bool fault_ground_test                  # Commander-approved finite motor test under a retained flight stop
+
 uint8 ORB_QUEUE_LENGTH = 16                     # >= MAX_NUM_MOTORS to support code in esc_calibration

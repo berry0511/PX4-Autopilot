@@ -94,6 +94,7 @@ public:
 
 	bool refreshGeometry()
 	{
+		const unsigned previous = _geometry.get_last_generation();
 		kty_allocation_geometry_s g{};
 
 		if (!_geometry.update(&g)) { return _valid; }
@@ -103,7 +104,9 @@ public:
 			return false;
 		}
 
-		bool changed = !_valid;
+		// A skipped publication can hide A -> B -> A. Even if the final
+		// values match, queued feedback cannot be attributed to A.
+		bool changed = !_valid || _geometry.get_last_generation() != previous + 1u;
 
 		for (int axis = 0; axis < NUM_AXES; ++axis) {
 			for (int motor = 0; motor < 4; ++motor) {

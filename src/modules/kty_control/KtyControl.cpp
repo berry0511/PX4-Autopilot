@@ -405,7 +405,21 @@ private:
 			return;
 		}
 
-		if (!_advanced || _trace.allocation_time != _clock.tick() || !sample || sample <= _sent || _h.historical) { return; }
+		if (!_advanced || !sample || sample <= _sent || _h.historical) { return; }
+
+		if (_trace.allocation_time != _clock.tick()) {
+			// Only an actual observer-only tick before the first demand
+			// may renew standby evidence. Never echo a flight sample.
+			if (!_sent && sample > _arm_time && sample <= now && _native.publishZero(now)) {
+				kty_flight_state_s state{};
+				state.timestamp = now;
+				state.observer_sample = sample;
+				_flight_state.publish(state);
+			}
+
+			return;
+		}
+
 		_attempt = sample;
 
 		if (_mode == Modes::Mode::Stabilized) { publishVerticalIntent(now, NAN); }

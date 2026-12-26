@@ -448,6 +448,12 @@ bool MixingOutput::update()
 #endif
 	if (_armed_sub.update(&_armed)) {
 #if defined(CONFIG_MODULES_KTY_CONTROL)
+		// A PWM calibration publishes motor tests too. Drivers without
+		// calibration support (especially DShot) must not consume them.
+		if (_armed.in_esc_calibration_mode && !_support_esc_calibration) {
+			_armed.force_motor_stop = true;
+		}
+
 		if (previous_authorization != _armed.authorization_timestamp) {
 			_actuator_test.reset();
 		}
@@ -484,9 +490,10 @@ bool MixingOutput::update()
 
 	// check for actuator test
 #if defined(CONFIG_MODULES_KTY_CONTROL)
-	_actuator_test.update(_max_num_outputs, _startup_thrust_factor, _startup_motor_full, _armed.authorization_timestamp);
+	_actuator_test.update(_max_num_outputs, _startup_thrust_factor, _startup_motor_full, _armed.authorization_timestamp,
+			      _armed.force_motor_stop);
 
-	if (!_armed.timestamp || _armed.kill || _armed.force_motor_stop || _armed.armed || _armed.lockdown || _armed.termination) {
+	if (!_armed.timestamp || _armed.kill || _armed.armed || _armed.lockdown || _armed.termination) {
 		_actuator_test.reset();
 	}
 
@@ -586,7 +593,11 @@ MixingOutput::limitAndUpdateOutputs(float outputs[MAX_ACTUATORS], bool has_updat
 
 	// Final motor-only interlock: even a retained allocator sample or a configured
 	// termination value must not drive a motor. Preserve non-motor failsafe outputs.
+#if defined(CONFIG_MODULES_KTY_CONTROL)
+	if (_armed.force_motor_stop && !_actuator_test.inTestMode()) {
+#else
 	if (_armed.force_motor_stop) {
+#endif
 		for (int i = 0; i < _max_num_outputs; ++i) {
 			if (_function_assignment[i] >= OutputFunction::Motor1 && _function_assignment[i] <= OutputFunction::MotorMax) {
 				_current_output_value[i] = _disarmed_value[i];
