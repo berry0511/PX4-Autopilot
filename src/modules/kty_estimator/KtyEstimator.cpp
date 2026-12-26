@@ -1283,11 +1283,15 @@ private:
 
 			imu = packet.imu;
 			accel_stamp = packet.accel_end;
+#ifndef KTY_DUAL_IMU
+			// readPair already checked dual IMUs against the original
+			// packet. A joined integral is not a second raw packet identity.
 			// The packet sequence and uORB generation describe transport.
 			// Never bridge a missing physical interval. Conversely a duplicate
 			// cannot revoke or refresh the last valid measurement.
 			if (!_restart && !_clip_tail && !_clip_accel_end && !_reject_tail
 			    && kty::ImuHandover::duplicate(packet, _last, _previous_acc_end)) { return; }
+#endif
 
 			sequence_gap = _have_sequence && packet.sequence != _sequence + 1u;
 			_sequence = packet.sequence;
