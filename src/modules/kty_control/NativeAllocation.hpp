@@ -126,6 +126,9 @@ public:
 
 		_window.reset();
 		_applied = {};
+		// No command can be attributed to the new geometry yet. Keep
+		// unknown drive distinct from clear()'s deliberate stopped state.
+		_applied.missing = true;
 		_new_geometry = true;
 		_valid = false;
 
@@ -261,8 +264,8 @@ public:
 		if (_geometry.updated()) {
 			_window.reset();
 			_applied = {};
-			sample.applied = {};
-			sample.applied.missing = true;
+			_applied.missing = true;
+			sample.applied = _applied;
 			sample.geometry_changed = true;
 			return;
 		}
@@ -285,6 +288,7 @@ public:
 				interior &= values(i) > 0.f && values(i) < 1.f;
 			}
 
+			_applied.missing = false;
 			_applied.scale = _window.scale;
 			_applied.environment = _window.environment;
 			_applied.response = _window.response;
