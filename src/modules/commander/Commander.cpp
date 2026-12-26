@@ -869,7 +869,11 @@ Commander::Commander() :
 	updateParameters();
 
 	// Apply the configured boot flight mode before the first run
+#if defined(CONFIG_MODULES_KTY_CONTROL)
+	_user_mode_intention.change((uint8_t)_param_com_fltmode_boot.get());
+#else
 	_user_mode_intention.change((uint8_t)_param_com_fltmode_boot.get(), ModeChangeSource::User, false, true);
+#endif
 
 	_failsafe.setOnNotifyUserCallback(&Commander::onFailsafeNotifyUserTrampoline, this);
 	_auto_disarm_killed.set_hysteresis_time_from(false, 5_s);
@@ -2228,6 +2232,9 @@ void Commander::run()
 
 			// vehicle_status publish (after prearm/preflight updates above)
 			_mode_management.getModeStatus(_vehicle_status.valid_nav_states_mask, _vehicle_status.can_set_nav_states_mask);
+#if defined(CONFIG_MODULES_KTY_CONTROL)
+			_vehicle_status.can_set_nav_states_mask &= UserModeIntention::kty_modes;
+#endif
 			_vehicle_status.accepts_offboard_setpoints = _mode_management.currentModeAcceptsOffboardSetpoints(_vehicle_status.nav_state);
 			_vehicle_status.timestamp = hrt_absolute_time();
 			_vehicle_status_pub.publish(_vehicle_status);

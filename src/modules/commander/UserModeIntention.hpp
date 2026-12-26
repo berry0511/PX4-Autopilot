@@ -33,6 +33,7 @@
 
 #pragma once
 
+#include <px4_platform_common/defines.h>
 #include <uORB/topics/vehicle_status.h>
 #include "HealthAndArmingChecks/HealthAndArmingChecks.hpp"
 
@@ -80,6 +81,18 @@ public:
 	 */
 	UserModeIntention(const UserModeIntention &) = delete;
 	UserModeIntention &operator=(const UserModeIntention &) = delete;
+
+#if defined(CONFIG_MODULES_KTY_CONTROL)
+	// Intersect with PX4 availability; never grant a mode on this basis.
+	static constexpr uint32_t kty_modes =
+		(1u << vehicle_status_s::NAVIGATION_STATE_STAB) |
+		(1u << vehicle_status_s::NAVIGATION_STATE_ALTCTL) |
+		(1u << vehicle_status_s::NAVIGATION_STATE_POSCTL) |
+		(1u << vehicle_status_s::NAVIGATION_STATE_AUTO_TAKEOFF) |
+		(1u << vehicle_status_s::NAVIGATION_STATE_AUTO_LOITER) |
+		(1u << vehicle_status_s::NAVIGATION_STATE_AUTO_LAND) |
+		(1u << vehicle_status_s::NAVIGATION_STATE_DESCEND);
+#endif
 
 	/**
 	 * Change the user intended mode

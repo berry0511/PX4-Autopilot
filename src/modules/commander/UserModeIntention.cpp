@@ -33,6 +33,9 @@
 
 
 #include "UserModeIntention.hpp"
+#if defined(CONFIG_MODULES_KTY_CONTROL)
+#include <px4_platform_common/events.h>
+#endif
 
 UserModeIntention::UserModeIntention(const vehicle_status_s &vehicle_status,
 				     const HealthAndArmingChecks &health_and_arming_checks, ModeChangeHandler *handler)
@@ -44,6 +47,19 @@ UserModeIntention::UserModeIntention(const vehicle_status_s &vehicle_status,
 bool UserModeIntention::change(uint8_t user_intended_nav_state, ModeChangeSource source, bool allow_fallback,
 			       bool force)
 {
+#if defined(CONFIG_MODULES_KTY_CONTROL)
+	// Native failsafe changes are forced. Termination and forced LAND
+	// remain available regardless of the ordinary user mode list.
+	if (!force && user_intended_nav_state != vehicle_status_s::NAVIGATION_STATE_TERMINATION
+	    && (user_intended_nav_state >= vehicle_status_s::NAVIGATION_STATE_MAX
+		|| !(kty_modes & (1u << user_intended_nav_state)))) {
+		events::send(events::ID("commander_kty_unsupported_mode"), events::Log::Warning,
+			     "Mode not supported by the installed controller");
+		return false;
+	}
+
+#endif
+
 	if (_handler) {
 		// If a replacement mode is selected, select the internal one instead. The replacement will be selected after.
 		user_intended_nav_state = _handler->getReplacedModeIfAny(user_intended_nav_state);
