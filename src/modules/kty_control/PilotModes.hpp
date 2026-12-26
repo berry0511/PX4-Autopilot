@@ -394,6 +394,16 @@ public:
 		}
 
 		if (due) {
+			// A repeated MAX lock normally preserves a captured position.
+			// Cancel a Navigator climb through the existing braking branch;
+			// natural completion sends Continue, not Lock.
+			height.release_position = _guidance == Guidance::Takeoff && guidance != Guidance::Takeoff
+						  && height.command == HeightControl::Command::Lock;
+
+			// A new LAND after a go-around must brake and capture again,
+			// even if TAKEOFF already had an absolute target on entry.
+			if (guidance != Guidance::Land) { _landing = false; }
+
 			if (xy && _relock_xy && horizontal.command == HorizontalControl::Command::Continue) {
 				horizontal.command = HorizontalControl::Command::Lock;
 			}

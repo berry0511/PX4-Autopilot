@@ -18,6 +18,7 @@ public:
 		double feed_velocity{}, feed_acceleration{}; // ENU cm/s and cm/s²
 		Command command{Command::Position};
 		bool velocity_only{};
+		bool release_position{}; // explicit end of Navigator's altitude request
 
 		bool valid() const
 		{
@@ -93,7 +94,7 @@ public:
 		case Command::Lock:
 			_ref.value = in.position;
 
-			if (_mode != Command::Position) {
+			if (_mode != Command::Position || in.release_position) {
 				_mode = Command::Lock;
 			}
 
