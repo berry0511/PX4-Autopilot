@@ -142,8 +142,19 @@ int main()
 	feed(19200000);
 	feed(20400000);
 	assert(s.result.available && s.result.xyz && s.result.alt == 4532.);
+	// A short outage does not expire the receiver. An isolated six-metre
+	// jump cannot establish a new translation or reset vertical history.
+	p.latitude_e7 = 540;
+	feed(20700000);
+	assert(!s.result.available && s.state.seeded && s.state.last == 20400000);
+	p.latitude_e7 = 0;
+	feed(20800000);
+	assert(!s.result.available);
+	feed(22800000);
+	feed(23800001);
+	assert(s.result.available && fabs(s.local.north) < .01);
 	p.fix_type = p.flags = 0;
 	p.velocity_ned_mm_s[2] = INT32_MIN;
-	feed(20600000);
+	feed(23900000);
 	assert(!s.state.seeded && !s.state.last && !s.result.available);
 }

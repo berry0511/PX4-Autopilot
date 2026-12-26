@@ -214,6 +214,28 @@ struct PvtInput {
 			return;
 		}
 
+		// A brief outage can invalidate the PX4 solution while MAX still
+		// retains its receiver. Do not feed an inconsistent first fix into
+		// the position observer. Use the normal receiver reacquisition gate.
+		if (was_available && local.initialized && receipt - previous > 250000) {
+			const double dt = double(receipt - previous) * 1.e-6;
+			Local next = local;
+			Result candidate{};
+			candidate.available = true;
+			candidate.lat = p.latitude_e7 * 1.e-7;
+			candidate.lon = p.longitude_e7 * 1.e-7;
+			next.update(candidate, receipt, previous, true);
+			const double dn = next.north - local.north - .5 * dt * (result.north + p.velocity_ned_mm_s[0] * .1);
+			const double de = next.east - local.east - .5 * dt * (result.east + p.velocity_ned_mm_s[1] * .1);
+
+			if (hypot(dn, de) > result.xy + p.h_acc_mm * .1) {
+				state.valid = state.stable = false;
+				result.available = false;
+				local.changed = receipt;
+				return;
+			}
+		}
+
 		result = state.sample(p, receipt, mobile, flight);
 		local.update(result, receipt, previous, was_available);
 	}

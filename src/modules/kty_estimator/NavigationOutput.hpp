@@ -87,7 +87,9 @@ struct NavigationOutput {
 	// observer history, and keep the datum across outages in one binding.
 	int32_t map_device{};
 	uint64_t map_epoch{};
-	matrix::Vector2<double> translation{};
+	matrix::Vector2<double> translation{}, pending_translation{};
+	uint64_t pending_fix{};
+	float pending_accuracy{};
 
 	bool currentFix(uint64_t now, uint64_t sample) const
 	{
@@ -137,13 +139,42 @@ struct NavigationOutput {
 
 		// Match the receiver delay of the position gate, not the attitude
 		// tracker's half-interval. Keep the receipt-time accuracy residual.
-		if (!translate(p, translation, point, speed, gps->delay, align)) { return false; }
+		double alignment_error = 0.;
+
+		// A single resumed fix cannot validate its own translation.
+		// Compare two independent solutions in the same predicted frame
+		// before exposing a reset. Re-reading the same receipt never counts.
+		if (align) {
+			if (pending_fix == gps->receipt) { return false; }
+
+			auto candidate = p;
+			matrix::Vector2<double> offset{};
+
+			if (!translate(candidate, offset, point, speed, gps->delay, true)) { return false; }
+
+			const double span = (double(gps->receipt) - double(pending_fix)) * 1.e-6;
+			const double bound = double(pending_accuracy) + double(gps_eph) + double(gps_speed_accuracy) * span;
+			const double change = (offset - pending_translation).norm() * .01;
+
+			if (!pending_fix || gps->receipt < pending_fix || span > .25 || !(change <= bound)) {
+				pending_translation = offset;
+				pending_accuracy = gps_eph;
+				pending_fix = gps->receipt;
+				return false;
+			}
+
+			translation = offset;
+			alignment_error = change;
+		}
+
+		pending_fix = 0;
+		if (!translate(p, translation, point, speed, gps->delay, false)) { return false; }
 
 		const double dn = (point(1) - p(1)) * .01;
 		const double de = (point(0) - p(0)) * .01;
 		const double dv = hypot(speed(1) - v(1), speed(0) - v(0)) * .01;
 		l.evh = static_cast<float>(double(gps_speed_accuracy) + dv);
-		l.eph = g.eph = static_cast<float>(double(gps_eph) + fabs(dt) * double(gps_speed_accuracy) + hypot(dn, de));
+		l.eph = g.eph = static_cast<float>(double(gps_eph) + alignment_error + fabs(dt) * double(gps_speed_accuracy) + hypot(dn, de));
 		return true;
 	}
 
@@ -255,6 +286,8 @@ struct NavigationOutput {
 		l.eph = l.epv = l.evh = l.evv = g.eph = g.epv = NAN;
 		auto p = state.position;
 		bool horizontal = referenced && usable && reference;
+
+		if (!horizontal || restart || changed_origin) { pending_fix = 0; }
 
 		if (horizontal && vehicle_enabled) {
 			const bool align = had_xy && (restart || changed_origin || !l.xy_valid);
