@@ -1000,6 +1000,20 @@ private:
 			}
 		}
 
+		// Only the estimator can preserve the epoch across a qualified
+		// whole-pair handover. ObserverClock already checked both windows.
+		const bool handover = _gyro && _accel && _gyro != imu.gyro_device_id && _accel != imu.accel_device_id
+				      && _epoch == _h.epoch && _reset == a.quat_reset_counter;
+
+		if (handover) {
+			_gyro = imu.gyro_device_id;
+			_accel = imu.accel_device_id;
+			_gc = imu.gyro_calibration_count;
+			_ac = imu.accel_calibration_count;
+			_wind.reset();
+			_pair_start = _pair_split = 0;
+		}
+
 		if (_epoch != _h.epoch || _reset != a.quat_reset_counter
 		    || _gyro != imu.gyro_device_id || _accel != imu.accel_device_id
 		    || _gc != imu.gyro_calibration_count || _ac != imu.accel_calibration_count) {

@@ -9,6 +9,7 @@
 #include <uORB/topics/parameter_update.h>
 #include <lib/conversion/rotation.h>
 #include <drivers/drv_sensor.h>
+#include <lib/drivers/device/Device.hpp>
 #include "HeadingFrames.hpp"
 #include "MotionHeading.hpp"
 #include <world_magnetic_model/geo_mag_declination.h>
@@ -20,13 +21,16 @@
 #include "NavigationCycle.hpp"
 #include <uORB/topics/vehicle_air_data.h>
 #include <uORB/topics/kty_imu.h>
+#include "ImuHandover.hpp"
+#if defined(CONFIG_ARCH_BOARD_MICOAIR_H743_V2) && !defined(KTY_SIM_IMU)
+# define KTY_DUAL_IMU
+#endif
 #if defined(CONFIG_ARCH_BOARD_PX4_SITL) || defined(KTY_H743_SIH) || defined(KTY_H743_HITL)
 #if defined(KTY_SITL_RECEIPTS)
 #include <uORB/topics/kty_estimator_receipt.h>
 #endif
 #include <uORB/topics/kty_flight_state.h>
 #include <cstdlib>
-#include <lib/drivers/device/Device.hpp>
 #include <drivers/drv_sensor.h>
 #include <uORB/topics/sensor_gps.h>
 #endif
@@ -264,6 +268,17 @@ public:
 
 			desc.object.store(instance);
 			desc.task_id = task_id_is_work_queue;
+
+#ifdef KTY_DUAL_IMU
+			int32_t voter{};
+			if (param_get(param_find("SENS_IMU_MODE"), &voter) != PX4_OK || !instance->_secondary.registerCallback()) {
+				desc.object.store(nullptr);
+				desc.task_id = -1;
+				delete instance;
+				return PX4_ERROR;
+			}
+			instance->_external_vote = voter != 0;
+#endif
 
 			if (instance->_imu.registerCallback()) {
 				instance->ScheduleNow();
@@ -995,6 +1010,9 @@ private:
 	void Run() override
 	{
 		if (should_exit()) {
+#ifdef KTY_DUAL_IMU
+			_secondary.unregisterCallback();
+#endif
 			_imu.unregisterCallback();
 			ScheduleClear();
 			exit_and_cleanup(desc);
@@ -1023,6 +1041,13 @@ private:
 
 #if defined(CONFIG_ARCH_BOARD_PX4_SITL) || defined(CONFIG_ARCH_BOARD_MICOAIR_H743_V2)
 		if (buffered()) {
+#ifdef KTY_DUAL_IMU
+			for (unsigned i = 0; i < kty_imu_s::ORB_QUEUE_LENGTH; ++i) {
+				processImu();
+				if (_pending || _reselect || !primary().updated()) { return; }
+			}
+			if (primary().updated()) { ScheduleNow(); }
+#else
 			for (unsigned i = 0; i < kty_imu_s::ORB_QUEUE_LENGTH && _imu.updated(); ++i) {
 				processImu();
 
@@ -1034,6 +1059,7 @@ private:
 			if (_imu.updated()) {
 				ScheduleNow();
 			}
+#endif
 
 			return;
 		}
@@ -1049,8 +1075,143 @@ private:
 		if (_restart && _output) { _output->withdrawAttitude(hrt_absolute_time()); }
 	}
 
+#ifdef KTY_DUAL_IMU
+	uORB::SubscriptionCallbackWorkItem _secondary{this, ORB_ID(kty_imu), 1};
+	uORB::Publication<sensor_selection_s> _selected{ORB_ID(sensor_selection)};
+	kty::ImuHandover _standby;
+	sensor_selection_s _requested{};
+	bool _second{}, _pending{}, _faulted{}, _external_vote{};
+	kty_imu_s _fault{};
+
+	static bool matches(const sensor_selection_s &s, const vehicle_imu_s &m)
+	{
+		return s.timestamp && m.gyro_device_id && m.accel_device_id
+		       && s.gyro_device_id == m.gyro_device_id && s.accel_device_id == m.accel_device_id;
+	}
+
+	static bool physicalPair(const vehicle_imu_s &m)
+	{
+		// H743-v2 has a split BMI088 and a combined BMI270. Instance
+		// order alone cannot rule out a reversed startup order on one axis.
+		device::Device::DeviceId g{}, a{};
+		g.devid = m.gyro_device_id;
+		a.devid = m.accel_device_id;
+		return g.devid_s.bus_type == a.devid_s.bus_type && g.devid_s.bus == a.devid_s.bus
+		       && ((g.devid_s.devtype == DRV_GYR_DEVTYPE_BMI088 && a.devid_s.devtype == DRV_ACC_DEVTYPE_BMI088)
+			   || (g.devid_s.devtype == DRV_IMU_DEVTYPE_BMI270 && a.devid_s.devtype == DRV_IMU_DEVTYPE_BMI270));
+	}
+
+	uORB::SubscriptionCallbackWorkItem &primary() { return _second ? _secondary : _imu; }
+	uORB::SubscriptionCallbackWorkItem &backup() { return _second ? _imu : _secondary; }
+
+	bool readPair(kty_imu_s &packet, bool &switched, bool &lost)
+	{
+		using Pair = kty::ImuHandover;
+		sensor_selection_s vote{};
+
+		if (_selection.update(&vote) && vote.timestamp && vote.timestamp <= hrt_absolute_time()
+		    && vote.gyro_device_id && vote.accel_device_id) {
+			_requested = vote;
+		}
+
+		if (_reselect) {
+			for (uint8_t i = 0; i < 2; ++i) {
+				uORB::Subscription sub{ORB_ID(kty_imu), i};
+				if (sub.copy(&packet) && matches(_requested, packet.imu) && physicalPair(packet.imu)) {
+					_second = i != 0;
+					_ids = _requested;
+					_have_sequence = false;
+					_reselect = false;
+					_standby.clear();
+					break;
+				}
+			}
+			if (_reselect) { return false; }
+		}
+
+		for (unsigned i = 0; i < kty_imu_s::ORB_QUEUE_LENGTH && backup().update(&packet); ++i) {
+			if (physicalPair(packet.imu)) {
+				_standby.observe(packet, _last, _previous_acc_end, hrt_absolute_time());
+			} else {
+				_standby.clear();
+			}
+		}
+
+		const auto generation = primary().get_last_generation();
+		const bool received = !_pending && primary().update(&packet);
+		const uint64_t now = hrt_absolute_time();
+		const bool live = !_restart && _last.timestamp_sample && _previous_acc_end
+				  && !_reject_tail && !_clip_tail && !_clip_accel_end;
+
+		if (received && live) {
+			lost = primary().get_last_generation() != generation + 1u
+			       || (_have_sequence && packet.sequence != _sequence + 1u);
+			const bool broken = !Pair::connected(packet, _last, _previous_acc_end);
+			if (Pair::duplicate(packet, _last, _previous_acc_end)) { return false; }
+			const bool bad = !matches(_ids, packet.imu) || !Pair::usable(packet, now) || broken;
+			lost |= broken;
+			// With a fixed phase offset the overlap may always be too
+			// short. Hold at most one active interval while the requested
+			// pair completes the overlap. Retain that interval on timeout.
+			const bool voted = _standby.requested(_requested.gyro_device_id, _requested.accel_device_id);
+			if ((bad || voted) && _standby.qualified(now)) {
+				_pending = true;
+				_faulted = bad;
+				_fault = packet;
+				_fault.data_gap |= broken;
+			}
+		}
+
+		const bool silent = !received && !_pending && now > _last.timestamp_sample
+				    && now - _last.timestamp_sample >= kty::Timing::pair_age_us;
+		const bool request = !matches(_requested, _last);
+		if (live && ((_pending && _faulted) || silent || request)) {
+			kty_imu_s joined{};
+			if (_standby.take(_last, _previous_acc_end, now, joined)
+			    && ((_pending && _faulted) || silent || matches(_requested, joined.imu))) {
+				packet = joined;
+				_second = !_second;
+				_standby.clear();
+				_pending = false;
+				_have_sequence = false;
+				_ids.timestamp = now;
+				_ids.gyro_device_id = packet.imu.gyro_device_id;
+				_ids.accel_device_id = packet.imu.accel_device_id;
+				_requested = _ids;
+				// With SENS_IMU_MODE=0 the estimator owns subsequent
+				// selection notices. Do not compete with the native voter.
+				if (!_external_vote) { _selected.publish(_ids); }
+				switched = true;
+				lost = false;
+				_source_change.fetch_add(1);
+				return true;
+			}
+		}
+
+		if (_pending) {
+			// A second source may be a fraction of a period behind. Never
+			// consume a later primary packet across the rejected interval.
+			if (live && (_faulted || request) && now - _last.timestamp_sample < kty::Timing::pair_age_us
+			    && _standby.qualified(now)) {
+				ScheduleDelayed(kty::Timing::pair_age_us - (now - _last.timestamp_sample));
+				return false;
+			}
+
+			packet = _fault;
+			_pending = false;
+			_standby.clear();
+			return true;
+		}
+
+		return received;
+	}
+#endif
+
 	void stepImu()
 	{
+		bool switched = false;
+		bool source_gap = false;
+#ifndef KTY_DUAL_IMU
 		sensor_selection_s selection{};
 
 		if (_selection.update(&selection)) {
@@ -1106,21 +1267,32 @@ private:
 			}
 		}
 
+#endif
 		vehicle_imu_s imu{};
 		uint64_t accel_stamp{};
+#ifndef KTY_DUAL_IMU
 		const auto generation = _imu.get_last_generation();
+#endif
 
 		bool sequence_gap = false;
 #if defined(CONFIG_ARCH_BOARD_PX4_SITL) || defined(CONFIG_ARCH_BOARD_MICOAIR_H743_V2)
 		if (buffered()) {
 			kty_imu_s packet{};
 
-			if (!_imu.update(&packet)) {
-				return;
-			}
+#ifdef KTY_DUAL_IMU
+			if (!readPair(packet, switched, source_gap)) { return; }
+#else
+			if (!_imu.update(&packet)) { return; }
+#endif
 
 			imu = packet.imu;
 			accel_stamp = packet.accel_end;
+			// The packet sequence and uORB generation describe transport.
+			// Never bridge a missing physical interval. Conversely a duplicate
+			// cannot revoke or refresh the last valid measurement.
+			if (!_restart && !_clip_tail && !_clip_accel_end && !_reject_tail
+			    && kty::ImuHandover::duplicate(packet, _last, _previous_acc_end)) { return; }
+
 			sequence_gap = _have_sequence && packet.sequence != _sequence + 1u;
 			_sequence = packet.sequence;
 			_have_sequence = true;
@@ -1180,9 +1352,28 @@ private:
 		const double gyro_dt = imu.delta_angle_dt * 1.e-6;
 		const matrix::Vector3d gyro = matrix::Vector3d{delta(0), delta(1), delta(2)} / gyro_dt;
 
-		const bool queue_gap = sequence_gap || _imu.get_last_generation() != generation + 1u;
-		const bool calibration = imu.gyro_calibration_count != _last.gyro_calibration_count
-					 || imu.accel_calibration_count != _last.accel_calibration_count;
+#ifndef KTY_DUAL_IMU
+		source_gap = _imu.get_last_generation() != generation + 1u;
+#endif
+		const bool notified_gap = sequence_gap || source_gap;
+		bool queue_gap = notified_gap;
+#if defined(CONFIG_ARCH_BOARD_PX4_SITL) || defined(CONFIG_ARCH_BOARD_MICOAIR_H743_V2)
+		if (notified_gap && buffered() && !_restart && !_clip_tail && !_clip_accel_end
+		    && !bad_force && imu.timestamp_sample - _last.timestamp_sample == imu.delta_angle_dt
+		    && accel_stamp > _previous_acc_end && accel_stamp - _previous_acc_end == imu.delta_velocity_dt
+		    && kty::ImuHandover::same(imu, _last)) {
+			queue_gap = false;
+			_queue_gap.fetch_add(1);
+		}
+#endif
+		const bool calibration = !switched && (imu.gyro_calibration_count != _last.gyro_calibration_count
+						      || imu.accel_calibration_count != _last.accel_calibration_count);
+
+		if (switched) {
+			// The online gyro residual belongs to the prior physical unit.
+			// Keep the attitude, navigation filters and flight epoch.
+			_bias.zero();
+		}
 		const bool time_gap = _last.timestamp_sample && imu.timestamp_sample - _last.timestamp_sample > 2ULL * imu.delta_angle_dt;
 
 		// Up to two adjacent bad force windows may share one quarantine.

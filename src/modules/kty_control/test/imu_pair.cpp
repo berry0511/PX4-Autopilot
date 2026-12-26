@@ -101,11 +101,12 @@ int main(int argc, char **argv)
 	vehicle_imu_s imu{};
 	imu.timestamp_sample = 50000;
 	imu.delta_angle_dt = imu.delta_velocity_dt = 4000;
-	for (unsigned age : {8000u, 8001u}) {
+	constexpr unsigned limit = kty::Timing::pair_age_us;
+	for (unsigned age : {limit, limit + 1u}) {
 		kty::ImuGrid grid;
-		assert(grid.push(imu, 50000, {}, 50000 + age, [](auto &) {return true;}) == (age == 8000 ? 0u : 8u));
+		assert(grid.push(imu, 50000, {}, 50000 + age, [](auto &) {return true;}) == (age == limit ? 0u : 8u));
 	}
-	puts("PASS unchanged 8000/8001 us input age boundary");
+	printf("PASS unchanged %u/%u us input age boundary\n", limit, limit + 1);
 
 	if (argc == 2) {
 		std::ifstream in(argv[1]);
