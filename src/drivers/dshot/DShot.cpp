@@ -922,6 +922,16 @@ void DShot::handle_configure_actuator(const vehicle_command_s &command)
 
 #endif
 		int type = lroundf(command.param1);
+#if defined(CONFIG_MODULES_KTY_CONTROL)
+		// Single-direction thrust only. Reject before scheduling any command,
+		// including SAVE_SETTINGS, but allow an explicit return to normal mode.
+		if (type == vehicle_command_s::ACTUATOR_CONFIGURATION_3D_MODE_ON) {
+			command_ack.timestamp = hrt_absolute_time();
+			_command_ack_pub.publish(command_ack);
+			return;
+		}
+
+#endif
 		PX4_DEBUG("motor_index: %i type: %i", motor_index, type);
 		_current_command.clear();
 		_current_command.command = DSHOT_CMD_MOTOR_STOP;
