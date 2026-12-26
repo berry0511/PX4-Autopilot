@@ -69,9 +69,13 @@ then
 			else
 				set STORAGE_AVAILABLE yes
 			fi
+		else
+			echo "ERROR [init] microSD mount failed; card not formatted"
+			set STARTUP_TUNE 15
 		fi
 
-		if [ $STORAGE_AVAILABLE = no -o $SDCARD_FORMAT = yes ]
+		# Only an explicit format request may erase the card.
+		if [ $SDCARD_FORMAT = yes ]
 		then
 			echo "INFO [init] formatting /dev/mmcsd0"
 			set STARTUP_TUNE 15 # tune 15 = SD_ERROR (overridden to SD_INIT if format + mount succeeds)
