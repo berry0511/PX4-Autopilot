@@ -34,6 +34,17 @@ int main()
 	assert(retain(15000, false, true) && !retain(15001, false, true));
 	assert(!retain(3501, true, true) && !retain(3501, false, true, false));
 
+	P sim{};
+	sim.local.interval = .1;
+	sim.delay = P::simulationDelay(100000, 100000);
+	assert(fabs(sim.targetDelay() - .05) < 1.e-9);
+	sim.delay = P::simulationDelay(100000, 107500);
+	assert(fabs(sim.targetDelay() - .0575) < 1.e-9);
+	sim.delay = P::simulationDelay(0, 3000000);
+	assert(fabs(sim.targetDelay() - .05) < 1.e-9);
+	assert(!std::isfinite(P::simulationDelay(100001, 100000)));
+	assert(!std::isfinite(P::simulationDelay(0, 0)));
+
 	kty::PvtInput s{};
 	s.device = 42;
 	Packet p{};

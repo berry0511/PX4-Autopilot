@@ -891,6 +891,7 @@ private:
 				// Match the standard receiver's conservative accuracy gate on all targets.
 				_accuracy[0][0] = g.eph;
 				_accuracy[0][1] = g.s_variance_m_s;
+				slot.delay = kty::PvtInput::simulationDelay(g.timestamp_sample, g.timestamp);
 				slot.observe(p, now, _epoch, false, false);
 			}
 		}

@@ -126,8 +126,19 @@ struct PvtInput {
 	};
 
 	int32_t device{};
+	// MAX receiver registration default, not an inferred N10 clock offset.
 	double delay{0.1f};
 	Local local{};
+
+	// Simulated receivers have no modeled receiver lag. Only a local
+	// sample timestamp can measure the time spent before publication.
+	// HIL_GPS.time_usec is on the simulator clock, never board HRT.
+	static double simulationDelay(uint64_t sample, uint64_t publication)
+	{
+		if (!publication || sample > publication) { return NAN; }
+
+		return sample ? double(publication - sample) * 1.e-6 : 0.;
+	}
 
 	double targetDelay() const { return delay + 0.5 * local.interval; }
 	uint64_t epoch{}, receipt{};
