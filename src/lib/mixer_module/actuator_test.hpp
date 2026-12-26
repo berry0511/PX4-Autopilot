@@ -71,6 +71,9 @@ private:
 	uORB::Subscription _actuator_servos_trim_sub{ORB_ID(actuator_servos_trim)};
 	bool _in_test_mode{false};
 	hrt_abstime _next_timeout{0};
+#if defined(CONFIG_MODULES_KTY_CONTROL)
+	hrt_abstime _fault_deadline[MAX_ACTUATORS]{};
+#endif
 
 	float _current_outputs[MAX_ACTUATORS];
 	bool _output_overridden[MAX_ACTUATORS];

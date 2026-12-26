@@ -88,6 +88,14 @@ void ActuatorTest::update(int num_outputs, float thrust_curve, float motor_full,
 				_output_overridden[i] = in_test_mode;
 
 				if (in_test_mode) {
+#if defined(CONFIG_MODULES_KTY_CONTROL)
+					// A fault-test exception belongs to this output alone.
+					// A later test on another motor must not extend it.
+					if (fault_stop) {
+						_fault_deadline[i] = actuator_test.timestamp + actuator_test.timeout_ms * 1000;
+
+					} else
+#endif
 					if (actuator_test.timeout_ms > 0) {
 						_next_timeout = now + actuator_test.timeout_ms * 1000;
 					}
@@ -128,6 +136,13 @@ void ActuatorTest::update(int num_outputs, float thrust_curve, float motor_full,
 		bool any_overridden = false;
 
 		for (int i = 0; i < num_outputs; ++i) {
+#if defined(CONFIG_MODULES_KTY_CONTROL)
+			if (fault_stop && now >= _fault_deadline[i]) {
+				_output_overridden[i] = false;
+				_current_outputs[i] = NAN;
+			}
+
+#endif
 			any_overridden |= _output_overridden[i];
 		}
 
@@ -157,6 +172,9 @@ void ActuatorTest::reset()
 	_next_timeout = 0;
 
 	for (int i = 0; i < MAX_ACTUATORS; ++i) {
+#if defined(CONFIG_MODULES_KTY_CONTROL)
+		_fault_deadline[i] = 0;
+#endif
 		_current_outputs[i] = NAN;
 		_output_overridden[i] = false;
 	}
