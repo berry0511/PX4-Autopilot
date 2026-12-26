@@ -57,6 +57,35 @@ int main()
 		assert(phase.blindTouchdown(touchdown, arm, lift, entry, d, true, 5., .01) == !fault);
 	}
 
+	// A report at or just before the mode boundary requires an
+	// intervening live publication and a strictly later confirmation.
+	for (int fault = 0; fault <= 14; ++fault) {
+		LandingIdle phase{};
+		const uint64_t entry = lift + 300000, first = entry + step;
+		vehicle_land_detected_s d{};
+		d.timestamp = fault == 1 ? entry : entry - 1000;
+		d.maybe_landed = true;
+		switch (fault) {
+		case 2: d.freefall = true; break;
+		case 3: d.at_rest = true; break;
+		case 4: d.ground_contact = true; break;
+		case 5: d.landed = true; break;
+		case 6: d.timestamp = lift; break;
+		case 7: d.maybe_landed = false; break;
+		case 14: d.timestamp = arm + step + 1; break;
+		}
+		assert(!phase.blindTouchdown(first, arm, lift, entry, d, true, 5., .01));
+		if (fault != 8) { phase.commitBlind(fault == 9 ? entry : first, arm, fault == 14 ? arm + step : lift, entry, d); }
+		assert(!phase.blindTouchdown(first + step, arm, lift, entry, d, true, 5., .01));
+		d = {};
+		d.landed = d.maybe_landed = d.has_low_throttle = d.at_rest = true;
+		d.timestamp = fault == 10 ? first : touchdown;
+		if (fault == 11) { d.timestamp = first + 1250000; }
+		const uint64_t activation = fault == 12 ? entry + 1 : entry;
+		if (fault == 13) { d.landed = false; }
+		assert(phase.blindTouchdown(d.timestamp, arm, lift, activation, d, true, 5., .01) == (fault < 2));
+	}
+
 	manual_control_setpoint_s m{};
 	rc_channels_s rc{};
 	m.data_source = m.SOURCE_RC;

@@ -539,7 +539,11 @@ private:
 		// DESCEND. No landing authority comes from this timestamp.
 		if (!idle && _guidance == Guidance::InertialDescend && _modes.continuingDescent()
 		    && v.nav_state == Status::NAVIGATION_STATE_DESCEND) {
-			_landing.blind_entry = v.nav_state_timestamp;
+			if (_landing.blind_entry != v.nav_state_timestamp) {
+				vehicle_land_detected_s land{};
+				_land.copy(&land);
+				_landing.commitBlind(hrt_absolute_time(), _arm_time, v.takeoff_time, v.nav_state_timestamp, land);
+			}
 		}
 
 		_hole_pending = false;

@@ -14,7 +14,22 @@ namespace kty
 struct LandingIdle {
 	uint64_t epoch{}, airborne_stamp{}, last{}, since{}, captured_at{};
 	uint8_t mode{}, receiver{}, channels{};
-	uint64_t receiver_since{}, blind_not_landed{}, blind_entry{};
+	uint64_t receiver_since{}, blind_not_landed{}, blind_entry{}, handover_commit{};
+
+	// Called only after successful publication during a live inertial
+	// descent. At entry, the latest native report may already be
+	// provisional. It cannot authorize idle, even on repeated reads.
+	void commitBlind(uint64_t published, uint64_t arm, uint64_t lift, uint64_t entry,
+			 const vehicle_land_detected_s &land)
+	{
+		blind_entry = entry;
+		handover_commit = 0;
+		if (arm && entry >= arm && published > entry && lift > arm && land.timestamp > lift
+		    && land.timestamp <= entry && published - land.timestamp < 1250000
+		    && land.maybe_landed && !land.landed && !land.freefall && !land.at_rest && !land.ground_contact) {
+			handover_commit = published;
+		}
+	}
 
 	// Committed in-air descent and observed native landing are independent.
 	// A slow land report must never act as a control heartbeat.
@@ -22,7 +37,6 @@ struct LandingIdle {
 	{
 		return arm && entry >= arm && entry == blind_entry && lift > arm && lift <= sent && !active(arm);
 	}
-
 
 	// rc_channels can update before rc_update accepts the new receiver.
 	// A matching old low stick is not evidence of post-change authority.
@@ -114,8 +128,11 @@ struct LandingIdle {
 			blind_not_landed = land.timestamp;
 		}
 
-		if (blind_not_landed <= entry || blind_not_landed <= lift || blind_not_landed >= land.timestamp
-		    || !land.landed || !land.maybe_landed || !land.at_rest || !land.has_low_throttle
+		const bool transition = blind_not_landed > entry && blind_not_landed > lift && blind_not_landed < land.timestamp;
+		const bool crossed = blind_entry == entry && handover_commit > entry && handover_commit > lift
+				     && land.timestamp > handover_commit && sample - handover_commit < 1250000;
+
+		if ((!transition && !crossed) || !land.landed || !land.maybe_landed || !land.at_rest || !land.has_low_throttle
 		    || land.horizontal_movement || land.rotational_movement
 		    || !(rate >= 0. && rate < .15 && throttle >= 0. && throttle < 15.)) {
 			return false;
