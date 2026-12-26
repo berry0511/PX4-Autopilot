@@ -27,7 +27,6 @@
 #include <uORB/topics/vehicle_status.h>
 #include <uORB/topics/vehicle_land_detected.h>
 #include <uORB/topics/debug_array.h>
-#include <uORB/topics/kty_takeoff_cancel.h>
 #include <uORB/topics/kty_flight_state.h>
 #include <uORB/topics/kty_pilot_status.h>
 #include <uORB/topics/mission_result.h>
@@ -1031,18 +1030,6 @@ private:
 
 		Modes::Pilot pilot{m.roll, m.pitch, m.yaw, m.throttle};
 
-		if (v.nav_state == Status::NAVIGATION_STATE_AUTO_TAKEOFF && _running && v.armed_time) {
-			kty_takeoff_cancel_s request{};
-			if (_cancel_sub.update(&request) && request.armed_time == v.armed_time
-			    && request.timestamp >= v.armed_time && request.timestamp <= hrt_absolute_time()) {
-				_cancelled_arm = v.armed_time;
-				PX4_INFO("takeoff cancelled before lift");
-			}
-			if (_cancelled_arm == v.armed_time) {
-				_guidance = _mode == Modes::Mode::Position ? Guidance::Cancel : Guidance::Descend;
-			}
-		}
-
 		// A mode switch can arrive on an observer-only tick.
 		// Invalidate both commands even when the divider is not due.
 		_climb = _running && _guidance == Guidance::Pilot && _mode != Modes::Mode::Stabilized
@@ -1185,8 +1172,6 @@ private:
 	uint64_t _arm_time{}, _failure_time{}, _failure_gyro{}, _failure_accel{};
 	uint32_t _failure_gdt{}, _failure_adt{};
 	uint8_t _nav_state{};
-	uint64_t _cancelled_arm{};
-	uORB::Subscription _cancel_sub{ORB_ID(kty_takeoff_cancel)};
 	uORB::Publication<kty_flight_state_s> _flight_state{ORB_ID(kty_flight_state)};
 	uORB::Subscription _mission{ORB_ID(mission_result)};
 	uint64_t _takeoff_entry{};

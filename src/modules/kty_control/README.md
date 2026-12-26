@@ -19,12 +19,12 @@ SITL supports native Gazebo X500 auto takeoff, hold and normal AUTO_LAND.
 For all KTY targets the Commander takeoff event/time follows the first valid MAX
 airborne observation after arming (sample age at most 50 ms). Loss of contact
 in PX4 is not a physical lift timestamp. PX4 still owns the land detector,
-home position capture, auto-disarm interlock and disarming. Before MAX lift,
-ordinary LAND and HOLD requests during armed takeoff are rejected as mode
-changes and cancel the ramp for this arming epoch. The native mode remains
-TAKEOFF during the abort, not a fabricated LAND or HOLD. Ground idle is not
-disarm. The cancellation notification is not a flight or motor command:
-TakeoffStatus reports a phase and ActionRequest has no per-arm abort action.
+home position capture, auto-disarm interlock and disarming. PX4 arbitrates
+LAND and HOLD, including during the ramp. The controller consumes the
+selected mode, not a parallel cancellation request. On the ground either
+mode removes climb thrust and differential torque. In flight HOLD brakes
+without selecting descent. A new TAKEOFF transition can start a new ramp;
+reacquiring horizontal measurements is not a new request.
 In flight DirectLand brakes and commands descent.
 Failsafe modes and repeated takeoffs in one process are not qualified.
 

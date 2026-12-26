@@ -8,7 +8,7 @@ namespace kty
 class PilotModes
 {
 public:
-	enum class Guidance { Pilot, Takeoff, Hold, Land, Cancel, VerticalHold, Descend };
+	enum class Guidance { Pilot, Takeoff, Hold, Land, VerticalHold, Descend };
 	enum class Mode { Stabilized, Altitude, Position };
 	struct Pilot {
 		double roll{}, pitch{}, yaw{}, throttle{}; // normalized, centered
@@ -84,7 +84,7 @@ public:
 
 	void resumeAirborne(double published) { _loop.resumeAirborne(published); _allocation_down = NAN; }
 
-	void clear() { _started = _relock_xy = false; _guidance = Guidance::Pilot; _landing = false; _allocation_down = NAN; }
+	void clear() { _started = _relock_xy = _takeoff_interrupted = false; _guidance = Guidance::Pilot; _landing = false; _allocation_down = NAN; }
 
 #ifdef KTY_PX4_ALLOCATION
 	void resolveLandingIdle(QuadRateLoop::Command &trace)
@@ -225,12 +225,14 @@ public:
 
 		// Mode changes select guidance, not a different rate loop, flight
 		// detector or integrator. Latch changes only on a control tick.
-		// Navigation recovery is not another takeoff request. Resolve a
-		// ground interruption exactly like a cancelled ramp, including the
-		// torque on a tilted vehicle and the next observer-only tick.
-		if (guidance == Guidance::Takeoff && !_loop.airborne()
-		    && (_guidance == Guidance::VerticalHold || _guidance == Guidance::Descend || _guidance == Guidance::Cancel)) {
-			guidance = Guidance::Cancel;
+		// Recovering XY while still in the same takeoff mode is not
+		// another request to climb. Keep the ramp inhibited until exit.
+		if (due && guidance != Guidance::Takeoff) {
+			_takeoff_interrupted = guidance == Guidance::VerticalHold || guidance == Guidance::Descend;
+		}
+
+		if (guidance == Guidance::Takeoff && !_loop.airborne() && _takeoff_interrupted) {
+			guidance = Guidance::Hold;
 		}
 
 		if (guidance == Guidance::VerticalHold || guidance == Guidance::Descend) {
@@ -260,12 +262,13 @@ public:
 			horizontal.command = HorizontalControl::Command::Continue;
 			if (due) { _moving = false; }
 
-			if ((guidance == Guidance::Cancel || guidance == Guidance::Land) && !_landing && !_loop.airborne()) {
+			if ((guidance == Guidance::Hold || guidance == Guidance::Land) && !_loop.airborne()) {
+				if (due) { _landing = false; }
 				horizontal.command = HorizontalControl::Command::Lock;
 				height.command = HeightControl::Command::Velocity;
-				height.goal = DirectLand::velocity(height.position - height.home);
+				height.goal = guidance == Guidance::Land ? DirectLand::velocity(height.position - height.home) : 0.;
 
-			} else if (guidance == Guidance::Land || guidance == Guidance::Cancel) {
+			} else if (guidance == Guidance::Land) {
 				if (!_landing && !_land.enter(_loop.airborne(), true, 0.)) { return false; }
 				_landing = true;
 				DirectLand::Input in{};
@@ -277,12 +280,12 @@ public:
 				in.home = height.home;
 				if (due && !_land.guide(in).apply(horizontal, height, t)) { return false; }
 
-			} else if (_guidance == Guidance::Pilot && guidance == Guidance::Takeoff && !_loop.airborne()) {
+			} else if (_guidance != Guidance::Takeoff && guidance == Guidance::Takeoff && !_loop.airborne()) {
 				// Returning from vertical-only guidance is not a new takeoff.
 				height.command = HeightControl::Command::Takeoff;
 				height.goal = height_cm;
 
-			} else if (_landing || entering || _guidance == Guidance::Land || _guidance == Guidance::Cancel
+			} else if (_landing || entering || _guidance == Guidance::Land
 				   || (guidance == Guidance::Hold && _guidance == Guidance::Takeoff && !finish_takeoff)) {
 				// Even if XY loss invalidated LAND's target, its last
 				// committed vertical descent still needs to be braked.
@@ -313,7 +316,7 @@ public:
 
 		if (trace.allocation_time == s.time_us) {
 #ifdef KTY_PX4_ALLOCATION
-			const bool ramp_cancel = (guidance == Guidance::Cancel || guidance == Guidance::Land) && !_landing;
+			const bool ramp_cancel = (guidance == Guidance::Hold || guidance == Guidance::Land) && !trace.flight.airborne;
 			const bool vertical_ground = (guidance == Guidance::VerticalHold || guidance == Guidance::Descend)
 						     && !trace.flight.airborne;
 			if (ramp_cancel || vertical_ground) {
@@ -334,7 +337,7 @@ public:
 
 private:
 	Guidance _guidance{Guidance::Pilot};
-	bool _landing{};
+	bool _landing{}, _takeoff_interrupted{};
 	double _yaw_goal{};
 	DirectLand _land{};
 	float _allocation_down{NAN};
