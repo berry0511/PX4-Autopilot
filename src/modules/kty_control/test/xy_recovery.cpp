@@ -36,9 +36,21 @@ static void fly(int event)
 				nav.east = 30.;
 			}
 		}
-		nav.xy = !(edge && (event >= 2));
+		if (event >= 5 && tick >= 10 * hz) {
+			nav.down += 7.;
+			if (edge) {
+				if (event == 7) { modes.resetHorizontal(); }
+				if (event == 6) {
+					modes.resetVertical(nav.down, nav.vd, false);
+				} else {
+					modes.resetVertical(7., 0., true);
+				}
+				assert(modes.airborne());
+			}
+		}
+		nav.xy = !(edge && event >= 2 && event <= 4);
 		sample.observer_only = sample.late_bin = !nav.xy;
-		const bool landing = event >= 3 && tick >= 9 * hz;
+		const bool landing = event >= 3 && event <= 4 && tick >= 9 * hz;
 		if (edge && landing) {
 			assert(trace.horizontal.mode == kty::HorizontalControl::Command::OffboardPosition);
 			nav.east = 30.;
@@ -67,7 +79,7 @@ static void fly(int event)
 	} else if (event == 3) {
 		assert(z < held - 10. && z > 0. && speed < -10.);
 	} else {
-		assert(fabs(z - held) < 2. && fabs(trace.height.trajectory.value - held) < 2.);
+		assert(fabs(z - held) < 2. && fabs(trace.height.trajectory.value + (event >= 5 ? 700. : 0.) - held) < 2.);
 	}
 	printf("hz=%d event=%d tilt=%.6f min=%.3f z=%.2f delta_z=%.2f vz_cm_s=%.3f flight=%d\n",
 	       hz, event, tilt, minimum, z, z - held, speed, modes.airborne());
@@ -75,5 +87,5 @@ static void fly(int event)
 
 int main()
 {
-	for (int event = 0; event < 5; ++event) { fly(event); }
+	for (int event = 0; event < 8; ++event) { fly(event); }
 }

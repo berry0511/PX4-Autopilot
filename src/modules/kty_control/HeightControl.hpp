@@ -44,6 +44,15 @@ public:
 		_ref = {position, velocity, 0., 0.};
 	}
 
+	// A PX4 datum change moves the tracking state and any stored absolute
+	// target. Relative takeoff height and commanded rates do not move.
+	void shift(double up, double speed)
+	{
+		_ref.value += up;
+		_ref.first += speed;
+		_goal += up;
+	}
+
 	bool advance(const Input &in, const VerticalObserver::Estimate &eso, double cosine, bool airborne,
 		     double previous, double lag, Output &out, bool known = true)
 	{

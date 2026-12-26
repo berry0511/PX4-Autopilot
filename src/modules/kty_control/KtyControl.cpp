@@ -770,7 +770,8 @@ private:
 		if (!_driving || _resume_sample || !_modes.airborne()
 		    || _h.historical || _history.updated() || _h.epoch != _epoch
 		    || _h.attitude.quat_reset_counter != _reset || _h.local.xy_reset_counter != _xy
-		    || _h.local.z_reset_counter != _z || imu.gyro_device_id != _gyro || imu.accel_device_id != _accel
+		    || _h.local.z_reset_counter != _z || _h.local.vz_reset_counter != _vz
+		    || imu.gyro_device_id != _gyro || imu.accel_device_id != _accel
 		    || imu.gyro_calibration_count != _gc || imu.accel_calibration_count != _ac
 		    || !_vehicle.copy(&v) || v.armed_time != _arm_time || !running(v) || v.nav_state != _nav_state
 		    || !v.takeoff_time || v.takeoff_time > _sent) { return false; }
@@ -1000,7 +1001,6 @@ private:
 		}
 
 		if (_epoch != _h.epoch || _reset != a.quat_reset_counter
-		    || (previous_mode != Modes::Mode::Stabilized && _mode != Modes::Mode::Stabilized && _z != l.z_reset_counter)
 		    || _gyro != imu.gyro_device_id || _accel != imu.accel_device_id
 		    || _gc != imu.gyro_calibration_count || _ac != imu.accel_calibration_count) {
 			clear();
@@ -1025,7 +1025,20 @@ private:
 		// Keep the previous counters current even for inactive axes.
 		_xy = l.xy_reset_counter;
 		_vxy = l.vxy_reset_counter;
-		_z = l.z_reset_counter;
+		if (l.z_valid && l.v_z_valid && PX4_ISFINITE(l.z) && PX4_ISFINITE(l.vz)) {
+			const uint8_t dz = l.z_reset_counter - _z;
+			const uint8_t dv = l.vz_reset_counter - _vz;
+
+			if (dz || dv) {
+				const bool shift = dz <= 1 && dv <= 1 && (!dz || PX4_ISFINITE(l.delta_z))
+						   && (!dv || PX4_ISFINITE(l.delta_vz));
+				_modes.resetVertical(shift ? (dz ? l.delta_z : 0.f) : l.z,
+						     shift ? (dv ? l.delta_vz : 0.f) : l.vz, shift);
+				_trace.allocation_time = 0;
+				_z = l.z_reset_counter;
+				_vz = l.vz_reset_counter;
+			}
+		}
 		// PX4 ManualControl owns receiver selection and COM_RC_LOSS_T.
 		// Without a pilot, exercise only the stopped observer while disarmed.
 		// Do not synthesize a valid stick, mode request or flight setpoint.
@@ -1284,7 +1297,7 @@ private:
 	uint64_t _log{};
 	uint32_t _pilot_rejects{}, _pair_rejects{}, _queue_gaps{}, _grid_faults[4]{};
 	uint32_t _gyro{}, _accel{};
-	uint8_t _reset{}, _xy{}, _vxy{}, _z{};
+	uint8_t _reset{}, _xy{}, _vxy{}, _z{}, _vz{};
 };
 
 ModuleBase::Descriptor KtyControl::desc{spawn, unknown, usage};

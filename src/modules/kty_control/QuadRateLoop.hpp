@@ -312,6 +312,18 @@ public:
 		_phase = Timing::control_divisor - 1;
 	}
 
+	void resetVertical(double up, double speed, bool shift)
+	{
+		if (!_height_mode) { return; }
+
+		if (shift) {
+			_height.shift(up, speed);
+		} else {
+			_height.capture(up, speed);
+		}
+		_height_output = {};
+	}
+
 	void recapture(double up, double speed, const matrix::Vector2<double> &velocity)
 	{
 		_tracker = {};

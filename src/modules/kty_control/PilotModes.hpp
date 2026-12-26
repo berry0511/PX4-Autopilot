@@ -58,6 +58,26 @@ public:
 		_loop.recapture(-100. * nav.down, -100. * nav.vd, {100. * nav.ve, 100. * nav.vn});
 	}
 
+	// Apply each PX4 NED reset once, independently of XY. If more than
+	// one reset was missed the last delta alone cannot move the trajectory.
+	void resetVertical(double down, double vd, bool shift)
+	{
+		if (!_started || _mode == Mode::Stabilized) { return; }
+
+		if (shift) {
+			_anchor_down += down;
+			_land.shiftGround(-100. * down);
+		} else {
+			_anchor_down = down;
+			_landing = false;
+			_moving = false;
+			_lock_skip = 0;
+		}
+
+		_loop.resetVertical(-100. * down, -100. * vd, shift);
+		discardCommand();
+	}
+
 	// A recovered horizontal datum is not a new IMU or flight epoch.
 	// Discard even an automatic landing target in the old XY frame.
 	void resetHorizontal()

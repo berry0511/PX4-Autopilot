@@ -152,6 +152,11 @@ public:
 		return d;
 	}
 
+	void shiftGround(double up)
+	{
+		if (_descending && std::isfinite(_relative)) { _ground += up; }
+	}
+
 	bool descending() const { return _active && _descending; }
 
 private:
