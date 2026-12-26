@@ -55,6 +55,16 @@ struct LandingIdle {
 		return true;
 	}
 
+	// A new PX4 ground report after idle capture is independent of
+	// the observer's potentially persistent airborne flag at idle.
+	bool resting(uint64_t sample, const vehicle_land_detected_s &land) const
+	{
+		return captured_at && land.timestamp > captured_at && land.timestamp <= sample
+		       && sample - land.timestamp < 1250000 && land.at_rest && land.landed && land.maybe_landed
+		       && land.ground_contact && land.has_low_throttle && !land.freefall
+		       && !land.vertical_movement && !land.horizontal_movement && !land.rotational_movement;
+	}
+
 	void interrupt() { last = since = 0; }
 
 	static bool lowStick(const manual_control_setpoint_s &m, const rc_channels_s &rc, uint64_t now)

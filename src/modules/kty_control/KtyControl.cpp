@@ -1044,17 +1044,31 @@ private:
 
 		Modes::Pilot pilot{m.roll, m.pitch, m.yaw, m.throttle};
 
-		// After touchdown PX4 can accept a new TAKEOFF before the MAX
-		// detector has left its airborne phase. Keep the ground restriction
-		// and defer the guidance edge only while that request is current.
-		if (_guidance == Guidance::Takeoff && _landing.active(_arm_time) && _modes.airborne()) {
-			_guidance = Guidance::Hold;
-		}
-
 		// A mode switch can arrive on an observer-only tick.
 		// Invalidate both commands even when the divider is not due.
 		_takeoff_stick = _running && _guidance == Guidance::Pilot
 				 && !Modes::idleStick(_mode == Modes::Mode::Stabilized, pilot.throttle);
+		if (_running && _landing.active(_arm_time) && _modes.airborne()
+		    && (_guidance == Guidance::Takeoff || _takeoff_stick)) {
+			// At equal idle the MAX hover estimate can remain above its
+			// ground threshold. Start a new ground control epoch only for
+			// a new authorized demand and independent touchdown evidence.
+			const uint64_t demand = _takeoff_stick ? m.timestamp_sample : v.nav_state_timestamp;
+			vehicle_land_detected_s land{};
+
+			if (!_queued && !_h.historical && demand > _landing.captured_at && demand <= stamp
+			    && kty::LandingIdle::authorized(v.failsafe, v.nav_state_user_intention, v.nav_state)
+			    && _land.copy(&land) && _landing.resting(stamp, land)
+			    && l.v_z_valid && fabsf(l.vz) < .12f && matrix::Vector3f(_h.rate_frd).norm() < .15f) {
+				_modes.clear();
+
+			} else if (_guidance == Guidance::Takeoff) {
+				// Wait only while TAKEOFF remains selected. Never inhibit
+				// a pilot pull-up on an ambiguous landing.
+				_guidance = Guidance::Hold;
+			}
+		}
+
 		_climb = _takeoff_stick && _mode != Modes::Mode::Stabilized;
 		if (_source != m.data_source) { _landing.interrupt(); }
 		if (!_climb || _source != m.data_source) { _ramp_sequence = false; }
