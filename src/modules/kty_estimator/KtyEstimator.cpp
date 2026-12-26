@@ -446,7 +446,7 @@ private:
 		const auto &fix = slot.result;
 
 		if (!_site_checked && fix.available && slot.receipt && slot.state.last
-		    && hrt_elapsed_time(&slot.receipt) <= 250000 && fabs(fix.lat) <= 90. && fabs(fix.lon) <= 180.) {
+		    && slot.fresh(hrt_absolute_time()) && fabs(fix.lat) <= 90. && fabs(fix.lon) <= 180.) {
 			const float lat = static_cast<float>(fix.lat);
 			const float lon = static_cast<float>(fix.lon);
 			_dip = get_mag_inclination_degrees(lat, lon);
@@ -594,20 +594,12 @@ private:
 		if (restart) {
 			_boot_status_sub.update(&_boot_status);
 
-			// Preserve the existing in-flight initial scan. A ground wait
-			// never grants permission to seed after losing ground evidence.
+			// A restart must not reseed heading in flight, even if a
+			// magnetic observation is already available on the first scan.
 			actuator_armed_s arm{};
 			vehicle_land_detected_s land{};
 			const bool have_arm = _north_arm.copy(&arm);
 			const uint64_t now = hrt_absolute_time();
-
-			if (!_mag_start.waiting && have_arm && arm.armed && arm.armed_time
-			    && arm.timestamp && arm.timestamp <= now && now - arm.timestamp <= 1250000
-			    && _boot_status.arming_state == vehicle_status_s::ARMING_STATE_ARMED
-			    && _boot_status.timestamp && _boot_status.timestamp <= now && now - _boot_status.timestamp <= 1000000
-			    && _boot_status.armed_time == arm.armed_time) {
-				return true;
-			}
 
 			if (!have_arm || !_north_land.copy(&land) || !Startup::grounded(now, _boot_status, arm, land)) {
 				_mag_reason.store(_mag_start.wait(Startup::Authority));
@@ -853,7 +845,7 @@ private:
 #endif
 
 			if (g.device_id != static_cast<uint32_t>(slot.device) || !validSimStamp(g) ||
-			    g.timestamp < _epoch || g.timestamp > now || now - g.timestamp > 2000000ULL ||
+			    g.timestamp < _epoch || g.timestamp > now || now - (g.timestamp_sample ? g.timestamp_sample : g.timestamp) > 250000 ||
 			    g.timestamp <= slot.receipt || g.fix_type != 3 || !g.vel_ned_valid ||
 			    !(fabs(g.latitude_deg) <= 90. && fabs(g.longitude_deg) <= 180. &&
 			      fabsf(g.altitude_msl_m) <= 2.e6f && fabsf(g.vel_n_m_s) <= 2.e6f &&
@@ -892,7 +884,7 @@ private:
 				_accuracy[0][0] = g.eph;
 				_accuracy[0][1] = g.s_variance_m_s;
 				slot.delay = kty::PvtInput::simulationDelay(g.timestamp_sample, g.timestamp);
-				slot.observe(p, now, _epoch, false, false);
+				slot.observe(p, now, _epoch, false, false, g.timestamp_sample);
 			}
 		}
 
@@ -1139,16 +1131,19 @@ private:
 		}
 
 		const auto generation = primary().get_last_generation();
-		const bool received = !_pending && primary().update(&packet);
+		const bool read = !_pending && primary().update(&packet);
 		const uint64_t now = hrt_absolute_time();
 		const bool live = !_restart && _last.timestamp_sample && _previous_acc_end
 				  && !_reject_tail && !_clip_tail && !_clip_accel_end;
+
+		// Replays carry no new interval. Still evaluate the last real
+		// sample's deadline and a pending vote on this callback.
+		const bool received = read && !(live && Pair::duplicate(packet, _last, _previous_acc_end));
 
 		if (received && live) {
 			lost = primary().get_last_generation() != generation + 1u
 			       || (_have_sequence && packet.sequence != _sequence + 1u);
 			const bool broken = !Pair::connected(packet, _last, _previous_acc_end);
-			if (Pair::duplicate(packet, _last, _previous_acc_end)) { return false; }
 			const bool bad = !matches(_ids, packet.imu) || !Pair::usable(packet, now) || broken;
 			lost |= broken;
 			// With a fixed phase offset the overlap may always be too
@@ -1992,7 +1987,7 @@ private:
 	{
 		const auto &slot = _positions[i];
 		const auto &arm = _arms[i];
-		if (_output && (!slot.receipt || hrt_elapsed_time(&slot.receipt) > 250000)) {
+		if (_output && !slot.fresh(hrt_absolute_time())) {
 			return false;
 		}
 		return slot.result.available && slot.state.last && (!arm.configured() || (arm.ready && arm.stamp == slot.state.last));

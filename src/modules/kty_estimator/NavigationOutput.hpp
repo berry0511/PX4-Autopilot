@@ -93,7 +93,7 @@ struct NavigationOutput {
 	{
 		return gps && gps->device > 0 && gps_epoch && gps->epoch == gps_epoch && !gps->closed
 		       && gps->result.available && gps->receipt && gps->receipt == gps->state.last
-		       && gps->receipt <= now && now - gps->receipt <= 250000
+		       && gps->fresh(now)
 		       && sample <= now && now - sample <= 250000
 		       && gps_eph > 0.f && gps_speed_accuracy > 0.f
 		       && std::isfinite(gps_eph) && std::isfinite(gps_speed_accuracy);

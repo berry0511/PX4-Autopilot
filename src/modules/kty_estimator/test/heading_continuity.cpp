@@ -29,6 +29,7 @@ int main()
 	Modes modes;
 	Modes::Nav nav{};
 	nav.xy = nav.z = true;
+	nav.down_speed = .63; // Supplied by the native PX4 descent planner.
 	kty::QuadRateLoop::Sample s{};
 	s.time_us = stamp;
 	s.cosine = 1.;
@@ -61,10 +62,11 @@ int main()
 			}
 		}
 		assert(out.allocation_time == s.time_us);
-		assert(guidance == Guidance::VerticalHold ? modes.allocationDown() == 0.f : modes.allocationDown() > 0.f);
+		assert(guidance == Guidance::VerticalHold ? modes.allocationDown() == 0.f : fabsf(modes.allocationDown() - .63f) < 1.e-6f);
 	}
 	nav = {};
 	nav.xy = nav.z = true;
+	nav.down_speed = .63; // Supplied by the native PX4 descent planner.
 	modes.discardCommand();
 	for (unsigned i = 0; i < T::control_divisor; ++i) {
 		step(Mode::Position, Guidance::Hold);

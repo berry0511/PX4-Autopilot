@@ -35,6 +35,15 @@ int main()
 	assert(!retain(3501, true, true) && !retain(3501, false, true, false));
 
 	P sim{};
+	sim.device = 42;
+	Packet fix{};
+	fix.timestamp = 1200000;
+	sim.observe(fix, 1200000, 1, false, false, 1000000);
+	assert(!sim.fresh(1199999) && sim.fresh(1250000) && !sim.fresh(1250001));
+	assert(!sim.fresh(1400000)); // 200 ms to publication + 200 ms in queue
+	fix.timestamp += 100000;
+	sim.observe(fix, 1300000, 1, false, false);
+	assert(sim.fresh(1550000) && !sim.fresh(1550001));
 	sim.local.interval = .1;
 	sim.delay = P::simulationDelay(100000, 100000);
 	assert(fabs(sim.targetDelay() - .05) < 1.e-9);

@@ -141,7 +141,16 @@ struct PvtInput {
 	}
 
 	double targetDelay() const { return delay + 0.5 * local.interval; }
-	uint64_t epoch{}, receipt{};
+	uint64_t epoch{}, receipt{}, local_sample{};
+
+	// Only a sample stamped in this flight computer's time domain can
+	// shorten the receipt deadline. Receiver model delay is not a clock.
+	bool fresh(uint64_t now) const
+	{
+		const uint64_t start = local_sample ? local_sample : receipt;
+		return start && start <= receipt && receipt <= now && now - start <= 250000;
+	}
+
 	bool closed{};
 	Result result{};
 	Receiver state{};
@@ -158,7 +167,7 @@ struct PvtInput {
 		}
 	}
 	template <class Packet>
-	void observe(const Packet &p, uint64_t now, uint64_t imu_epoch, bool mobile, bool flight)
+	void observe(const Packet &p, uint64_t now, uint64_t imu_epoch, bool mobile, bool flight, uint64_t sample = 0)
 	{
 		if (device <= 0 || p.device_id != static_cast<uint32_t>(device) || !p.receiver_epoch ||
 		    p.receiver_epoch < epoch || p.timestamp < p.receiver_epoch || p.timestamp > now) {
@@ -182,6 +191,7 @@ struct PvtInput {
 			return;
 		}
 		receipt = p.timestamp;
+		local_sample = sample;
 		expire(receipt);
 		const auto previous = state.last ? state.last : epoch;
 		const bool was_available = result.available;
