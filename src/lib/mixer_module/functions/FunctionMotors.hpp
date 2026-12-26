@@ -36,6 +36,9 @@
 #include "FunctionProviderBase.hpp"
 
 #include <uORB/topics/actuator_motors.h>
+#if defined(CONFIG_MODULES_KTY_CONTROL)
+#include <lib/kty/MotorCurve.hpp>
+#endif
 
 /**
  * Functions: Motor1 ... MotorMax
@@ -63,9 +66,22 @@ public:
 	void update() override
 	{
 		if (_topic.update(&_data)) {
+#if defined(CONFIG_MODULES_KTY_CONTROL)
+			// An isolated stopped motor after authorization is not a
+			// request to cut all others. Only a complete, current frame
+			// may open a new authorization interval in the first place.
+			if (_data.timestamp_sample && _data.timestamp <= hrt_absolute_time() && kty::validMotorGroup(_data)) {
+				_complete = _data.timestamp_sample;
+			}
+
+#endif
 			updateValues(_data.reversible_flags, _thrust_factor, _data.control, actuator_motors_s::NUM_CONTROLS, _motor_full);
 		}
 	}
+
+#if defined(CONFIG_MODULES_KTY_CONTROL)
+	bool motorGroupReady(hrt_abstime edge) const override { return _complete > edge; }
+#endif
 
 	float value(OutputFunction func) override { return _data.control[(int)func - (int)OutputFunction::Motor1]; }
 
@@ -139,4 +155,7 @@ private:
 	actuator_motors_s _data{};
 	const float &_thrust_factor;
 	const float _motor_full;
+#if defined(CONFIG_MODULES_KTY_CONTROL)
+	hrt_abstime _complete{};
+#endif
 };

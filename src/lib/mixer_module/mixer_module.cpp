@@ -519,8 +519,12 @@ bool MixingOutput::update()
 				    && _function_assignment[i] >= OutputFunction::Motor1 && _function_assignment[i] <= OutputFunction::MotorMax) {
 					hrt_abstime sample{};
 
-					if (!_armed.armed_time || !_functions[i]->getLatestSampleTimestamp(sample)
-					    || sample <= _armed.armed_time || sample <= _armed.authorization_timestamp
+					const auto edge = _armed.armed_time > _armed.authorization_timestamp ?
+							  _armed.armed_time : _armed.authorization_timestamp;
+
+					if (!_armed.armed_time || !_functions[i]->motorGroupReady(edge)
+					    || !_functions[i]->getLatestSampleTimestamp(sample)
+					    || sample <= edge
 					    || sample > hrt_absolute_time() || !PX4_ISFINITE(outputs[i])) {
 						outputs[i] = NAN;
 						has_updates = true;

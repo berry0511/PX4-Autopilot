@@ -39,6 +39,9 @@
  */
 
 #include "Commander.hpp"
+#if defined(CONFIG_MODULES_KTY_CONTROL)
+#include <lib/kty/MotorCurve.hpp>
+#endif
 
 /* commander module headers */
 #include "Arming/ArmAuthorization/ArmAuthorization.h"
@@ -2503,15 +2506,7 @@ bool Commander::ktyAttitudeReady(vehicle_attitude_s &attitude)
 // A missing motor or an invalid output cannot refresh the whole group.
 static bool validKtyMotors(const actuator_motors_s &motors)
 {
-	if (motors.reversible_flags || !motors.timestamp || motors.timestamp_sample > motors.timestamp) {
-		return false;
-	}
-
-	for (int i = 0; i < 4; ++i) {
-		if (!(motors.control[i] >= 0.f && motors.control[i] <= 1.f)) { return false; }
-	}
-
-	return true;
+	return kty::validMotorGroup(motors);
 }
 
 bool Commander::ktyLossActionReady()
