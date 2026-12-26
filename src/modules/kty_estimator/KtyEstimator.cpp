@@ -1910,25 +1910,26 @@ private:
 		double selected_weight{};
 		kty::AidedTilt aided{};
 		bool covered{};
-		const bool tilt_valid = ratio > 0.9 && ratio < 1.1;
+		// The near-1g window qualifies a seed, not an already aligned
+		// gyro integral. MS_Attitude scores acceleration independently;
+		// a poor score does not stop heading or inertial propagation.
+		const bool seed_force = ratio > 0.9 && ratio < 1.1;
 
 		const bool first_scan = _output && _output->vehicle_enabled && !_frames.initial_scan_done;
-		if ((coldStart() || first_scan) && !readyForScan(integral, tilt_valid)) {
+		if ((coldStart() || first_scan) && !readyForScan(integral, seed_force)) {
 			return;
 		}
 
 		// MAX calls MS_AttitudeHeading before selecting the position correction.
 		// Consume this tick's heading, but project heading inputs with the prior tilt.
-		if (tilt_valid) {
-			updateNorth(imu.delta_angle_dt * 1.e-6);
-			refineNorth(sample, dt, (_frames.correction * _alignment * integral).rotateVector(specific_frd));
-			trackHeading(sample, imu.delta_angle_dt * 1.e-6);
-			_slot.store(_frames.selection.selected);
+		updateNorth(imu.delta_angle_dt * 1.e-6);
+		refineNorth(sample, dt, (_frames.correction * _alignment * integral).rotateVector(specific_frd));
+		trackHeading(sample, imu.delta_angle_dt * 1.e-6);
+		_slot.store(_frames.selection.selected);
 
-			if (coldStart()) {
-				_mag_initial.store(_frames.initial);
-				_mag_health.store(static_cast<int>(_frames.health));
-			}
+		if (coldStart()) {
+			_mag_initial.store(_frames.initial);
+			_mag_health.store(static_cast<int>(_frames.health));
 		}
 
 		if (_mid) {
@@ -1961,12 +1962,6 @@ private:
 		const auto body_change = integral.rotateVectorInverse(_acc_change.value);
 		_health.motion(body_change, dt);
 		const double weight = _health.weight(score, sample - _epoch);
-
-		if (!tilt_valid) {
-			_motion.interrupt();
-			resetPrediction();
-			return;
-		}
 
 		const bool position = _feedback && _position_selection.selected.id >= 0;
 		const double applied_weight = _feedback ? selected_weight : weight;
