@@ -151,6 +151,7 @@ public:
 		matrix::Quatd tilt{}; // yaw removed, forward rotation for acceleration filtering
 		double up_acceleration{}, cosine{};
 		bool airborne{};
+		bool continue_descent{}; // vertical command only, never evidence of flight
 		bool free_flight{}; // fresh platform contact report; learning only
 		bool idle{}; // equal motor minimum, no attitude torque
 		bool observer_only{}; // catch-up bin; keep previously applied command
@@ -342,12 +343,13 @@ public:
 	bool airborne() const { return _flight.flags().airborne; }
 	bool controlDue() const { return _phase + 1 == Timing::control_divisor; }
 
-	void assist(bool height, bool horizontal, double up, double speed, const matrix::Vector2<double> &velocity_xy)
+	void assist(bool height, bool horizontal, double up, double speed, const matrix::Vector2<double> &velocity_xy,
+		    bool continue_descent = false)
 	{
 		if (_height_mode != height) {
 			_height = {};
 			_height_output = {};
-			if (height && airborne()) { _height.capture(up, speed); }
+			if (height && (airborne() || continue_descent)) { _height.capture(up, speed); }
 			_height_mode = height;
 		}
 		if (_horizontal_mode != horizontal) {
@@ -545,14 +547,14 @@ private:
 			if (height) {
 				const double previous = missing ? _command.throttle : _held.collective;
 
-				if (!_height.advance(*height, frame.vertical, s.cosine, airborne, previous, _model.tau, _height_output, !missing)) {
+				if (!_height.advance(*height, frame.vertical, s.cosine, airborne || s.continue_descent, previous, _model.tau, _height_output, !missing)) {
 					return invalidate();
 				}
 
 				target.throttle = _height_output.throttle;
 
 			} else if (angles && angles->inertial) {
-				if (!airborne || s.stopped || horizontal || !(angles->up_target >= -30. && angles->up_target <= 0.)) {
+				if ((!airborne && !s.continue_descent) || s.stopped || horizontal || !(angles->up_target >= -30. && angles->up_target <= 0.)) {
 					return invalidate();
 				}
 

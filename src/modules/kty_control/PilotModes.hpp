@@ -52,6 +52,7 @@ public:
 		float target_yaw{NAN};
 		double down_speed{}; // commanded NED m/s in LAND or DESCEND
 		bool velocity_only{};
+		bool continue_descent{};
 		uint64_t takeoff_stamp{};
 		double takeoff_down{NAN};
 	};
@@ -102,6 +103,7 @@ public:
 		if (!airborne()) { rejectCandidate(continuing ? published : 0.); }
 	}
 
+	bool continuingDescent() const { return _started && _blind_descent; }
 	bool airborne() const { return _started && _loop.airborne(); }
 	void discardCommand() { _loop.discardCommand(); _allocation_down = NAN; }
 	void rejectCandidate(double published) { _loop.rejectCandidate(published); _allocation_down = NAN; }
@@ -109,7 +111,7 @@ public:
 
 	void resumeAirborne(double published) { _loop.resumeAirborne(published); _allocation_down = NAN; }
 
-	void clear() { _velocity_only = _started = _relock_xy = _takeoff_interrupted = false; _guidance = Guidance::Pilot; _landing = false; _allocation_down = NAN; }
+	void clear() { _blind_descent = _velocity_only = _started = _relock_xy = _takeoff_interrupted = false; _guidance = Guidance::Pilot; _landing = false; _allocation_down = NAN; }
 
 #ifdef KTY_PX4_ALLOCATION
 	void resolveLandingIdle(QuadRateLoop::Command &trace)
@@ -145,7 +147,13 @@ public:
 		const bool xy = mode == Mode::Position;
 		trace.reset();
 
-		if (nav.velocity_only && (nav.z || mode != Mode::Altitude || s.stopped || !_loop.airborne()
+		const bool descending = guidance == Guidance::InertialDescend || guidance == Guidance::Descend;
+		if (s.stopped || !descending) { _blind_descent = false; }
+
+		s.continue_descent = continuingDescent() && nav.continue_descent && !s.stopped;
+		const bool vertical_active = airborne() || s.continue_descent;
+
+		if (nav.velocity_only && (nav.z || mode != Mode::Altitude || s.stopped || !vertical_active
 					  || (guidance != Guidance::Descend && guidance != Guidance::VerticalHold))) {
 			return false;
 		}
@@ -182,7 +190,7 @@ public:
 			// On velocity-only entry from inertial descent, the tracker
 			// integrates relative displacement, not a measured height.
 			_loop.assist(z, xy, nav.velocity_only ? 0. : -100. * nav.down, -100. * nav.vd,
-				     {100. * nav.ve, 100. * nav.vn});
+				     {100. * nav.ve, 100. * nav.vn}, s.continue_descent);
 			if (_mode == Mode::Stabilized || !z) {
 				_anchor_down = nav.down;
 				_moving = false;
@@ -282,7 +290,7 @@ public:
 			s.idle = true;
 
 		} else if (guidance == Guidance::Level || guidance == Guidance::InertialDescend) {
-			if (z || !_loop.airborne() || s.stopped) { return false; }
+			if (z || !vertical_active || s.stopped) { return false; }
 
 			// FlightTaskDescend's no-velocity target is +0.3 m/s² NED.
 			// No velocity intent or landing evidence exists on this path.
@@ -427,10 +435,12 @@ public:
 		}
 
 		if (trace.allocation_time == s.time_us) {
+			if (guidance == Guidance::InertialDescend && vertical_active) { _blind_descent = true; }
+
 #ifdef KTY_PX4_ALLOCATION
 			const bool ramp_cancel = (guidance == Guidance::Hold || guidance == Guidance::Land) && !trace.flight.airborne;
 			const bool vertical_ground = (guidance == Guidance::VerticalHold || guidance == Guidance::Descend)
-						     && !trace.flight.airborne;
+						     && !trace.flight.airborne && !s.continue_descent;
 			if (ramp_cancel || vertical_ground) {
 				DirectLand::resolveRampCancel(trace);
 				_loop.retainResolvedCommand(trace);
@@ -457,6 +467,7 @@ private:
 	uint64_t _takeoff_stamp{};
 	double _anchor_down{};
 	Mode _mode{Mode::Stabilized};
+	bool _blind_descent{};
 	bool _started{}, _moving{}, _relock_xy{};
 	uint8_t _lock_skip{};
 };

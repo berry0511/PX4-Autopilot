@@ -290,6 +290,7 @@ private:
 		_hole_pending = false;
 		_resume_sample = 0;
 		_resume_retried = false;
+		_landing.blind_flight = 0;
 		_driving = false;
 		_ramp_sequence = false;
 		_skipped_once = false;
@@ -392,7 +393,7 @@ private:
 						report, _trace.flight.airborne, _trace.throttle, matrix::Vector3f(_h.rate_frd).norm());
 		}
 
-		candidate.blind_flight = 0;
+		if (v.nav_state != Status::NAVIGATION_STATE_DESCEND) { candidate.blind_flight = 0; }
 		const bool route_land = v.nav_state == Status::NAVIGATION_STATE_AUTO_RTL && _guidance == Guidance::RouteLand;
 
 		if (!v.takeoff_time || v.takeoff_time <= _arm_time || (!selected && !route_land)) {
@@ -567,6 +568,7 @@ private:
 	void clear()
 	{
 		_wind.reset();
+		_landing.blind_flight = 0;
 		_ramp_sequence = false;
 		_trace.reset();
 		for (auto &axis : _growth) { axis = {}; }
@@ -1301,17 +1303,23 @@ private:
 		// Commander decides whether to descend. The current IMU tuple
 		// still advances the angle and rate loops during mode handover;
 		// no pilot edge, velocity or height is synthesized.
+		// Do not turn MAX's low-hover transition into a new mode or a
+		// withdrawal while native landing is still being evaluated.
+		const bool descent = v.nav_state == Status::NAVIGATION_STATE_DESCEND;
+		const bool continuing = descent && _driving && _active && _sent_nav == v.nav_state
+					&& _modes.continuingDescent() && v.nav_state_timestamp <= _sent
+					&& v.takeoff_time > _arm_time && v.takeoff_time <= _sent
+					&& _landing.blind_flight > v.nav_state_timestamp && _landing.blind_flight <= _sent;
 		const bool flying = _running && _modes.airborne();
 		const bool pilot_valid = !automatic && have_input && m.timestamp_sample && m.timestamp_sample <= now;
 
-		if (!flying && _running && _landing.active(_arm_time) && v.nav_state == Status::NAVIGATION_STATE_DESCEND
-		    && !nav.z && !velocity) {
+		if (!flying && _running && _landing.active(_arm_time) && descent && !nav.z) {
 			// MAX can clear its flight flag before native auto-disarm.
 			// Keep producing fresh, zero-demand allocations, never a pilot input.
 			_mode = Modes::Mode::Stabilized;
 			_guidance = Guidance::GroundIdle;
 
-		} else if (flying && !nav.z && (_mode != Modes::Mode::Stabilized || !pilot_valid)) {
+		} else if ((flying || (_running && continuing)) && !nav.z && (_mode != Modes::Mode::Stabilized || !pilot_valid)) {
 			const bool descend = v.nav_state == Status::NAVIGATION_STATE_DESCEND;
 
 			if (velocity) {
@@ -1382,6 +1390,7 @@ private:
 			}
 		}
 
+		nav.continue_descent = continuing && !_landing.active(_arm_time);
 		Modes::Pilot pilot{};
 		if (_guidance == Guidance::Pilot && pilot_valid) {
 			pilot = {m.roll, m.pitch, m.yaw, m.throttle};
