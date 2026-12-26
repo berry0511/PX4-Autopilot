@@ -233,14 +233,24 @@ bool MulticopterLandDetector::_get_ground_contact_state()
 	bool ground_contact = _has_low_throttle;
 
 #if defined(CONFIG_MODULES_KTY_CONTROL)
+	kty_hold_transition_s provenance{};
+	_hold_sub.copy(&provenance);
 	kty_flight_state_s flight{};
 	actuator_motors_s motors{};
 	_kty_flight_sub.copy(&flight);
 	_kty_motors_sub.copy(&motors);
-	const bool calm = _flag_control_climb_rate_enabled && !_freefall_hysteresis.get_state()
+	const bool calm = _accel_sample && _accel_sample <= time_now_us && time_now_us - _accel_sample < 50_ms
+			  && _rate_sample && _rate_sample <= time_now_us && time_now_us - _rate_sample < 50_ms
+			  && _flag_control_climb_rate_enabled && !_freefall_hysteresis.get_state()
 			  && _angular_velocity.norm() < .15f && fabsf(_acceleration.norm() - CONSTANTS_ONE_G) < 1.f;
 	const bool aborted = _ground_abort.update(hrt_absolute_time(), _armed, _landed_hysteresis.get_state(),
-			     calm, _vehicle_status, _vehicle_local_position, flight, motors);
+			     calm, _vehicle_status, _vehicle_local_position, flight, motors, provenance);
+
+	if (_pending_abort && !_landed_hysteresis.get_state() && !aborted) {
+		ground_contact = false;
+	}
+
+	_pending_abort = aborted && !_landed_hysteresis.get_state();
 #endif
 
 	// if we have a valid velocity setpoint and the vehicle is demanded to go down but no vertical movement present,

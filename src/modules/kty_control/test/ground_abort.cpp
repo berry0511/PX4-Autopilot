@@ -5,7 +5,7 @@
 
 int main()
 {
-	for (unsigned fault = 0; fault < 29; ++fault) {
+	for (unsigned fault = 0; fault < 37; ++fault) {
 		kty::GroundAbort guard{};
 		vehicle_status_s v{};
 		vehicle_local_position_s l{};
@@ -25,6 +25,7 @@ int main()
 			}
 			v.timestamp = l.timestamp = l.timestamp_sample = flight.timestamp = flight.timestamp_sample = m.timestamp = m.timestamp_sample = now;
 			for (int j = 0; j < 4; ++j) { m.control[j] = i < 30 && fault != 1 ? .2f : 0.f; }
+			kty_hold_transition_s proof{v.nav_state_timestamp, v.armed_time, 1010000};
 			bool calm = true, armed = true;
 			if (i == 29 || i == 30) {
 				switch (fault) {
@@ -55,11 +56,19 @@ int main()
 				case 26: v.nav_state_timestamp = 0; break;
 				case 27: v.timestamp = now + 1; break;
 				case 28: m.timestamp_sample -= 50000; break;
+				case 29: proof = {}; break;
+				case 30: --proof.armed_time; break;
+				case 31: --proof.previous_timestamp; break;
+				case 32: ++l.xy_reset_counter; break;
+				case 33: ++l.vxy_reset_counter; break;
+				case 34: ++l.vz_reset_counter; break;
+				case 35: ++l.ref_timestamp; break;
+				case 36: m.timestamp_sample -= 21000; break;
 				}
 			}
-			const bool accept = guard.update(now, armed, i < 10, calm, v, l, flight, m);
+			const bool accept = guard.update(now, armed, i < 10, calm, v, l, flight, m, proof);
 			assert(accept == (fault == 0 && i >= 30));
 		}
 	}
-	printf("PASS %u Hz: ramp withdrawal and 28 exclusions\n", unsigned(kty::Timing::control_hz));
+	printf("PASS %u Hz: ramp withdrawal and 36 exclusions\n", unsigned(kty::Timing::control_hz));
 }

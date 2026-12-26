@@ -103,12 +103,18 @@ void LandDetector::Run()
 
 	if (_vehicle_acceleration_sub.update(&vehicle_acceleration)) {
 		_acceleration = matrix::Vector3f{vehicle_acceleration.xyz};
+#if defined(CONFIG_MODULES_KTY_CONTROL)
+		_accel_sample = vehicle_acceleration.timestamp_sample;
+#endif
 	}
 
 	vehicle_angular_velocity_s vehicle_angular_velocity{};
 
 	if (_vehicle_angular_velocity_sub.update(&vehicle_angular_velocity)) {
 		_angular_velocity = matrix::Vector3f{vehicle_angular_velocity.xyz};
+#if defined(CONFIG_MODULES_KTY_CONTROL)
+		_rate_sample = vehicle_angular_velocity.timestamp_sample;
+#endif
 
 		static constexpr float GYRO_NORM_MAX = math::radians(3.f); // 3 degrees/second
 

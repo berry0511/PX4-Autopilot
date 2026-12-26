@@ -85,6 +85,19 @@ public:
 #if defined(CONFIG_MODULES_KTY_CONTROL)
 	static bool ktyDirectReturn();
 
+	// Set only after accepting a direct user mode request. The next
+	// successful intention (including an internal one) supersedes it.
+	void recordHold(uint8_t mode, uint64_t stamp, ModeChangeSource source)
+	{
+		if (mode == vehicle_status_s::NAVIGATION_STATE_AUTO_LOITER && source == ModeChangeSource::User
+		    && isArmed() && !_vehicle_status.failsafe && !_vehicle_status.takeoff_time
+		    && _vehicle_status.nav_state == vehicle_status_s::NAVIGATION_STATE_AUTO_TAKEOFF
+		    && stamp > _vehicle_status.armed_time && stamp > _vehicle_status.nav_state_timestamp) {
+			_hold_request = stamp;
+		}
+	}
+	uint64_t holdRequest() const { return _hold_request; }
+
 	// Intersect with PX4 availability; never grant a mode on this basis.
 	static constexpr uint32_t kty_modes =
 		(1u << vehicle_status_s::NAVIGATION_STATE_STAB) |
@@ -128,5 +141,8 @@ private:
 	uint8_t _user_intented_nav_state{vehicle_status_s::NAVIGATION_STATE_POSCTL}; ///< Current user intended mode
 	uint8_t _nav_state_after_disarming{vehicle_status_s::NAVIGATION_STATE_POSCTL}; ///< Mode that is switched into after landing/disarming
 
+#if defined(CONFIG_MODULES_KTY_CONTROL)
+	uint64_t _hold_request{};
+#endif
 	bool _had_mode_change{false}; ///< true if there was a mode change call since the last getHadModeChangeAndClear()
 };

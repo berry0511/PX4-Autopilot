@@ -2,6 +2,7 @@
 
 #include <cmath>
 #include <uORB/topics/actuator_motors.h>
+#include <uORB/topics/kty_hold_transition.h>
 #include <uORB/topics/kty_flight_state.h>
 #include <uORB/topics/vehicle_local_position.h>
 #include <uORB/topics/vehicle_status.h>
@@ -14,7 +15,8 @@ class GroundAbort
 {
 public:
 	bool update(uint64_t now, bool armed, bool landed, bool calm, const vehicle_status_s &v,
-		    const vehicle_local_position_s &p, const kty_flight_state_s &flight, const actuator_motors_s &m)
+		    const vehicle_local_position_s &p, const kty_flight_state_s &flight, const actuator_motors_s &m,
+		    const kty_hold_transition_s &proof)
 	{
 		const bool ramp = v.nav_state == v.NAVIGATION_STATE_AUTO_TAKEOFF;
 		const bool hold = v.nav_state == v.NAVIGATION_STATE_AUTO_LOITER;
@@ -33,6 +35,8 @@ public:
 		    || now - v.timestamp > 750000 || !calm || flight.airborne || flight.landing_idle
 		    || !fresh(flight.timestamp_sample, flight.timestamp) || !fresh(m.timestamp_sample, m.timestamp)
 		    || !fresh(p.timestamp_sample, p.timestamp) || m.reversible_flags
+		    || flight.timestamp_sample > m.timestamp_sample + 20000 || m.timestamp_sample > flight.timestamp_sample + 20000
+		    || p.timestamp_sample > m.timestamp_sample + 20000 || m.timestamp_sample > p.timestamp_sample + 20000
 		    || !p.xy_valid || !p.z_valid || !p.v_xy_valid || !p.v_z_valid
 		    || !(std::isfinite(p.z) && fabsf(p.vz) < .12f && hypotf(p.vx, p.vy) < .15f)
 		    || (p.dist_bottom_valid && !(p.dist_bottom >= 0.f && p.dist_bottom < .25f))) {
@@ -62,9 +66,14 @@ public:
 			_entry = v.nav_state_timestamp;
 			_z = p.z;
 			_reset = p.z_reset_counter;
+			_xy = p.xy_reset_counter;
+			_vz = p.vz_reset_counter;
+			_vxy = p.vxy_reset_counter;
+			_reference = p.ref_timestamp;
 		}
 
-		if (_reset != p.z_reset_counter || !(fabsf(p.z - _z) < .12f)) {
+		if (_reset != p.z_reset_counter || _xy != p.xy_reset_counter || _vz != p.vz_reset_counter
+		    || _vxy != p.vxy_reset_counter || _reference != p.ref_timestamp || !(fabsf(p.z - _z) < .12f)) {
 			*this = {};
 			return false;
 		}
@@ -76,7 +85,8 @@ public:
 			return false;
 		}
 
-		if (!_driven || v.nav_state_timestamp <= _entry || (_hold && _hold != v.nav_state_timestamp)) {
+		if (!_driven || proof.timestamp != v.nav_state_timestamp || proof.armed_time != _arm
+		    || proof.previous_timestamp != _entry || v.nav_state_timestamp <= _entry || (_hold && _hold != v.nav_state_timestamp)) {
 			*this = {};
 			return false;
 		}
@@ -99,7 +109,8 @@ public:
 private:
 	uint64_t _arm{}, _last{}, _entry{}, _hold{};
 	float _z{};
-	uint8_t _reset{};
+	uint64_t _reference{};
+	uint8_t _reset{}, _xy{}, _vz{}, _vxy{};
 	bool _driven{};
 };
 }

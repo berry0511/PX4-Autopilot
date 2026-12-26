@@ -152,6 +152,9 @@ protected:
 	vehicle_local_position_s _vehicle_local_position{};
 	vehicle_status_s         _vehicle_status{};
 
+#if defined(CONFIG_MODULES_KTY_CONTROL)
+	hrt_abstime _accel_sample{}, _rate_sample{};
+#endif
 	matrix::Vector3f _acceleration{};
 	matrix::Vector3f _angular_velocity{};
 

@@ -1099,6 +1099,9 @@ Commander::handle_command(const vehicle_command_s &cmd)
 				const bool force = desired_nav_state == vehicle_status_s::NAVIGATION_STATE_AUTO_LAND;
 
 				if (_user_mode_intention.change(desired_nav_state, getSourceFromCommand(cmd), false, force)) {
+#if defined(CONFIG_MODULES_KTY_CONTROL)
+				_user_mode_intention.recordHold(desired_nav_state, cmd.timestamp, getSourceFromCommand(cmd));
+#endif
 					main_ret = TRANSITION_CHANGED;
 
 				} else {
@@ -1123,6 +1126,9 @@ Commander::handle_command(const vehicle_command_s &cmd)
 			uint8_t desired_nav_state = static_cast<uint8_t>(lroundf(cmd.param1));
 
 			if (_user_mode_intention.change(desired_nav_state, getSourceFromCommand(cmd))) {
+#if defined(CONFIG_MODULES_KTY_CONTROL)
+				_user_mode_intention.recordHold(desired_nav_state, cmd.timestamp, getSourceFromCommand(cmd));
+#endif
 				cmd_result = vehicle_command_ack_s::VEHICLE_CMD_RESULT_ACCEPTED;
 
 			} else {
@@ -1694,6 +1700,9 @@ Commander::handle_command(const vehicle_command_s &cmd)
 
 			} else {
 				if (_user_mode_intention.change(nav_state, getSourceFromCommand(cmd))) {
+#if defined(CONFIG_MODULES_KTY_CONTROL)
+				_user_mode_intention.recordHold(nav_state, cmd.timestamp, getSourceFromCommand(cmd));
+#endif
 					answer_command(cmd, vehicle_command_ack_s::VEHICLE_CMD_RESULT_ACCEPTED);
 
 				} else {
@@ -1993,6 +2002,10 @@ void Commander::executeActionRequest(const action_request_s &action_request)
 
 		if (!_user_mode_intention.change(action_request.mode, ModeChangeSource::User, false)) {
 			printRejectMode(action_request.mode);
+#if defined(CONFIG_MODULES_KTY_CONTROL)
+		} else {
+			_user_mode_intention.recordHold(action_request.mode, action_request.timestamp, ModeChangeSource::User);
+#endif
 		}
 
 		break;
@@ -2947,7 +2960,21 @@ bool Commander::handleModeIntentionAndFailsafe()
 	_vehicle_status.failsafe_and_user_took_over = _failsafe.userTakeoverActive();
 
 	if (prev_nav_state != _vehicle_status.nav_state) {
+#if defined(CONFIG_MODULES_KTY_CONTROL)
+		const auto previous = _vehicle_status.nav_state_timestamp;
+#endif
 		_vehicle_status.nav_state_timestamp = hrt_absolute_time();
+#if defined(CONFIG_MODULES_KTY_CONTROL)
+		const auto request = _user_mode_intention.holdRequest();
+		const auto transition = _vehicle_status.nav_state_timestamp;
+
+		if (mode_change_requested && prev_nav_state == vehicle_status_s::NAVIGATION_STATE_AUTO_TAKEOFF
+		    && _vehicle_status.nav_state == vehicle_status_s::NAVIGATION_STATE_AUTO_LOITER
+		    && _vehicle_status.nav_state_user_intention == _vehicle_status.nav_state && !_vehicle_status.failsafe
+		    && request > previous && request <= transition && transition - request < 100_ms) {
+			_kty_hold_pub.publish({transition, _vehicle_status.armed_time, previous});
+		}
+#endif
 	}
 
 	_mode_management.updateActiveConfigOverrides(_vehicle_status.nav_state, _config_overrides);

@@ -98,6 +98,9 @@ bool UserModeIntention::change(uint8_t user_intended_nav_state, ModeChangeSource
 	allow_change &= _vehicle_status.nav_state != vehicle_status_s::NAVIGATION_STATE_TERMINATION;
 
 	if (allow_change) {
+#if defined(CONFIG_MODULES_KTY_CONTROL)
+		_hold_request = 0;
+#endif
 		_had_mode_change = true;
 		_user_intented_nav_state = user_intended_nav_state;
 
