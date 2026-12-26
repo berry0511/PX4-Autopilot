@@ -15,6 +15,19 @@ int main()
 	state.heading_good_for_control = true;
 	state.vxy_reset_counter = 3;
 	using Output = kty::NavigationOutput;
+	// ENU centimetres: recover with a delayed moving fix, then keep
+	// integrating in the same translated map, not snapping to each fix.
+	matrix::Vector3d position{20., -30., 55.};
+	matrix::Vector2<double> offset{};
+	assert(!Output::translate(position, offset, {NAN, 400.}, {}, .1, true));
+	assert(!Output::translate(position, offset, {-300., 400.}, {}, NAN, true));
+	assert(offset.norm() == 0. && position(0) == 20.);
+	assert(Output::translate(position, offset, {-300., 400.}, {50., -20.}, .1, true));
+	assert(position(0) == -295. && position(1) == 398. && position(2) == 55.);
+	position = {21., -29., 56.};
+	assert(Output::translate(position, offset, {0., 0.}, {}, .1, false));
+	assert(position(0) == -294. && position(1) == 399. && position(2) == 56.);
+
 	auto current = state;
 	assert(Output::prepareVehiclePosition(current, global));
 

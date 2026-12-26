@@ -82,27 +82,69 @@ struct NavigationOutput {
 	float gps_eph{NAN}, gps_speed_accuracy{NAN};
 	const PvtInput *gps{};
 
-	void horizontalAccuracy(uint64_t now, uint64_t sample, const NavigationErrors &nav)
+	// MS_Position restarts the horizontal prediction at zero. That is
+	// not the PX4 map origin. Translate only the output frame, never the
+	// observer history, and keep the datum across outages in one binding.
+	int32_t map_device{};
+	uint64_t map_epoch{};
+	matrix::Vector2<double> translation{};
+
+	bool currentFix(uint64_t now, uint64_t sample) const
 	{
-		if (!vehicle_enabled || !gps || nav.xy.index < 0 || (!gps_epoch && nav.xy.index != 0) || !nav.origin.initialized ||
-		    !l.xy_valid || !l.v_xy_valid || !gps->result.available || gps->epoch != (gps_epoch ? gps_epoch : epoch) ||
-		    !gps->receipt || gps->receipt != gps->state.last || gps->receipt > now ||
-		    now - gps->receipt > 250000 || sample > now || now - sample > 250000 ||
-		    !(gps_eph > 0.f && gps_speed_accuracy > 0.f) ||
-		    !std::isfinite(gps_eph) || !std::isfinite(gps_speed_accuracy)) {
-			return;
+		return gps && gps->device > 0 && gps_epoch && gps->epoch == gps_epoch && !gps->closed
+		       && gps->result.available && gps->receipt && gps->receipt == gps->state.last
+		       && gps->receipt <= now && now - gps->receipt <= 250000
+		       && sample <= now && now - sample <= 250000
+		       && gps_eph > 0.f && gps_speed_accuracy > 0.f
+		       && std::isfinite(gps_eph) && std::isfinite(gps_speed_accuracy);
+	}
+
+	// One translation per reacquisition. No blending of navigation
+	// histories, no changes to the estimated velocity or vertical state.
+	static bool translate(matrix::Vector3d &p, matrix::Vector2<double> &offset,
+			      const matrix::Vector2<double> &fix, const matrix::Vector2<double> &velocity,
+			      double delay, bool align)
+	{
+		if (!fix.isAllFinite() || !velocity.isAllFinite() || !p.isAllFinite()) { return false; }
+
+		if (align) {
+			if (!std::isfinite(delay) || delay < 0.) { return false; }
+
+			const auto next = fix + velocity * delay - matrix::Vector2<double>{p(0), p(1)};
+
+			if (!next.isAllFinite()) { return false; }
+
+			offset = next;
 		}
 
-		auto fix = nav.origin;
+		p(0) += offset(0);
+		p(1) += offset(1);
+		return p.isAllFinite();
+	}
+
+	bool alignHorizontal(uint64_t sample, const PvtInput::Local &origin, matrix::Vector3d &p,
+			     const matrix::Vector3d &v, bool align)
+	{
+		auto fix = origin;
+		fix.lat0 = reference_lat_rad;
+		fix.lon0 = reference_lon_rad;
 		const auto &r = gps->result;
 		fix.update(r, 0, 0, true);
 		const double dt = (double(sample) - double(gps->receipt)) * 1.e-6;
-		const double dn = (fix.north - gps_offset(1) + dt * (r.north - gps_velocity(1))) * .01 - double(l.x);
-		const double de = (fix.east - gps_offset(0) + dt * (r.east - gps_velocity(0))) * .01 - double(l.y);
-		const double dv = hypot((r.north - gps_velocity(1)) * .01 - double(l.vx),
-					(r.east - gps_velocity(0)) * .01 - double(l.vy));
+		const matrix::Vector2<double> speed{r.east - gps_velocity(0), r.north - gps_velocity(1)};
+		const matrix::Vector2<double> pos{fix.east - gps_offset(0), fix.north - gps_offset(1)};
+		const auto point = pos + speed * dt;
+
+		// Match the receiver delay of the position gate, not the attitude
+		// tracker's half-interval. Keep the receipt-time accuracy residual.
+		if (!translate(p, translation, point, speed, gps->delay, align)) { return false; }
+
+		const double dn = (point(1) - p(1)) * .01;
+		const double de = (point(0) - p(0)) * .01;
+		const double dv = hypot(speed(1) - v(1), speed(0) - v(0)) * .01;
 		l.evh = static_cast<float>(double(gps_speed_accuracy) + dv);
 		l.eph = g.eph = static_cast<float>(double(gps_eph) + fabs(dt) * double(gps_speed_accuracy) + hypot(dn, de));
+		return true;
 	}
 
 	// PX4 can pair a pending global report with a newer local report.
@@ -188,29 +230,42 @@ struct NavigationOutput {
 			o.q[i] = a.q[i] = static_cast<float>(q(i));
 		}
 
-		// Compare in the source domain. A fused multiply-subtract against the
-		// rounded published degrees can report motion of a stationary datum.
-		const bool changed_origin = reference && nav.origin.initialized
+		const bool selected = nav.xy.index >= 0 && nav.origin.initialized;
+		const bool usable = selected && (!vehicle_enabled || currentFix(now, sample));
+		const bool new_binding = vehicle_enabled && usable && (map_device != gps->device || map_epoch != gps_epoch);
+		const bool changed_origin = reference && (new_binding || (!vehicle_enabled && nav.origin.initialized
 					    && (fabs(reference_lat_rad - nav.origin.lat0) > 0.
-						|| fabs(reference_lon_rad - nav.origin.lon0) > 0.);
+						|| fabs(reference_lon_rad - nav.origin.lon0) > 0.)));
 
-		if (restart || changed_origin || !nav.origin.initialized) {
+		if (changed_origin || (!vehicle_enabled && (restart || !nav.origin.initialized))) {
 			reference = 0;
 		}
 
-		if (!reference && nav.origin.initialized) {
+		if (!reference && (vehicle_enabled ? usable : nav.origin.initialized)) {
 			reference = sample;
 			reference_lat_rad = nav.origin.lat0;
 			reference_lon_rad = nav.origin.lon0;
+
+			if (vehicle_enabled) {
+				map_device = gps->device;
+				map_epoch = gps_epoch;
+			}
 		}
 
-		const bool horizontal = referenced && nav.xy.index >= 0 && reference;
+		l.eph = l.epv = l.evh = l.evv = g.eph = g.epv = NAN;
+		auto p = state.position;
+		bool horizontal = referenced && usable && reference;
+
+		if (horizontal && vehicle_enabled) {
+			const bool align = had_xy && (restart || changed_origin || !l.xy_valid);
+			horizontal = !(historical && align) && alignHorizontal(sample, nav.origin, p, state.velocity, align);
+		}
+
 		const bool vertical = nav.z.index >= 0 && (relative_height || nav.vertical_origin);
 		const bool xy = horizontal && nav.gains.xy_s > 0.f;
 		const bool z = vertical && nav.gains.z_s > 0.f;
 		const bool vxy = horizontal && nav.gains.xy_v > 0.f;
 		const bool vz = vertical && nav.gains.z_v > 0.f;
-		const auto &p = state.position;
 		const auto &v = state.velocity;
 		const float north = static_cast<float>(p(1) * .01);
 		const float east = static_cast<float>(p(0) * .01);
@@ -309,21 +364,20 @@ struct NavigationOutput {
 		l.heading_good_for_control = vehicle_enabled && heading_aided;
 		l.dist_bottom = l.dist_bottom_var = NAN;
 		l.vxy_max = l.vz_max = l.hagl_min = l.hagl_max_z = l.hagl_max_xy = NAN;
-		l.eph = l.epv = l.evh = l.evv = g.eph = g.epv = NAN;
-		horizontalAccuracy(now, sample, nav);
+		if (!xy || !vxy) { l.eph = l.evh = g.eph = NAN; }
 		l.ref_timestamp = reference;
-		l.ref_lat = reference ? nav.origin.lat0 * (180. / M_PI) : double(NAN);
-		l.ref_lon = reference ? nav.origin.lon0 * (180. / M_PI) : double(NAN);
+		l.ref_lat = reference ? reference_lat_rad * (180. / M_PI) : double(NAN);
+		l.ref_lon = reference ? reference_lon_rad * (180. / M_PI) : double(NAN);
 		l.ref_alt = nav.vertical_origin ? static_cast<float>(nav.altitude * .01) : NAN;
 
 		// Invert PvtInput::Local at the resulting latitude, not the origin latitude.
-		const double lat = nav.origin.lat0 + p(1) / 637139300.;
+		const double lat = reference_lat_rad + p(1) / 637139300.;
 		const double scale = cos(lat);
 		l.xy_global = g.lat_lon_valid = xy && fabs(lat) < M_PI * .5 && scale > 1.e-6;
 		l.z_global = g.alt_valid = z && nav.vertical_origin;
 		if (!g.alt_valid) { g.alt = NAN; }
 		g.lat = g.lat_lon_valid ? lat * (180. / M_PI) : double(NAN);
-		g.lon = g.lat_lon_valid ? matrix::wrap_pi(nav.origin.lon0 + p(0) / (637139300. * scale)) * (180. / M_PI) : double(NAN);
+		g.lon = g.lat_lon_valid ? matrix::wrap_pi(reference_lon_rad + p(0) / (637139300. * scale)) * (180. / M_PI) : double(NAN);
 		g.alt_ellipsoid = g.terrain_alt = NAN;
 		g.lat_lon_reset_counter = l.xy_reset_counter;
 
