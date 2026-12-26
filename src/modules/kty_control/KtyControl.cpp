@@ -1044,6 +1044,13 @@ private:
 
 		Modes::Pilot pilot{m.roll, m.pitch, m.yaw, m.throttle};
 
+		// After touchdown PX4 can accept a new TAKEOFF before the MAX
+		// detector has left its airborne phase. Keep the ground restriction
+		// and defer the guidance edge only while that request is current.
+		if (_guidance == Guidance::Takeoff && _landing.active(_arm_time) && _modes.airborne()) {
+			_guidance = Guidance::Hold;
+		}
+
 		// A mode switch can arrive on an observer-only tick.
 		// Invalidate both commands even when the divider is not due.
 		_takeoff_stick = _running && _guidance == Guidance::Pilot
