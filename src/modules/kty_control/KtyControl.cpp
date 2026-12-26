@@ -290,7 +290,7 @@ private:
 		_hole_pending = false;
 		_resume_sample = 0;
 		_resume_retried = false;
-		_landing.blind_entry = _landing.blind_flight = 0;
+		_landing.blind_entry = _landing.blind_not_landed = 0;
 		_driving = false;
 		_ramp_sequence = false;
 		_skipped_once = false;
@@ -395,7 +395,7 @@ private:
 						_trace.throttle, matrix::Vector3f(_h.rate_frd).norm());
 		}
 
-		if (v.nav_state != Status::NAVIGATION_STATE_DESCEND) { candidate.blind_entry = candidate.blind_flight = 0; }
+		if (v.nav_state != Status::NAVIGATION_STATE_DESCEND) { candidate.blind_entry = candidate.blind_not_landed = 0; }
 		const bool route_land = v.nav_state == Status::NAVIGATION_STATE_AUTO_RTL && _guidance == Guidance::RouteLand;
 
 		if (!v.takeoff_time || v.takeoff_time <= _arm_time || (!selected && !route_land)) {
@@ -577,7 +577,7 @@ private:
 	void clear()
 	{
 		_wind.reset();
-		_landing.blind_entry = _landing.blind_flight = 0;
+		_landing.blind_entry = _landing.blind_not_landed = 0;
 		_ramp_sequence = false;
 		_trace.reset();
 		for (auto &axis : _growth) { axis = {}; }

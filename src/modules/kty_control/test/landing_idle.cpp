@@ -37,6 +37,26 @@ int main()
 		assert(ok == !fault && idle.active(arm) == !fault && !idle.active(arm + 1));
 	}
 
+	// The native 8 s minimum-thrust window can have started before
+	// DESCEND. The first new report may already be provisional contact.
+	for (unsigned fault = 0; fault <= 6; ++fault) {
+		LandingIdle phase{};
+		const uint64_t entry = lift + 10000;
+		phase.blind_entry = fault == 1 ? entry - 1 : entry;
+		vehicle_land_detected_s d{};
+		d.timestamp = fault == 2 ? entry - 1 : entry + 100000;
+		d.maybe_landed = d.has_low_throttle = true;
+		d.freefall = fault == 3;
+		d.at_rest = fault == 4;
+		d.landed = fault == 5;
+		d.ground_contact = fault == 6;
+		assert(!phase.blindTouchdown(entry + 150000, arm, lift, entry, d, true, 5., .01));
+		d.timestamp = touchdown;
+		d.landed = d.at_rest = true;
+		d.freefall = d.ground_contact = false;
+		assert(phase.blindTouchdown(touchdown, arm, lift, entry, d, true, 5., .01) == !fault);
+	}
+
 	manual_control_setpoint_s m{};
 	rc_channels_s rc{};
 	m.data_source = m.SOURCE_RC;

@@ -14,7 +14,7 @@ namespace kty
 struct LandingIdle {
 	uint64_t epoch{}, airborne_stamp{}, last{}, since{}, captured_at{};
 	uint8_t mode{}, receiver{}, channels{};
-	uint64_t receiver_since{}, blind_flight{}, blind_entry{};
+	uint64_t receiver_since{}, blind_not_landed{}, blind_entry{};
 
 	// Committed in-air descent and observed native landing are independent.
 	// A slow land report must never act as a control heartbeat.
@@ -97,7 +97,7 @@ struct LandingIdle {
 	// without ground_contact. vertical_movement then means unknown.
 	// Require an actual transition after lift in this DESCEND activation.
 	bool blindTouchdown(uint64_t sample, uint64_t arm, uint64_t lift, uint64_t entry,
-			    const vehicle_land_detected_s &land, bool airborne, double throttle, double rate)
+			    const vehicle_land_detected_s &land, bool in_flight_descent, double throttle, double rate)
 	{
 		if (active(arm)) { return true; }
 
@@ -106,11 +106,15 @@ struct LandingIdle {
 			return false;
 		}
 
-		if (airborne && !land.landed && !land.maybe_landed && !land.ground_contact) {
-			blind_flight = land.timestamp;
+		// The minimum-thrust hysteresis can predate this mode. A
+		// provisional report is evidence only that landed was FALSE,
+		// and only after a live descent was published in this epoch.
+		if (in_flight_descent && !land.landed && !land.ground_contact && !land.at_rest
+		    && (!land.maybe_landed || blind_entry == entry)) {
+			blind_not_landed = land.timestamp;
 		}
 
-		if (blind_flight <= entry || blind_flight <= lift || blind_flight >= land.timestamp
+		if (blind_not_landed <= entry || blind_not_landed <= lift || blind_not_landed >= land.timestamp
 		    || !land.landed || !land.maybe_landed || !land.at_rest || !land.has_low_throttle
 		    || land.horizontal_movement || land.rotational_movement
 		    || !(rate >= 0. && rate < .15 && throttle >= 0. && throttle < 15.)) {

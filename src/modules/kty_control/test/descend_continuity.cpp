@@ -61,7 +61,7 @@ static void phase(unsigned delay_ms, uint64_t entry)
 			if (sec >= 5) { assert(tr.throttle > 0.); ++passed; }
 		}
 	}
-	assert(state.blind_flight > entry);
+	assert(state.blind_not_landed > entry);
 	report.timestamp = s.time_us;
 	report.has_low_throttle = report.at_rest = report.maybe_landed = true;
 	assert(!state.blindTouchdown(s.time_us, arm, lift, entry, report, false, 5., .01));
