@@ -253,10 +253,21 @@ public:
 
 		actuator_motors_s motors{};
 
-		if (!_window.sent.empty() && _motors.copy(&motors)
-		    // A configuration that raced this tick may already be in use.
-		    && !_geometry.updated()
-		    && _window.accept(motors.timestamp_sample, now)) {
+		const bool received = !_window.sent.empty() && _motors.copy(&motors);
+
+		// Check after copying, including when no new motor result exists.
+		// Neither the cached drive nor a delayed fit belongs to a known
+		// geometry in this interval. refreshGeometry() consumes the update.
+		if (_geometry.updated()) {
+			_window.reset();
+			_applied = {};
+			sample.applied = {};
+			sample.applied.missing = true;
+			sample.geometry_changed = true;
+			return;
+		}
+
+		if (received && _window.accept(motors.timestamp_sample, now)) {
 			ActuatorVector values{};
 			bool interior = true;
 
