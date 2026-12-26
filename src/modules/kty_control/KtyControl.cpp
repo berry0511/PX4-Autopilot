@@ -295,6 +295,16 @@ private:
 
 		if (_native.publishZero(now)) {
 			_zeros.fetch_add(1);
+
+			// A timed zero pair keeps the allocator alive even before the
+			// estimator is ready. Only a successful observer step proves that
+			// the controller itself has consumed a coherent sensor tuple.
+			if (!a.armed && !a.kill && !_arm_time) {
+				kty_flight_state_s state{};
+				state.timestamp = now;
+				state.observer_sample = _ready_sample;
+				_flight_state.publish(state);
+			}
 		} else {
 			_zero_errors.fetch_add(1);
 		}
@@ -592,6 +602,7 @@ private:
 			_status.store(code);
 
 			if (code) {
+				_ready_sample = 0;
 				if (_running) { recordFailure(code, gap); }
 
 				// Do not integrate across missing measurements. Preserve flight
@@ -889,6 +900,7 @@ private:
 			clear();
 			_arm_time = v.armed_time;
 			_sent = 0;
+			_ready_sample = 0;
 			if (_arm_time) {
 				_first_failure = 0;
 				_warnings = 0;
@@ -1002,8 +1014,10 @@ private:
 		_vxy = l.vxy_reset_counter;
 		_z = l.z_reset_counter;
 		// PX4 ManualControl owns receiver selection and COM_RC_LOSS_T.
-		if (!have_input) { return _running ? 4 : 0; }
-		if (!automatic && (!m.timestamp_sample || m.timestamp_sample > now)) { return 4; }
+		// Without a pilot, exercise only the stopped observer while disarmed.
+		// Do not synthesize a valid stick, mode request or flight setpoint.
+		if (!have_input && (_running || v.arming_state != Status::ARMING_STATE_DISARMED)) { return _running ? 4 : 0; }
+		if (have_input && !automatic && (!m.timestamp_sample || m.timestamp_sample > now)) { return 4; }
 
 		matrix::Quatd q{a.q[0], a.q[1], a.q[2], a.q[3]};
 
@@ -1061,6 +1075,10 @@ private:
 		if (_running && _driving && overdue(now)) { return 8; }
 		if (!observe(q, nav, pilot)) { return 7; }
 		if (_running && _driving && overdue(hrt_absolute_time())) { return 8; }
+		if (!_running && !_arm_time && !_h.historical && v.arming_state == Status::ARMING_STATE_DISARMED) {
+			_ready_sample = _clock.evidence();
+		}
+
 		_last_step = _clock.tick();
 		_advanced = true;
 		return 0;
@@ -1199,6 +1217,7 @@ private:
 	uint32_t _history_bins{}, _commit_expired{};
 	bool _driving{};
 	kty::ObserverClock _clock{};
+	uint64_t _ready_sample{};
 	uint64_t _last_step{}, _epoch{}, _attempt{};
 	bool _advanced{}, _hole_pending{}, _stall_reported{}, _resume_retried{};
 	uint32_t _holds{}, _missed{}, _aged{};

@@ -81,6 +81,7 @@
 #include <uORB/topics/vehicle_global_position.h>
 #include <uORB/topics/vehicle_land_detected.h>
 #if defined(CONFIG_MODULES_KTY_CONTROL)
+#include <uORB/topics/actuator_motors.h>
 #include <uORB/topics/kty_flight_state.h>
 #include <uORB/topics/kty_attitude_loss.h>
 #include <uORB/topics/sensor_combined.h>
@@ -315,7 +316,10 @@ private:
 	uORB::Subscription					_vehicle_command_mode_executor_sub{ORB_ID(vehicle_command_mode_executor)};
 	uORB::Subscription					_vehicle_land_detected_sub{ORB_ID(vehicle_land_detected)};
 #if defined(CONFIG_MODULES_KTY_CONTROL)
-	void checkKtyAttitudeLoss();
+	bool ktyControlReady();
+	void checkKtyMotorSafety();
+	hrt_abstime _kty_progress{};
+	uORB::Subscription _kty_motors_sub{ORB_ID(actuator_motors)};
 	hrt_abstime _kty_stop_arm{};
 	hrt_abstime _kty_arm_sample{};
 	uORB::Subscription _kty_ground_imu{ORB_ID(sensor_combined)};

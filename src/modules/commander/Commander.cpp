@@ -700,6 +700,13 @@ transition_result_t Commander::arm(arm_disarm_reason_t calling_reason, bool run_
 		return TRANSITION_DENIED;
 	}
 
+	if (!ktyControlReady()) {
+		events::send(events::ID("commander_kty_arm_no_control"), events::Log::Critical,
+			     "Arming denied: controller or allocator not ready");
+		tune_negative(true);
+		return TRANSITION_DENIED;
+	}
+
 	_kty_arm_sample = attitude.timestamp_sample;
 #endif
 
@@ -2186,7 +2193,7 @@ void Commander::run()
 		// _actuator_armed.in_esc_calibration_mode // VEHICLE_CMD_PREFLIGHT_CALIBRATION
 
 #if defined(CONFIG_MODULES_KTY_CONTROL)
-		checkKtyAttitudeLoss();
+		checkKtyMotorSafety();
 
 		// Keep the most recent edge in the same snapshot even when an output
 		// task skips a short kill/disarm interval. No queue or forced kill replay.
@@ -2434,11 +2441,44 @@ void Commander::landDetectorUpdate()
 }
 
 #if defined(CONFIG_MODULES_KTY_CONTROL)
-void Commander::checkKtyAttitudeLoss()
+// NativeAllocation supports a single, forward-only four-rotor group.
+// A missing motor or an invalid output cannot refresh the whole group.
+static bool validKtyMotors(const actuator_motors_s &motors)
+{
+	if (motors.reversible_flags || !motors.timestamp || motors.timestamp_sample > motors.timestamp) {
+		return false;
+	}
+
+	for (int i = 0; i < 4; ++i) {
+		if (!(motors.control[i] >= 0.f && motors.control[i] <= 1.f)) { return false; }
+	}
+
+	return true;
+}
+
+bool Commander::ktyControlReady()
+{
+	kty_flight_state_s state{};
+	actuator_motors_s motors{};
+
+	if (!_kty_flight_state_sub.copy(&state) || !_kty_motors_sub.copy(&motors)) { return false; }
+
+	const hrt_abstime now = hrt_absolute_time();
+	const hrt_abstime edge = _actuator_armed.authorization_timestamp;
+
+	// The disarmed zero pair has no flight sample. A recent independent
+	// observer receipt and completion by the native allocator are both needed.
+	return !state.timestamp_sample && state.observer_sample > edge && state.observer_sample <= state.timestamp
+	       && state.timestamp <= now && now - state.observer_sample <= 50_ms
+	       && validKtyMotors(motors) && !motors.timestamp_sample && motors.timestamp > edge
+	       && motors.timestamp <= now && now - motors.timestamp <= 50_ms;
+}
+
+void Commander::checkKtyMotorSafety()
 {
 	const hrt_abstime arm = _actuator_armed.armed ? _vehicle_status.armed_time : 0;
 
-	if (arm && _kty_stop_arm != arm) {
+	if (arm && _kty_stop_arm && _kty_stop_arm != arm) {
 		_kty_stop_arm = 0;
 	}
 
@@ -2462,6 +2502,46 @@ void Commander::checkKtyAttitudeLoss()
 			PX4_ERR("KTY: attitude lost; motor stop latched");
 			events::send(events::ID("commander_kty_attitude_stop"), events::Log::Critical,
 				     "Attitude lost: motor stop latched until rearm");
+		}
+	}
+
+	// Monitor completed allocations, not changes of thrust, callback count
+	// or actuator publication time. A controller receipt starts the clock
+	// even when the allocator never delivers the first result. Merely being
+	// armed, or waiting for a first control demand, is not a failure.
+	if (!arm || _kty_stop_arm || _actuator_armed.kill || _actuator_armed.lockdown
+	    || _actuator_armed.termination || _actuator_armed.in_esc_calibration_mode) {
+		_kty_progress = 0;
+
+	} else {
+		const hrt_abstime edge = math::max(arm, _actuator_armed.authorization_timestamp);
+
+		if (_kty_progress <= edge) {
+			_kty_progress = 0;
+			kty_flight_state_s state{};
+
+			if (_kty_flight_state_sub.copy(&state) && state.timestamp_sample > edge
+			    && state.timestamp_sample <= state.timestamp && state.timestamp <= hrt_absolute_time()) {
+				_kty_progress = state.timestamp_sample;
+			}
+		}
+
+		actuator_motors_s motors{};
+		const bool available = _kty_motors_sub.copy(&motors);
+		const hrt_abstime now = hrt_absolute_time();
+
+		if (available && validKtyMotors(motors) && motors.timestamp <= now
+		    && motors.timestamp_sample > edge && motors.timestamp_sample > _kty_progress) {
+			_kty_progress = motors.timestamp_sample;
+		}
+
+		// Independent of the observer's shorter scheduling deadline. At
+		// 250/400 Hz this requires at least 25/40 missing control periods.
+		if (_kty_progress && now > _kty_progress && now - _kty_progress > 100_ms && !_kty_motors_sub.updated()) {
+			_kty_stop_arm = arm;
+			PX4_ERR("KTY: motor allocation stale; motor stop latched");
+			events::send(events::ID("commander_kty_allocation_stop"), events::Log::Critical,
+				     "Control or allocation lost: motor stop latched until rearm");
 		}
 	}
 
