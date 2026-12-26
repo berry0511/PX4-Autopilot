@@ -203,6 +203,10 @@ int do_esc_calibration(orb_advert_t *mavlink_log_pub)
 
 	hrt_abstime timeout_start = hrt_absolute_time();
 
+#if defined(CONFIG_MODULES_KTY_CONTROL)
+	bool connection_observed = false;
+#endif
+
 	// 3 Wait for user to connect power
 	while (output_ok) {
 		hrt_abstime now = hrt_absolute_time();
@@ -215,8 +219,16 @@ int do_esc_calibration(orb_advert_t *mavlink_log_pub)
 		}
 
 		if (!battery_connected_before_calibration && battery_status_sub.get().connected) {
+#if defined(CONFIG_MODULES_KTY_CONTROL)
+			const auto stamp = battery_status_sub.get().timestamp;
+			connection_observed = stamp > timeout_start && stamp <= now && now <= timeout_start + 6_s;
+
+			if (connection_observed) { break; }
+
+#else
 			// Battery connection detected we can go to the next step immediately
 			break;
+#endif
 		}
 
 		if (now > (timeout_start + 6_s)) {
@@ -231,7 +243,15 @@ int do_esc_calibration(orb_advert_t *mavlink_log_pub)
 
 	// 4 Wait for ESCs to measure high signal
 	if (output_ok && !calibration_failed) {
+#if defined(CONFIG_MODULES_KTY_CONTROL)
+		// Keep both native endpoint phases even without battery sensing:
+		// an undetected ESC must not learn the disarmed pulse as its low.
+		if (connection_observed) {
+			calibration_log_info(mavlink_log_pub, "[cal] Battery connected");
+		}
+#else
 		calibration_log_info(mavlink_log_pub, "[cal] Battery connected");
+#endif
 		px4_usleep(3_s);
 	}
 
@@ -257,6 +277,13 @@ int do_esc_calibration(orb_advert_t *mavlink_log_pub)
 		return PX4_ERROR;
 	}
 
+#if defined(CONFIG_MODULES_KTY_CONTROL)
+	if (!connection_observed) {
+		calibration_log_critical(mavlink_log_pub, CAL_QGC_FAILED_MSG, "ESC calibration unconfirmed: no battery connection");
+		return PX4_ERROR;
+	}
+
+#endif
 	if (calibration_failed) {
 		calibration_log_critical(mavlink_log_pub, CAL_QGC_FAILED_MSG, "Timeout waiting for battery");
 		return PX4_ERROR;
