@@ -265,8 +265,18 @@ bool MulticopterLandDetector::_get_ground_contact_state()
 			  && _rate_sample && _rate_sample <= time_now_us && time_now_us - _rate_sample < 50_ms
 			  && _flag_control_climb_rate_enabled && !_freefall_hysteresis.get_state()
 			  && _angular_velocity.norm() < .15f && fabsf(_acceleration.norm() - CONSTANTS_ONE_G) < 1.f;
-	const bool aborted = _ground_abort.update(hrt_absolute_time(), _armed, _landed_hysteresis.get_state(),
-			     calm, _vehicle_status, _vehicle_local_position, _flight, motors, provenance);
+	// A previous flight in this arm keeps its original Commander time limit.
+	// Only a native landing predating the new ramp can retire that flight.
+	if (!_armed) {
+		_previous_land = 0;
+
+	} else if (_landed_hysteresis.get_state() && _vehicle_status.nav_state != vehicle_status_s::NAVIGATION_STATE_AUTO_TAKEOFF) {
+		_previous_land = time_now_us;
+	}
+
+	const bool aborted = _ground_abort.update(hrt_absolute_time(), _armed && _armed_time == _vehicle_status.armed_time,
+			     _landed_hysteresis.get_state(), calm, _vehicle_status, _vehicle_local_position, _flight,
+			     motors, provenance, _previous_land);
 
 	if (_pending_abort && !_landed_hysteresis.get_state() && !aborted) {
 		ground_contact = false;
@@ -283,6 +293,7 @@ bool MulticopterLandDetector::_get_ground_contact_state()
 		if (_trajectory_setpoint_sub.update(&trajectory_setpoint)) {
 #if defined(CONFIG_MODULES_KTY_CONTROL)
 			_intent_time = trajectory_setpoint.timestamp;
+			_neutral_hold = trajectory_setpoint.velocity[2] == 0.f;
 #endif
 			// Setpoints can be NAN
 			_in_descend = PX4_ISFINITE(trajectory_setpoint.velocity[2])
@@ -293,12 +304,29 @@ bool MulticopterLandDetector::_get_ground_contact_state()
 		// KTY republishes valid vertical intent at least every 20 ms.
 		_in_descend &= _intent_time > _armed_time && _intent_time >= _vehicle_status.nav_state_timestamp
 			       && _intent_time <= time_now_us && time_now_us - _intent_time < 100_ms;
-#endif
+		uint64_t target = 0;
+
+		if (_hold_contact.arm && _vehicle_status.nav_state == vehicle_status_s::NAVIGATION_STATE_AUTO_LOITER) {
+			position_setpoint_triplet_s triplet{};
+
+			if (_hold_target_sub.copy(&triplet) && triplet.current.valid
+			    && triplet.current.type == position_setpoint_s::SETPOINT_TYPE_LOITER
+			    && triplet.current.timestamp <= triplet.timestamp && triplet.timestamp <= time_now_us) {
+				target = triplet.current.timestamp;
+			}
+		}
+
+		const bool recheck = _hold_contact.update(time_now_us, _vehicle_status, _vehicle_local_position, _flight,
+				     provenance, _armed && _armed_time == _vehicle_status.armed_time && calm && ground_contact
+				     && !_vertical_movement && !_horizontal_movement && !_landed_hysteresis.get_state(),
+				     _ground_contact_hysteresis.get_state() && _maybe_landed_hysteresis.get_state(),
+				     _in_descend, _neutral_hold && _intent_time > _vehicle_status.nav_state_timestamp
+				     && _intent_time <= time_now_us && time_now_us - _intent_time < 100_ms, _thrust_sample, target);
+
 		// On KTY, keep checking through the provisional stage. A withdrawn
 		// descent cannot finish a landing just because maybe_landed was set.
-#if defined(CONFIG_MODULES_KTY_CONTROL)
 		if (!_landed_hysteresis.get_state()) {
-			ground_contact &= _in_descend || aborted;
+			ground_contact &= _in_descend || aborted || recheck;
 		}
 #else
 		if (!_maybe_landed_hysteresis.get_state() && !_landed_hysteresis.get_state()) {
@@ -308,6 +336,9 @@ bool MulticopterLandDetector::_get_ground_contact_state()
 
 	} else {
 		_in_descend = false;
+#if defined(CONFIG_MODULES_KTY_CONTROL)
+		_hold_contact = {};
+#endif
 	}
 
 	// if there is no distance to ground estimate available then don't enforce using it.

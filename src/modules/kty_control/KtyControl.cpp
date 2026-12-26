@@ -432,8 +432,14 @@ private:
 			}
 		}
 
+		const bool hold = selected && !_queued && v.nav_state == Status::NAVIGATION_STATE_AUTO_LOITER
+				  && _guidance == Guidance::Route && _h.local.v_z_valid && _h.local.z_valid
+				  && _triplet.current.type == position_setpoint_s::SETPOINT_TYPE_LOITER
+				  && _triplet.current.timestamp >= v.nav_state_timestamp
+				  && _triplet.current.timestamp - v.nav_state_timestamp < 100000;
 		return candidate.update(sample, _arm_time, v.takeoff_time, v.nav_state, land, _trace.flight.airborne,
-				       descent_sample, _trace.throttle, _h.local.vz, matrix::Vector3f(_h.rate_frd).norm());
+				       descent_sample, _trace.throttle, _h.local.vz, matrix::Vector3f(_h.rate_frd).norm(),
+				       hold ? v.nav_state_timestamp : 0);
 	}
 
 	void output(unsigned code, uint64_t now)

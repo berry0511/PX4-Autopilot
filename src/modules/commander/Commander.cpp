@@ -2972,7 +2972,9 @@ bool Commander::handleModeIntentionAndFailsafe()
 		const auto request = _user_mode_intention.holdRequest();
 		const auto transition = _vehicle_status.nav_state_timestamp;
 
-		if (mode_change_requested && prev_nav_state == vehicle_status_s::NAVIGATION_STATE_AUTO_TAKEOFF
+		if (mode_change_requested
+		    && (prev_nav_state == vehicle_status_s::NAVIGATION_STATE_AUTO_TAKEOFF
+			|| prev_nav_state == vehicle_status_s::NAVIGATION_STATE_AUTO_LAND)
 		    && _vehicle_status.nav_state == vehicle_status_s::NAVIGATION_STATE_AUTO_LOITER
 		    && _vehicle_status.nav_state_user_intention == _vehicle_status.nav_state && !_vehicle_status.failsafe
 		    && request > previous && request <= transition && transition - request < 100_ms) {

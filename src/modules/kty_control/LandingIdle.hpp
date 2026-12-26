@@ -144,7 +144,7 @@ struct LandingIdle {
 	}
 
 	bool update(uint64_t sample, uint64_t arm, uint64_t lift, uint8_t nav, const vehicle_land_detected_s &land,
-		    bool airborne, uint64_t descent_sample, double throttle, double vz, double rate)
+		    bool airborne, uint64_t descent_sample, double throttle, double vz, double rate, uint64_t hold_entry = 0)
 	{
 		if (active(arm)) { return true; }
 
@@ -162,9 +162,15 @@ struct LandingIdle {
 			airborne_stamp = land.timestamp;
 		}
 
+		// An explicit HOLD has no descent input. Require a new in-air
+		// report and a later native landing in this same HOLD instead.
+		const bool rechecked = hold_entry > lift && airborne_stamp > hold_entry && !land.in_descend
+				       && land.at_rest && airborne && !descent_sample;
+
 		if (!fresh || airborne_stamp < lift || airborne_stamp >= land.timestamp || !land.landed
-		    || !land.maybe_landed || !land.ground_contact || !land.in_descend || !land.has_low_throttle
-		    || land.horizontal_movement || land.vertical_movement || land.rotational_movement || !descent_sample
+		    || !land.maybe_landed || !land.ground_contact || !land.has_low_throttle
+		    || (!rechecked && (!land.in_descend || !descent_sample))
+		    || land.horizontal_movement || land.vertical_movement || land.rotational_movement
 		    || !(throttle >= 0. && throttle < 15. && fabs(vz) < .12 && rate >= 0. && rate < .15)) {
 			interrupt();
 			return false;
@@ -173,9 +179,9 @@ struct LandingIdle {
 		if (!last || sample <= last || sample - last > 30000 || nav != mode) { since = sample; }
 		last = sample;
 		mode = nav;
-		// The deadline must also be crossed by an actual descent input.
+		// Outside a verified HOLD, require a new descent input at the deadline.
 		// A repeated, still-fresh last RC frame cannot complete the dwell.
-		if (sample - since < 150000 || descent_sample < since + 150000) { return false; }
+		if (sample - since < 150000 || (!rechecked && descent_sample < since + 150000)) { return false; }
 		captured_at = sample;
 		return true;
 	}

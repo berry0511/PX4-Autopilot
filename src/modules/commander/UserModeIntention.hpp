@@ -90,8 +90,9 @@ public:
 	void recordHold(uint8_t mode, uint64_t stamp, ModeChangeSource source)
 	{
 		if (mode == vehicle_status_s::NAVIGATION_STATE_AUTO_LOITER && source == ModeChangeSource::User
-		    && isArmed() && !_vehicle_status.failsafe && !_vehicle_status.takeoff_time
-		    && _vehicle_status.nav_state == vehicle_status_s::NAVIGATION_STATE_AUTO_TAKEOFF
+		    && isArmed() && !_vehicle_status.failsafe
+		    && (_vehicle_status.nav_state == vehicle_status_s::NAVIGATION_STATE_AUTO_TAKEOFF
+			|| _vehicle_status.nav_state == vehicle_status_s::NAVIGATION_STATE_AUTO_LAND)
 		    && stamp > _vehicle_status.armed_time && stamp > _vehicle_status.nav_state_timestamp) {
 			_hold_request = stamp;
 		}

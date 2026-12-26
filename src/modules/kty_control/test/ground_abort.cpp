@@ -5,7 +5,7 @@
 
 int main()
 {
-	for (unsigned fault = 0; fault < 46; ++fault) {
+	for (unsigned fault = 0; fault < 51; ++fault) {
 		kty::GroundAbort guard{};
 		vehicle_status_s v{};
 		vehicle_local_position_s l{};
@@ -14,6 +14,7 @@ int main()
 		l.xy_valid = l.z_valid = l.v_z_valid = l.v_xy_valid = true;
 		v.arming_state = v.ARMING_STATE_ARMED;
 		v.armed_time = 1000000;
+		if (fault >= 46) { v.takeoff_time = 1002000; }
 		v.nav_state_timestamp = 1010000;
 		v.nav_state_user_intention = v.nav_state = v.NAVIGATION_STATE_AUTO_TAKEOFF;
 		constexpr uint64_t dt = kty::Timing::period_us * kty::Timing::control_divisor;
@@ -83,11 +84,15 @@ int main()
 				case 36: m.timestamp_sample -= 21000; break;
 				}
 			}
-			const bool accept = guard.update(now, armed, i < 10, calm, v, l, flight, m, proof);
-			assert(accept == (fault == 0 && i >= 30));
+			if (fault == 48 && i == 21) { flight.airborne = true; }
+			if (fault == 49 && i == 21) { v.takeoff_time = 0; }
+			if (fault == 50 && i == 21) { v.takeoff_time = now; }
+			const uint64_t previous = fault == 47 ? 1001000 : 1005000;
+			const bool accept = guard.update(now, armed, i < 10, calm, v, l, flight, m, proof, previous);
+			assert(accept == ((fault == 0 || fault == 46) && i >= 30));
 		}
 
-		if (fault >= 37) {
+		if (fault >= 37 && fault < 46) {
 			// A distinct accepted TAKEOFF has its own ground reference.
 			l.x = l.y = 0.f;
 			v.nav_state_user_intention = v.nav_state = v.NAVIGATION_STATE_AUTO_TAKEOFF;
@@ -107,5 +112,59 @@ int main()
 			}
 		}
 	}
-	printf("PASS %u Hz: ramp withdrawal and 45 exclusions, 9 new attempts\n", unsigned(kty::Timing::control_hz));
+	for (int fault = 0; fault <= 25; ++fault) {
+		kty::HoldContact contact{};
+		vehicle_status_s v{};
+		vehicle_local_position_s p{};
+		kty_flight_state_s f{};
+		v.arming_state = v.ARMING_STATE_ARMED;
+		v.armed_time = 1000000;
+		v.takeoff_time = 1200000;
+		p.xy_valid = p.z_valid = p.v_xy_valid = p.v_z_valid = true;
+		constexpr uint64_t dt = kty::Timing::period_us * kty::Timing::control_divisor;
+		constexpr uint64_t entry = 3000000;
+		for (int i = -1; i < 250; ++i) {
+			const uint64_t now = entry + i * dt;
+			v.nav_state = v.nav_state_user_intention = i < 0 ? v.NAVIGATION_STATE_AUTO_LAND : v.NAVIGATION_STATE_AUTO_LOITER;
+			v.nav_state_timestamp = i < 0 ? 2000000 : entry;
+			v.timestamp = p.timestamp = p.timestamp_sample = f.timestamp = f.timestamp_sample = now;
+			f.airborne = true;
+			kty_hold_transition_s proof{entry, v.armed_time, 2000000};
+			bool stable = true, neutral = true;
+			uint64_t target = entry, thrust = now;
+
+			if (i == 100) {
+				switch (fault) {
+				case 1: stable = false; break;
+				case 2: neutral = false; break;
+				case 3: ++v.armed_time; break;
+				case 4: ++v.takeoff_time; break;
+				case 5: v.failsafe = true; break;
+				case 6: v.nav_state_user_intention = 0; break;
+				case 7: p.vz = -.5f; break;
+				case 8: ++p.z_reset_counter; break;
+				case 9: ++p.ref_timestamp; break;
+				case 10: p.v_xy_valid = false; break;
+				case 11: p.dist_bottom_valid = true; p.dist_bottom = .6f; break;
+				case 12: f.airborne = false; break;
+				case 13: f.timestamp_sample = entry; break;
+				case 14: thrust = now + 1; break;
+				case 15: ++target; break;
+				case 16: v.nav_state_timestamp++; break;
+				case 17: p.vx = NAN; break;
+				case 18: p.timestamp_sample = 0; break;
+				case 19: p.z = NAN; break;
+				case 20: p.v_z_valid = false; break;
+				case 21: p.vy = 1.f; break;
+				}
+			}
+
+			if (fault == 22) { --proof.previous_timestamp; }
+			if (fault == 23) { --proof.timestamp; }
+			const bool ok = contact.update(now, v, p, f, proof, stable, fault != 24 && i < 0,
+						       fault != 25 && i < 0, neutral, thrust, target);
+			assert(ok == (i > 0 && fault < 22 && (!fault || i < 100)));
+		}
+	}
+	printf("PASS %u Hz: 51 ramp cases, 9 retries, 26 contact handovers\n", unsigned(kty::Timing::control_hz));
 }

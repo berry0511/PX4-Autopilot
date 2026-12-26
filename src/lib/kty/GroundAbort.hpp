@@ -16,7 +16,7 @@ class GroundAbort
 public:
 	bool update(uint64_t now, bool armed, bool landed, bool calm, const vehicle_status_s &v,
 		    const vehicle_local_position_s &p, const kty_flight_state_s &flight, const actuator_motors_s &m,
-		    const kty_hold_transition_s &proof)
+		    const kty_hold_transition_s &proof, uint64_t previous_land = 0)
 	{
 		const bool ramp = v.nav_state == v.NAVIGATION_STATE_AUTO_TAKEOFF;
 		const bool hold = v.nav_state == v.NAVIGATION_STATE_AUTO_LOITER;
@@ -45,7 +45,9 @@ public:
 		// Rejecting stale or retired epochs must also invalidate any live
 		// evidence: never bridge a malformed sample into the next HOLD.
 		if ((ramp && v.nav_state_timestamp <= _retired)
-		    || !armed || !v.armed_time || v.arming_state != v.ARMING_STATE_ARMED || v.takeoff_time || v.failsafe
+		    || !armed || !v.armed_time || v.arming_state != v.ARMING_STATE_ARMED || v.failsafe
+		    || (v.takeoff_time && (v.takeoff_time <= v.armed_time || v.takeoff_time >= (ramp ? v.nav_state_timestamp : _entry)
+					   || v.takeoff_time >= previous_land))
 		    || v.nav_state_user_intention != v.nav_state || (!ramp && !hold)
 		    || !v.nav_state_timestamp || v.nav_state_timestamp > v.timestamp || v.timestamp > now
 		    || now - v.timestamp > 750000 || !calm || flight.airborne || flight.landing_idle
@@ -78,6 +80,7 @@ public:
 
 			_arm = v.armed_time;
 			_entry = v.nav_state_timestamp;
+			_prior_takeoff = v.takeoff_time;
 			_z = p.z;
 			_reset = p.z_reset_counter;
 			_xy = p.xy_reset_counter;
@@ -86,7 +89,7 @@ public:
 			_reference = p.ref_timestamp;
 		}
 
-		if (_reset != p.z_reset_counter || _xy != p.xy_reset_counter || _vz != p.vz_reset_counter
+		if (_prior_takeoff != v.takeoff_time || _reset != p.z_reset_counter || _xy != p.xy_reset_counter || _vz != p.vz_reset_counter
 		    || _vxy != p.vxy_reset_counter || _reference != p.ref_timestamp || !(fabsf(p.z - _z) < .12f)) {
 			return reject();
 		}
@@ -126,10 +129,81 @@ private:
 	}
 
 	uint64_t _retired{};
-	uint64_t _arm{}, _last{}, _entry{}, _hold{};
+	uint64_t _prior_takeoff{}, _arm{}, _last{}, _entry{}, _hold{};
 	float _z{};
 	uint64_t _reference{};
 	uint8_t _reset{}, _xy{}, _vz{}, _vxy{};
 	bool _driven{};
+};
+
+// An explicit HOLD can interrupt LAND between provisional and confirmed
+// contact. Never carry the hysteresis itself across the transition: keep
+// only the provenance for a bounded, continuously witnessed re-check.
+struct HoldContact {
+	uint64_t arm{}, approach{}, lift{}, last{}, hold{}, reference{};
+	uint8_t xy{}, z{}, vxy{}, vz{};
+	uint64_t initial_target{};
+
+	bool update(uint64_t now, const vehicle_status_s &v, const vehicle_local_position_s &p,
+		    const kty_flight_state_s &flight, const kty_hold_transition_s &proof,
+		    bool stable, bool provisional, bool descending, bool neutral, uint64_t thrust, uint64_t target)
+	{
+		const auto reject = [&]() { *this = {}; return false; };
+		const bool land = v.nav_state == v.NAVIGATION_STATE_AUTO_LAND;
+		const uint64_t entry = v.nav_state_timestamp;
+
+		if (!stable || !v.armed_time || v.arming_state != v.ARMING_STATE_ARMED || v.failsafe
+		    || v.nav_state_user_intention != v.nav_state || v.takeoff_time <= v.armed_time || v.takeoff_time >= entry
+		    || entry > v.timestamp || v.timestamp > now || now - v.timestamp > 750000
+		    || !flight.airborne || flight.landing_idle
+		    || flight.timestamp_sample <= v.takeoff_time || flight.timestamp_sample > flight.timestamp
+		    || flight.timestamp > now || now - flight.timestamp_sample >= 50000
+		    || p.timestamp_sample > p.timestamp || p.timestamp > now || now - p.timestamp_sample >= 50000
+		    || thrust > now || now - thrust >= 50000 || !p.xy_valid || !p.z_valid || !p.v_xy_valid || !p.v_z_valid
+		    || !std::isfinite(p.x) || !std::isfinite(p.y) || !std::isfinite(p.z)
+		    || !(hypotf(p.vx, p.vy) < .15f && fabsf(p.vz) < .3f)
+		    || (p.dist_bottom_valid && !(p.dist_bottom >= 0.f && p.dist_bottom < .25f))) {
+			return reject();
+		}
+
+		if (land) {
+			if (!provisional || !descending || thrust <= entry || p.timestamp_sample <= entry
+			    || flight.timestamp_sample <= entry) { return reject(); }
+
+			*this = {v.armed_time, entry, v.takeoff_time, now, 0, p.ref_timestamp,
+				 p.xy_reset_counter, p.z_reset_counter, p.vxy_reset_counter, p.vz_reset_counter, 0};
+			return false;
+		}
+
+		if (v.nav_state != v.NAVIGATION_STATE_AUTO_LOITER || v.armed_time != arm || lift != v.takeoff_time
+		    || !last || last > now || now - last >= 50000 || entry <= approach || now - entry >= 3000000
+		    || proof.timestamp != entry || proof.previous_timestamp != approach || proof.armed_time != arm
+		    || (hold && hold != entry) || reference != p.ref_timestamp || xy != p.xy_reset_counter || z != p.z_reset_counter
+		    || vxy != p.vxy_reset_counter || vz != p.vz_reset_counter) {
+			return reject();
+		}
+
+		last = now;
+
+		if (!hold) {
+			if (now - entry >= 50000) { return reject(); }
+			hold = entry;
+			return false; // break all three stages, even if post-switch inputs arrived together
+		}
+
+		if (target >= entry && target <= now && target - entry < 100000 && !initial_target) {
+			initial_target = target;
+		}
+
+		if (initial_target && target != initial_target) { return reject(); }
+
+		if (!initial_target || !neutral || thrust <= entry || p.timestamp_sample <= entry || flight.timestamp_sample <= entry) {
+			if (now - entry >= 100000) { return reject(); }
+
+			return false;
+		}
+
+		return fabsf(p.vz) < .12f;
+	}
 };
 }

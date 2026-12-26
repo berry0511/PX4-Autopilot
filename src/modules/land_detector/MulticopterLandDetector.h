@@ -51,6 +51,7 @@
 #include "LandDetector.h"
 #if defined(CONFIG_MODULES_KTY_CONTROL)
 #include <lib/kty/GroundAbort.hpp>
+#include <uORB/topics/position_setpoint_triplet.h>
 #include <lib/geo/geo.h>
 #endif
 
@@ -86,7 +87,10 @@ private:
 
 #if defined(CONFIG_MODULES_KTY_CONTROL)
 	kty::GroundAbort _ground_abort{};
-	bool _pending_abort{};
+	bool _pending_abort{}, _neutral_hold{};
+	kty::HoldContact _hold_contact{};
+	uORB::Subscription _hold_target_sub{ORB_ID(position_setpoint_triplet)};
+	hrt_abstime _previous_land{};
 	hrt_abstime _thrust_sample{}, _intent_time{}, _last_check{}, _checked_arm{};
 	uORB::Subscription _hold_sub{ORB_ID(kty_hold_transition)};
 	uORB::Subscription _kty_flight_sub{ORB_ID(kty_flight_state)};

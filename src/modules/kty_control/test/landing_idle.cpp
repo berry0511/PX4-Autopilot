@@ -86,6 +86,25 @@ int main()
 		assert(phase.blindTouchdown(d.timestamp, arm, lift, activation, d, true, 5., .01) == (fault < 2));
 	}
 
+	for (unsigned fault = 0; fault <= 7; ++fault) {
+		LandingIdle idle{};
+		vehicle_land_detected_s d{};
+		const uint64_t entry = lift + 200000;
+		d.timestamp = fault == 1 ? entry : entry + step;
+		assert(!idle.update(d.timestamp, arm, lift, 4, d, true, 0, 10., 0., .1, entry));
+		d.timestamp = touchdown;
+		d.landed = d.maybe_landed = d.ground_contact = d.has_low_throttle = d.at_rest = true;
+		if (fault == 2) { d.at_rest = false; }
+		if (fault == 3) { d.landed = false; }
+		if (fault == 4) { d.ground_contact = false; }
+		if (fault == 5) { d.in_descend = true; }
+
+		for (uint64_t dt = 0; dt <= 200000; dt += step) {
+			assert(idle.update(touchdown + dt, arm, lift, 4, d, fault != 6, 0, 10., 0., .1,
+					   fault == 7 ? 0 : entry) == (!fault && dt >= 150000));
+		}
+	}
+
 	manual_control_setpoint_s m{};
 	rc_channels_s rc{};
 	m.data_source = m.SOURCE_RC;
