@@ -686,14 +686,8 @@ transition_result_t Commander::arm(arm_disarm_reason_t calling_reason, bool run_
 	// without a fresh, non-withdrawn solution. Retain the arm-edge sample:
 	// a loss before the first post-arm publication still belongs to us.
 	vehicle_attitude_s attitude{};
-	kty_attitude_loss_s loss{};
-	const bool available = _kty_attitude_sub.copy(&attitude);
-	const bool withdrawn = _kty_loss_sub.copy(&loss) && loss.timestamp_sample >= attitude.timestamp_sample;
-	const hrt_abstime now = hrt_absolute_time();
 
-	if (!available || withdrawn || !attitude.timestamp_sample || attitude.timestamp_sample > attitude.timestamp
-	    || attitude.timestamp > now || now - attitude.timestamp_sample > 100_ms
-	    || !(fabsf(matrix::Quatf{attitude.q}.norm() - 1.f) <= 1.e-5f)) {
+	if (!ktyAttitudeReady(attitude)) {
 		events::send(events::ID("commander_kty_arm_no_attitude"), events::Log::Critical,
 			     "Arming denied: no fresh attitude estimate");
 		tune_negative(true);
@@ -2126,6 +2120,14 @@ void Commander::run()
 			perf_begin(_preflight_check_perf);
 			_health_and_arming_checks.update();
 			bool pre_flight_checks_pass = _health_and_arming_checks.canArm(_vehicle_status.nav_state);
+#if defined(CONFIG_MODULES_KTY_CONTROL)
+
+			if (!isArmed()) {
+				vehicle_attitude_s attitude{};
+				pre_flight_checks_pass = pre_flight_checks_pass && ktyAttitudeReady(attitude) && ktyControlReady();
+			}
+
+#endif
 
 			if (_vehicle_status.pre_flight_checks_pass != pre_flight_checks_pass) {
 				_vehicle_status.pre_flight_checks_pass = pre_flight_checks_pass;
@@ -2133,7 +2135,12 @@ void Commander::run()
 			}
 
 			perf_end(_preflight_check_perf);
+#if defined(CONFIG_MODULES_KTY_CONTROL)
+			if (pre_flight_checks_pass && !isArmed()) { checkAndInformReadyForTakeoff(); }
+
+#else
 			checkAndInformReadyForTakeoff();
+#endif
 
 			// Arm automatically on boot once preflight checks pass
 			// _arm_on_boot_done prevents re-arming after disarming
@@ -2441,6 +2448,18 @@ void Commander::landDetectorUpdate()
 }
 
 #if defined(CONFIG_MODULES_KTY_CONTROL)
+bool Commander::ktyAttitudeReady(vehicle_attitude_s &attitude)
+{
+	kty_attitude_loss_s loss{};
+	const bool available = _kty_attitude_sub.copy(&attitude);
+	const bool withdrawn = _kty_loss_sub.copy(&loss) && loss.timestamp_sample >= attitude.timestamp_sample;
+	const hrt_abstime now = hrt_absolute_time();
+
+	return available && !withdrawn && attitude.timestamp_sample && attitude.timestamp_sample <= attitude.timestamp
+	       && attitude.timestamp <= now && now - attitude.timestamp_sample <= 100_ms
+	       && fabsf(matrix::Quatf{attitude.q}.norm() - 1.f) <= 1.e-5f;
+}
+
 // NativeAllocation supports a single, forward-only four-rotor group.
 // A missing motor or an invalid output cannot refresh the whole group.
 static bool validKtyMotors(const actuator_motors_s &motors)

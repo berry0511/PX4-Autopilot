@@ -316,6 +316,7 @@ private:
 	uORB::Subscription					_vehicle_command_mode_executor_sub{ORB_ID(vehicle_command_mode_executor)};
 	uORB::Subscription					_vehicle_land_detected_sub{ORB_ID(vehicle_land_detected)};
 #if defined(CONFIG_MODULES_KTY_CONTROL)
+	bool ktyAttitudeReady(vehicle_attitude_s &attitude);
 	bool ktyControlReady();
 	void checkKtyMotorSafety();
 	hrt_abstime _kty_progress{};
