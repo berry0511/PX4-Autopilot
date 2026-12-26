@@ -1053,23 +1053,43 @@ private:
 				_vz = l.vz_reset_counter;
 			}
 		}
-		// PX4 ManualControl owns receiver selection and COM_RC_LOSS_T.
-		// Without a pilot, exercise only the stopped observer while disarmed.
-		// Do not synthesize a valid stick, mode request or flight setpoint.
-		if (!have_input && (_running || v.arming_state != Status::ARMING_STATE_DISARMED)) { return _running ? 4 : 0; }
-		if (have_input && !automatic && (!m.timestamp_sample || m.timestamp_sample > now)) { return 4; }
-
 		matrix::Quatd q{a.q[0], a.q[1], a.q[2], a.q[3]};
 
 		if (!q.isAllFinite() || fabs(q.norm_squared() - 1.) > .001) { return 6; }
 
 		q.normalize();
-		const Modes::Nav nav{l.x, l.y, l.vx, l.vy, l.z, l.vz, l.az, l.xy_valid && l.v_xy_valid, l.z_valid && l.v_z_valid && PX4_ISFINITE(l.az)};
+		const bool vertical = l.z_valid && l.v_z_valid && PX4_ISFINITE(l.z) && PX4_ISFINITE(l.vz)
+				      && PX4_ISFINITE(l.az);
+		const Modes::Nav nav{l.x, l.y, l.vx, l.vy, l.z, l.vz, l.az, l.xy_valid && l.v_xy_valid, vertical};
+
+		// Commander decides whether to descend. The current IMU tuple
+		// still advances the angle and rate loops during mode handover;
+		// no pilot edge, velocity or height is synthesized.
+		const bool flying = _running && _modes.airborne();
+		const bool pilot_valid = !automatic && have_input && m.timestamp_sample && m.timestamp_sample <= now;
+
+		if (flying && !nav.z && (_mode != Modes::Mode::Stabilized || !pilot_valid)) {
+			_mode = Modes::Mode::Stabilized;
+			_guidance = v.nav_state == Status::NAVIGATION_STATE_DESCEND
+				    ? Guidance::InertialDescend : Guidance::Level;
+
+		} else if (!automatic && !pilot_valid) {
+			if (flying && nav.z) {
+				_mode = Modes::Mode::Altitude;
+				_guidance = Guidance::VerticalHold;
+
+			} else if (_running || v.arming_state != Status::ARMING_STATE_DISARMED) {
+				return _running ? 4 : 0;
+			}
+		}
 
 		if (_mode != Modes::Mode::Stabilized && !nav.z) { return 10; }
 		if (_mode == Modes::Mode::Position && !nav.xy) { return 11; }
 
-		Modes::Pilot pilot{m.roll, m.pitch, m.yaw, m.throttle};
+		Modes::Pilot pilot{};
+		if (_guidance == Guidance::Pilot && pilot_valid) {
+			pilot = {m.roll, m.pitch, m.yaw, m.throttle};
+		}
 
 		// A mode switch can arrive on an observer-only tick.
 		// Invalidate both commands even when the divider is not due.
@@ -1108,7 +1128,7 @@ private:
 			_modes.discardCommand();
 		}
 
-		if (_resume_sample && _resume_sample == _clock.evidence() && _running && !automatic) {
+		if (_resume_sample && _resume_sample == _clock.evidence() && _running && _guidance == Guidance::Pilot) {
 			_modes.recapture(nav);
 		}
 
@@ -1168,7 +1188,8 @@ private:
 		vehicle_land_detected_s land{};
 		s.measurement = _h.imu.timestamp_sample;
 		s.accel_end = _h.accel_end;
-		s.free_flight = !_landing.active(_arm_time) && !_queued && !_h.historical && _land.copy(&land) && freeToLearn(land, hrt_absolute_time());
+		s.free_flight = _guidance != Guidance::Level && _guidance != Guidance::InertialDescend
+				&& !_landing.active(_arm_time) && !_queued && !_h.historical && _land.copy(&land) && freeToLearn(land, hrt_absolute_time());
 		const auto &imu = _h.imu;
 		const matrix::Vector3d dv{imu.delta_velocity[0], imu.delta_velocity[1], imu.delta_velocity[2]};
 		const auto specific = q.rotateVector(dv) * (1.e8 / imu.delta_velocity_dt);

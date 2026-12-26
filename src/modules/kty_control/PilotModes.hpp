@@ -8,7 +8,7 @@ namespace kty
 class PilotModes
 {
 public:
-	enum class Guidance { Pilot, Takeoff, Hold, Land, VerticalHold, Descend };
+	enum class Guidance { Pilot, Takeoff, Hold, Land, VerticalHold, Descend, Level, InertialDescend };
 	enum class Mode { Stabilized, Altitude, Position };
 	struct Pilot {
 		double roll{}, pitch{}, yaw{}, throttle{}; // normalized, centered
@@ -255,7 +255,19 @@ public:
 			guidance = Guidance::Hold;
 		}
 
-		if (guidance == Guidance::VerticalHold || guidance == Guidance::Descend) {
+		if (guidance == Guidance::Level || guidance == Guidance::InertialDescend) {
+			if (z || !_loop.airborne() || s.stopped) { return false; }
+
+			// FlightTaskDescend's no-velocity target is +0.3 m/s² NED.
+			// No velocity intent or landing evidence exists on this path.
+			t.angles.zero();
+			t.yaw_command = AngleTracker::YawCommand::Lock;
+			t.inertial = true;
+			t.up_target = guidance == Guidance::InertialDescend ? -30. : 0.;
+			t.throttle = 0.;
+			_moving = _landing = false;
+
+		} else if (guidance == Guidance::VerticalHold || guidance == Guidance::Descend) {
 			if (mode != Mode::Altitude) { return false; }
 
 			// No horizontal measurement, no earth-frame target. Keep the
@@ -273,7 +285,8 @@ public:
 			if (!xy) { return false; }
 
 			const bool entering = _guidance == Guidance::Pilot || _guidance == Guidance::VerticalHold
-					      || _guidance == Guidance::Descend;
+					      || _guidance == Guidance::Descend || _guidance == Guidance::Level
+					      || _guidance == Guidance::InertialDescend;
 			if (entering) { _yaw_goal = yaw - nav.motion_enu; }
 
 			t.angles = {0., 0., _yaw_goal};

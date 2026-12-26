@@ -173,6 +173,8 @@ public:
 		AngleTracker::YawReference yaw_reference{};
 		AngleTracker::YawCommand yaw_command{AngleTracker::YawCommand::Angle};
 		bool pre_rp{}, pre_yaw{};
+		bool inertial{};
+		double up_target{}; // cm/s², only when no vertical reference is available
 	};
 
 	// One demand, even when an observer tick ends the batch.
@@ -548,6 +550,16 @@ private:
 				}
 
 				target.throttle = _height_output.throttle;
+
+			} else if (angles && angles->inertial) {
+				if (!airborne || s.stopped || horizontal || !(angles->up_target >= -30. && angles->up_target <= 0.)) {
+					return invalidate();
+				}
+
+				// Same live vertical ESO and calibration as HeightControl.
+				// This is force feedforward, not a descent-rate guarantee.
+				const double force = frame.vertical.hover + angles->up_target / frame.vertical.gain;
+				target.throttle = fmin(100., force / fmax(.3, s.cosine));
 			}
 
 			// Before tracker advance: use its previous acceleration in the tilt frame.
