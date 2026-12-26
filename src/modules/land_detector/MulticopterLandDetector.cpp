@@ -311,7 +311,10 @@ bool MulticopterLandDetector::_get_ground_contact_state()
 
 			if (_hold_target_sub.copy(&triplet) && triplet.current.valid
 			    && triplet.current.type == position_setpoint_s::SETPOINT_TYPE_LOITER
-			    && triplet.current.timestamp <= triplet.timestamp && triplet.timestamp <= time_now_us) {
+			    && triplet.current.timestamp <= triplet.timestamp && triplet.timestamp <= time_now_us
+			    && _vehicle_local_position.z_global && PX4_ISFINITE(_vehicle_local_position.ref_alt)
+			    && PX4_ISFINITE(triplet.current.alt)
+			    && triplet.current.alt <= _vehicle_local_position.ref_alt - _vehicle_local_position.z + .02f) {
 				target = triplet.current.timestamp;
 			}
 		}

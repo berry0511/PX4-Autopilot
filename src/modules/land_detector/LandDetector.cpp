@@ -154,6 +154,13 @@ void LandDetector::Run()
 
 	// publish at 1 Hz, very first time, or when the result has changed
 	if ((hrt_elapsed_time(&_land_detected.timestamp) >= 1_s) ||
+#if defined(CONFIG_MODULES_KTY_CONTROL)
+	    // Require independently refreshed reports for HOLD confirmation
+	    // and the subsequent equal-idle dwell, including a same-tick switch.
+	    (_armed && _vehicle_status.nav_state == vehicle_status_s::NAVIGATION_STATE_AUTO_LOITER
+	     && (landDetected || maybe_landedDetected || now_us - _vehicle_status.nav_state_timestamp < 3_s)
+	     && hrt_elapsed_time(&_land_detected.timestamp) >= 40_ms) ||
+#endif
 	    (_land_detected.landed != landDetected) ||
 	    (_land_detected.freefall != freefallDetected) ||
 	    (_land_detected.maybe_landed != maybe_landedDetected) ||

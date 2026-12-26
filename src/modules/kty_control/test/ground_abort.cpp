@@ -5,7 +5,7 @@
 
 int main()
 {
-	for (unsigned fault = 0; fault < 51; ++fault) {
+	for (unsigned fault = 0; fault < 52; ++fault) {
 		kty::GroundAbort guard{};
 		vehicle_status_s v{};
 		vehicle_local_position_s l{};
@@ -84,6 +84,10 @@ int main()
 				case 36: m.timestamp_sample -= 21000; break;
 				}
 			}
+			if (fault == 51 && i == 30) {
+				m.control[0] = .1f;
+				flight.timestamp_sample = l.timestamp_sample = now - dt;
+			}
 			if (fault == 48 && i == 21) { flight.airborne = true; }
 			if (fault == 49 && i == 21) { v.takeoff_time = 0; }
 			if (fault == 50 && i == 21) { v.takeoff_time = now; }
@@ -112,7 +116,7 @@ int main()
 			}
 		}
 	}
-	for (int fault = 0; fault <= 25; ++fault) {
+	for (int fault = 0; fault <= 28; ++fault) {
 		kty::HoldContact contact{};
 		vehicle_status_s v{};
 		vehicle_local_position_s p{};
@@ -129,6 +133,8 @@ int main()
 			v.nav_state_timestamp = i < 0 ? 2000000 : entry;
 			v.timestamp = p.timestamp = p.timestamp_sample = f.timestamp = f.timestamp_sample = now;
 			f.airborne = true;
+			p.dist_bottom_valid = fault >= 27;
+			p.dist_bottom = .02f;
 			kty_hold_transition_s proof{entry, v.armed_time, 2000000};
 			bool stable = true, neutral = true;
 			uint64_t target = entry, thrust = now;
@@ -156,6 +162,9 @@ int main()
 				case 19: p.z = NAN; break;
 				case 20: p.v_z_valid = false; break;
 				case 21: p.vy = 1.f; break;
+				case 26: p.vz = -.1f; break;
+				case 27: p.dist_bottom = .12f; break;
+				case 28: p.dist_bottom_valid = false; break;
 				}
 			}
 
@@ -163,8 +172,8 @@ int main()
 			if (fault == 23) { --proof.timestamp; }
 			const bool ok = contact.update(now, v, p, f, proof, stable, fault != 24 && i < 0,
 						       fault != 25 && i < 0, neutral, thrust, target);
-			assert(ok == (i > 0 && fault < 22 && (!fault || i < 100)));
+			assert(ok == (i > 0 && (fault < 22 || fault > 25) && (!fault || i < 100)));
 		}
 	}
-	printf("PASS %u Hz: 51 ramp cases, 9 retries, 26 contact handovers\n", unsigned(kty::Timing::control_hz));
+	printf("PASS %u Hz: 52 ramp cases, 9 retries, 29 contact handovers\n", unsigned(kty::Timing::control_hz));
 }

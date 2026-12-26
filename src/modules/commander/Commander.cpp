@@ -790,8 +790,17 @@ transition_result_t Commander::disarm(arm_disarm_reason_t calling_reason, bool f
 	}
 
 	if (!forced) {
-		const bool landed = (_vehicle_land_detected.landed || _vehicle_land_detected.maybe_landed
+		bool landed = (_vehicle_land_detected.landed || _vehicle_land_detected.maybe_landed
 				     || is_ground_vehicle(_vehicle_status));
+#if defined(CONFIG_MODULES_KTY_CONTROL)
+		// A queued DISARM may run before the detector sees LAND -> HOLD.
+		// Do not consume the preceding mode's provisional contact.
+		if (_vehicle_status.nav_state == vehicle_status_s::NAVIGATION_STATE_AUTO_LOITER
+		    && _kty_land_hold == _vehicle_status.nav_state_timestamp && _kty_land_hold > _vehicle_status.armed_time) {
+			landed = landed && _vehicle_land_detected.landed && _vehicle_land_detected.timestamp > _kty_land_hold
+				 && hrt_elapsed_time(&_vehicle_land_detected.timestamp) < 100_ms;
+		}
+#endif
 		const bool mc_manual_thrust_mode = _vehicle_status.vehicle_type == vehicle_status_s::VEHICLE_TYPE_ROTARY_WING
 						   && _vehicle_control_mode.flag_control_manual_enabled
 						   && !_vehicle_control_mode.flag_control_climb_rate_enabled;
@@ -2971,6 +2980,8 @@ bool Commander::handleModeIntentionAndFailsafe()
 #if defined(CONFIG_MODULES_KTY_CONTROL)
 		const auto request = _user_mode_intention.holdRequest();
 		const auto transition = _vehicle_status.nav_state_timestamp;
+		_kty_land_hold = prev_nav_state == vehicle_status_s::NAVIGATION_STATE_AUTO_LAND
+				 && _vehicle_status.nav_state == vehicle_status_s::NAVIGATION_STATE_AUTO_LOITER ? transition : 0;
 
 		if (mode_change_requested
 		    && (prev_nav_state == vehicle_status_s::NAVIGATION_STATE_AUTO_TAKEOFF

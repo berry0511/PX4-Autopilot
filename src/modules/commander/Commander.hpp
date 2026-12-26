@@ -327,6 +327,7 @@ private:
 	uORB::Subscription _kty_navigator_sub{ORB_ID(navigator_status)};
 	void checkKtyMotorSafety();
 	uORB::Publication<kty_hold_transition_s> _kty_hold_pub{ORB_ID(kty_hold_transition)};
+	hrt_abstime _kty_land_hold{};
 	hrt_abstime _kty_progress{};
 	hrt_abstime _kty_live{};
 	uORB::Subscription _kty_motors_sub{ORB_ID(actuator_motors)};

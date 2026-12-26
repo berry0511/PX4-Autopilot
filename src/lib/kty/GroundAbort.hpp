@@ -108,12 +108,12 @@ public:
 
 		_hold = v.nav_state_timestamp;
 
+		// A new positive allocation is a veto even when the other topics
+		// still carry their last pre-HOLD sample.
+		if (m.timestamp_sample > _hold && !idle) { return reject(); }
+
 		if (m.timestamp_sample <= _hold || flight.timestamp_sample <= _hold || p.timestamp_sample <= _hold) {
 			return false;
-		}
-
-		if (!idle) {
-			return reject();
 		}
 
 		// Native ground_contact, maybe_landed and landed still have to mature.
@@ -143,6 +143,8 @@ struct HoldContact {
 	uint64_t arm{}, approach{}, lift{}, last{}, hold{}, reference{};
 	uint8_t xy{}, z{}, vxy{}, vz{};
 	uint64_t initial_target{};
+	float range{};
+	bool ranging{};
 
 	bool update(uint64_t now, const vehicle_status_s &v, const vehicle_local_position_s &p,
 		    const kty_flight_state_s &flight, const kty_hold_transition_s &proof,
@@ -171,7 +173,7 @@ struct HoldContact {
 			    || flight.timestamp_sample <= entry) { return reject(); }
 
 			*this = {v.armed_time, entry, v.takeoff_time, now, 0, p.ref_timestamp,
-				 p.xy_reset_counter, p.z_reset_counter, p.vxy_reset_counter, p.vz_reset_counter, 0};
+				 p.xy_reset_counter, p.z_reset_counter, p.vxy_reset_counter, p.vz_reset_counter, 0, p.dist_bottom, p.dist_bottom_valid};
 			return false;
 		}
 
@@ -181,6 +183,15 @@ struct HoldContact {
 		    || (hold && hold != entry) || reference != p.ref_timestamp || xy != p.xy_reset_counter || z != p.z_reset_counter
 		    || vxy != p.vxy_reset_counter || vz != p.vz_reset_counter) {
 			return reject();
+		}
+
+		if (p.vz < -.03f || (ranging && (!p.dist_bottom_valid || p.dist_bottom > range + .02f))) {
+			return reject();
+		}
+
+		if (!ranging && p.dist_bottom_valid) {
+			ranging = true;
+			range = p.dist_bottom;
 		}
 
 		last = now;
@@ -198,6 +209,7 @@ struct HoldContact {
 		if (initial_target && target != initial_target) { return reject(); }
 
 		if (!initial_target || !neutral || thrust <= entry || p.timestamp_sample <= entry || flight.timestamp_sample <= entry) {
+			if (initial_target && !neutral && now - entry >= 20000) { return reject(); }
 			if (now - entry >= 100000) { return reject(); }
 
 			return false;

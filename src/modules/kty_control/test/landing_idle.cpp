@@ -86,7 +86,7 @@ int main()
 		assert(phase.blindTouchdown(d.timestamp, arm, lift, activation, d, true, 5., .01) == (fault < 2));
 	}
 
-	for (unsigned fault = 0; fault <= 7; ++fault) {
+	for (unsigned fault = 0; fault <= 8; ++fault) {
 		LandingIdle idle{};
 		vehicle_land_detected_s d{};
 		const uint64_t entry = lift + 200000;
@@ -100,6 +100,7 @@ int main()
 		if (fault == 5) { d.in_descend = true; }
 
 		for (uint64_t dt = 0; dt <= 200000; dt += step) {
+			if (fault != 8) { d.timestamp = touchdown + dt; }
 			assert(idle.update(touchdown + dt, arm, lift, 4, d, fault != 6, 0, 10., 0., .1,
 					   fault == 7 ? 0 : entry) == (!fault && dt >= 150000));
 		}

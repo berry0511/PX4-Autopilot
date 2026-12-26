@@ -165,7 +165,8 @@ struct LandingIdle {
 		// An explicit HOLD has no descent input. Require a new in-air
 		// report and a later native landing in this same HOLD instead.
 		const bool rechecked = hold_entry > lift && airborne_stamp > hold_entry && !land.in_descend
-				       && land.at_rest && airborne && !descent_sample;
+				       && land.at_rest && airborne && !descent_sample && land.timestamp <= sample
+				       && sample - land.timestamp < 100000;
 
 		if (!fresh || airborne_stamp < lift || airborne_stamp >= land.timestamp || !land.landed
 		    || !land.maybe_landed || !land.ground_contact || !land.has_low_throttle
@@ -181,7 +182,7 @@ struct LandingIdle {
 		mode = nav;
 		// Outside a verified HOLD, require a new descent input at the deadline.
 		// A repeated, still-fresh last RC frame cannot complete the dwell.
-		if (sample - since < 150000 || (!rechecked && descent_sample < since + 150000)) { return false; }
+		if (sample - since < 150000 || (rechecked ? land.timestamp : descent_sample) < since + 150000) { return false; }
 		captured_at = sample;
 		return true;
 	}
