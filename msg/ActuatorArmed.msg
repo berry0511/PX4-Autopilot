@@ -1,5 +1,6 @@
 uint64 timestamp	# time since system start (microseconds)
 
+uint64 authorization_timestamp # last motor authorization edge (us); unchanged on status refresh
 uint64 armed_time       # current arming epoch; zero when disarmed
 
 bool armed		# Set to true if system is armed

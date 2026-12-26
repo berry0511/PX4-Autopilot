@@ -83,6 +83,7 @@
 #if defined(CONFIG_MODULES_KTY_CONTROL)
 #include <uORB/topics/kty_flight_state.h>
 #include <uORB/topics/kty_attitude_loss.h>
+#include <uORB/topics/sensor_combined.h>
 #include <uORB/topics/vehicle_attitude.h>
 #include <lib/kty/Timing.hpp>
 #endif
@@ -317,6 +318,7 @@ private:
 	void checkKtyAttitudeLoss();
 	hrt_abstime _kty_stop_arm{};
 	hrt_abstime _kty_arm_sample{};
+	uORB::Subscription _kty_ground_imu{ORB_ID(sensor_combined)};
 	uORB::Subscription _kty_loss_sub{ORB_ID(kty_attitude_loss)};
 	uORB::Subscription _kty_attitude_sub{ORB_ID(vehicle_attitude)};
 	uORB::Subscription _kty_flight_state_sub{ORB_ID(kty_flight_state)};

@@ -93,6 +93,7 @@ static constexpr bool operator ==(const actuator_armed_s &a, const actuator_arme
 {
 	return (a.armed == b.armed &&
 		a.armed_time == b.armed_time &&
+		a.authorization_timestamp == b.authorization_timestamp &&
 		a.prearmed == b.prearmed &&
 		a.ready_to_arm == b.ready_to_arm &&
 		a.lockdown == b.lockdown &&
@@ -101,7 +102,7 @@ static constexpr bool operator ==(const actuator_armed_s &a, const actuator_arme
 		a.termination == b.termination &&
 		a.in_esc_calibration_mode == b.in_esc_calibration_mode);
 }
-static_assert(sizeof(actuator_armed_s) == 24, "actuator_armed equality operator review");
+static_assert(sizeof(actuator_armed_s) == 32, "actuator_armed equality operator review");
 
 #if defined(BOARD_HAS_POWER_CONTROL)
 static orb_advert_t tune_control_pub = nullptr;
@@ -1538,6 +1539,13 @@ Commander::handle_command(const vehicle_command_s &cmd)
 
 				} else if ((int)(cmd.param7) == 1) {
 					/* do esc calibration */
+#if defined(CONFIG_MODULES_KTY_CONTROL)
+					if (_kty_stop_arm) {
+						answer_command(cmd, vehicle_command_ack_s::VEHICLE_CMD_RESULT_DENIED);
+						return true;
+					}
+
+#endif
 					if (check_battery_disconnected(&_mavlink_log_pub)) {
 						answer_command(cmd, vehicle_command_ack_s::VEHICLE_CMD_RESULT_ACCEPTED);
 
@@ -1793,7 +1801,15 @@ void Commander::handleCommandsFromModeExecutors()
 			// source_system is set to the mode executor
 			if (cmd.source_component == vehicle_command_s::COMPONENT_MODE_EXECUTOR_START + mode_executor_in_charge) {
 				cmd.source_system = _vehicle_status.system_id;
-				cmd.timestamp = hrt_absolute_time();
+#if defined(CONFIG_MODULES_KTY_CONTROL)
+				// Do not turn a queued maintenance request into a new one.
+				if (cmd.command != vehicle_command_s::VEHICLE_CMD_ACTUATOR_TEST
+				    && cmd.command != vehicle_command_s::VEHICLE_CMD_CONFIGURE_ACTUATOR)
+#endif
+				{
+					cmd.timestamp = hrt_absolute_time();
+				}
+
 				_vehicle_command_pub.publish(cmd);
 
 			} else {
@@ -1858,6 +1874,19 @@ unsigned Commander::handleCommandActuatorTest(const vehicle_command_s &cmd)
 		actuator_test.timeout_ms = 3000;
 	}
 
+#if defined(CONFIG_MODULES_KTY_CONTROL)
+	if (actuator_test.action == actuator_test_s::ACTION_DO_CONTROL
+	    && actuator_test.function >= actuator_test_s::FUNCTION_MOTOR1
+	    && actuator_test.function < actuator_test_s::FUNCTION_MOTOR1 + actuator_test_s::MAX_NUM_MOTORS) {
+		if (cmd.timestamp <= _actuator_armed.authorization_timestamp || cmd.timestamp > actuator_test.timestamp
+		    || actuator_test.timestamp - cmd.timestamp > 100_ms) {
+			return vehicle_command_ack_s::VEHICLE_CMD_RESULT_TEMPORARILY_REJECTED;
+		}
+
+		actuator_test.timestamp = cmd.timestamp;
+	}
+
+#endif
 	_actuator_test_pub.publish(actuator_test);
 	return vehicle_command_ack_s::VEHICLE_CMD_RESULT_ACCEPTED;
 }
@@ -2158,6 +2187,17 @@ void Commander::run()
 
 #if defined(CONFIG_MODULES_KTY_CONTROL)
 		checkKtyAttitudeLoss();
+
+		// Keep the most recent edge in the same snapshot even when an output
+		// task skips a short kill/disarm interval. No queue or forced kill replay.
+		if (_actuator_armed.armed != actuator_armed_prev.armed
+		    || _actuator_armed.armed_time != actuator_armed_prev.armed_time
+		    || _actuator_armed.kill != actuator_armed_prev.kill
+		    || _actuator_armed.lockdown != actuator_armed_prev.lockdown
+		    || _actuator_armed.termination != actuator_armed_prev.termination
+		    || _actuator_armed.force_motor_stop != actuator_armed_prev.force_motor_stop) {
+			_actuator_armed.authorization_timestamp = hrt_absolute_time();
+		}
 #endif
 		// Send parachute command upon termination
 		if (!actuator_armed_prev.termination && _actuator_armed.termination && isArmed()) {
@@ -2398,7 +2438,7 @@ void Commander::checkKtyAttitudeLoss()
 {
 	const hrt_abstime arm = _actuator_armed.armed ? _vehicle_status.armed_time : 0;
 
-	if (!arm || _kty_stop_arm != arm) {
+	if (arm && _kty_stop_arm != arm) {
 		_kty_stop_arm = 0;
 	}
 
@@ -2421,11 +2461,32 @@ void Commander::checkKtyAttitudeLoss()
 			_kty_stop_arm = arm;
 			PX4_ERR("KTY: attitude lost; motor stop latched");
 			events::send(events::ID("commander_kty_attitude_stop"), events::Log::Critical,
-				     "Attitude lost: motor stop latched until disarm");
+				     "Attitude lost: motor stop latched until rearm");
 		}
 	}
 
-	_actuator_armed.force_motor_stop = _kty_stop_arm != 0;
+	// Retain the flight latch across disarm. Only fresh, stationary ground
+	// maintenance can use the normal test path. Disarm alone makes PX4's
+	// landed flag true, so require a new at-rest report and live inertial data.
+	bool ground_test = false;
+
+	if (_kty_stop_arm && !arm && _last_disarmed_timestamp && !_actuator_armed.kill
+	    && !_actuator_armed.lockdown && !_actuator_armed.termination && !_actuator_armed.in_esc_calibration_mode
+	    && (!_safety.isButtonAvailable() || _safety.isSafetyOff())) {
+		const auto &land = _vehicle_land_detected;
+		sensor_combined_s imu{};
+		const bool received = _kty_ground_imu.copy(&imu);
+		const hrt_abstime now = hrt_absolute_time();
+		ground_test = land.timestamp > _last_disarmed_timestamp && land.timestamp <= now
+			      && now - land.timestamp <= 1250_ms && land.landed && land.at_rest && !land.freefall
+			      && received && imu.timestamp > _last_disarmed_timestamp && imu.timestamp <= now
+			      && now - imu.timestamp <= 100_ms && !imu.accelerometer_clipping && !imu.gyro_clipping
+			      && imu.accelerometer_timestamp_relative != sensor_combined_s::RELATIVE_TIMESTAMP_INVALID
+			      && matrix::Vector3f{imu.accelerometer_m_s2}.isAllFinite()
+			      && matrix::Vector3f{imu.gyro_rad}.isAllFinite();
+	}
+
+	_actuator_armed.force_motor_stop = _kty_stop_arm != 0 && !ground_test;
 }
 #endif
 

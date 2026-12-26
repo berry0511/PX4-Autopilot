@@ -43,13 +43,21 @@ ActuatorTest::ActuatorTest(const OutputFunction function_assignments[MAX_ACTUATO
 	reset();
 }
 
-void ActuatorTest::update(int num_outputs, float thrust_curve, float motor_full)
+void ActuatorTest::update(int num_outputs, float thrust_curve, float motor_full, hrt_abstime motor_barrier)
 {
 	const hrt_abstime now = hrt_absolute_time();
 
 	actuator_test_s actuator_test;
 
 	while (_actuator_test_sub.update(&actuator_test)) {
+		// A release is not a drive command. Do not discard it at an arm/kill edge.
+		if (actuator_test.action == actuator_test_s::ACTION_DO_CONTROL
+		    && actuator_test.function >= actuator_test_s::FUNCTION_MOTOR1
+		    && actuator_test.function < actuator_test_s::FUNCTION_MOTOR1 + actuator_test_s::MAX_NUM_MOTORS
+		    && actuator_test.timestamp <= motor_barrier) {
+			continue;
+		}
+
 		if (actuator_test.timestamp == 0 ||
 		    hrt_elapsed_time(&actuator_test.timestamp) > 100_ms) {
 			continue;
@@ -76,7 +84,7 @@ void ActuatorTest::update(int num_outputs, float thrust_curve, float motor_full)
 
 					// handle motors
 					if ((int)OutputFunction::Motor1 <= actuator_test.function && actuator_test.function <= (int)OutputFunction::MotorMax) {
-						actuator_motors_s motors;
+						actuator_motors_s motors{};
 						motors.reversible_flags = 0;
 						_actuator_motors_sub.copy(&motors);
 						int motor_idx = actuator_test.function - (int)OutputFunction::Motor1;

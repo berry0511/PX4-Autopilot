@@ -444,12 +444,12 @@ bool MixingOutput::update()
 {
 	// check arming state
 #if defined(CONFIG_MODULES_KTY_CONTROL)
-	const bool stopped = _armed.kill || _armed.force_motor_stop;
+	const hrt_abstime previous_authorization = _armed.authorization_timestamp;
 #endif
 	if (_armed_sub.update(&_armed)) {
 #if defined(CONFIG_MODULES_KTY_CONTROL)
-		if (stopped && !_armed.kill && !_armed.force_motor_stop) {
-			_stop_released = _armed.timestamp;
+		if (previous_authorization != _armed.authorization_timestamp) {
+			_actuator_test.reset();
 		}
 
 #endif
@@ -484,11 +484,9 @@ bool MixingOutput::update()
 
 	// check for actuator test
 #if defined(CONFIG_MODULES_KTY_CONTROL)
-	_actuator_test.update(_max_num_outputs, _startup_thrust_factor, _startup_motor_full);
+	_actuator_test.update(_max_num_outputs, _startup_thrust_factor, _startup_motor_full, _armed.authorization_timestamp);
 
-	// Drain test messages even when stopped, but don't carry an override
-	// through arming, a stop, or its release edge.
-	if (stopped || _armed.kill || _armed.force_motor_stop || _armed.armed) {
+	if (!_armed.timestamp || _armed.kill || _armed.force_motor_stop || _armed.armed || _armed.lockdown || _armed.termination) {
 		_actuator_test.reset();
 	}
 
@@ -508,22 +506,17 @@ bool MixingOutput::update()
 			if (_armed.armed || (_armed.prearmed && _functions[i]->allowPrearmControl())) {
 				outputs[i] = _functions[i]->value(_function_assignment[i]);
 #if defined(CONFIG_MODULES_KTY_CONTROL)
-				// A timer wake may precede the first allocation of a new arm.
-				// A retained sample (including an allocator re-publication) must
-				// never restore above-idle authority from the previous arm.
-				if (_armed.armed && !_armed.in_esc_calibration_mode && PX4_ISFINITE(outputs[i])
+				// Until a measurement made after this authorization produces an
+				// allocation, disarmed output (NaN) is required, not armed idle.
+				if (_armed.armed && !_armed.in_esc_calibration_mode
 				    && _function_assignment[i] >= OutputFunction::Motor1 && _function_assignment[i] <= OutputFunction::MotorMax) {
 					hrt_abstime sample{};
 
-					const bool sampled = _functions[i]->getLatestSampleTimestamp(sample);
-					const bool invalid = !sampled || sample > hrt_absolute_time();
-
-					if (_stop_released && _stop_released >= _armed.armed_time && (invalid || sample <= _stop_released)) {
-						// Same arm: no replay or idle until a post-release measurement.
+					if (!_armed.armed_time || !_functions[i]->getLatestSampleTimestamp(sample)
+					    || sample <= _armed.armed_time || sample <= _armed.authorization_timestamp
+					    || sample > hrt_absolute_time() || !PX4_ISFINITE(outputs[i])) {
 						outputs[i] = NAN;
-
-					} else if (!_armed.armed_time || invalid || sample < _armed.armed_time) {
-						outputs[i] = -1.f; // forward-only KTY motors: uniform armed idle
+						has_updates = true;
 					}
 				}
 #endif

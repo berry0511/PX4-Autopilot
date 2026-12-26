@@ -155,10 +155,14 @@ bool DShot::updateOutputs(float *outputs, unsigned num_outputs, unsigned num_con
 	_armed_prev = armed;
 
 #if defined(CONFIG_MODULES_KTY_CONTROL)
-	// Zero output is not proof of disarm, especially while waiting for the
-	// first fresh post-kill sample. Never configure ESCs during flight.
-	if (_mixing_output.armed().armed || _mixing_output.armed().kill || _mixing_output.armed().force_motor_stop) {
-		_config_blocked_through = hrt_absolute_time();
+	// A pending command (including a queued save or partial EEPROM write)
+	// belongs to the authorization observed when it was selected.
+	const auto &state = _mixing_output.armed();
+	const bool edge = _last_authorization != state.authorization_timestamp;
+	_last_authorization = state.authorization_timestamp;
+
+	if (edge || !state.timestamp || state.armed || state.kill || state.force_motor_stop || state.lockdown || state.termination
+	    || state.in_esc_calibration_mode) {
 #else
 	if (_mixing_output.armed().kill || _mixing_output.armed().force_motor_stop) {
 #endif
@@ -210,8 +214,8 @@ void DShot::select_next_command()
 			}
 
 #if defined(CONFIG_MODULES_KTY_CONTROL)
-			if (_esc_eeprom_write.timestamp <= _config_blocked_through
-			    || _esc_eeprom_write.timestamp <= _mixing_output.stopReleasedAt()) {
+			if (_esc_eeprom_write.timestamp <= _mixing_output.armed().authorization_timestamp
+			    || _esc_eeprom_write.timestamp > hrt_absolute_time()) {
 				return;
 			}
 
@@ -912,8 +916,11 @@ void DShot::handle_configure_actuator(const vehicle_command_s &command)
 
 	if ((motor_index >= 0) && (motor_index < DSHOT_MAX_MOTORS)) {
 #if defined(CONFIG_MODULES_KTY_CONTROL)
-		if (_mixing_output.armed().armed || _mixing_output.armed().kill || _mixing_output.armed().force_motor_stop
-		    || command.timestamp <= _config_blocked_through || command.timestamp <= _mixing_output.stopReleasedAt()) {
+		const auto &state = _mixing_output.armed();
+
+		if (!state.timestamp || state.armed || state.kill || state.force_motor_stop || state.lockdown || state.termination
+		    || state.in_esc_calibration_mode || command.timestamp <= state.authorization_timestamp
+		    || command.timestamp > hrt_absolute_time()) {
 			command_ack.result = vehicle_command_ack_s::VEHICLE_CMD_RESULT_TEMPORARILY_REJECTED;
 			command_ack.timestamp = hrt_absolute_time();
 			_command_ack_pub.publish(command_ack);
