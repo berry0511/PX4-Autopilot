@@ -21,12 +21,30 @@ public:
 		const bool ramp = v.nav_state == v.NAVIGATION_STATE_AUTO_TAKEOFF;
 		const bool hold = v.nav_state == v.NAVIGATION_STATE_AUTO_LOITER;
 
+		// A failed powered attempt cannot establish a second reference,
+		// even while native landed is still true during spool-up.
+		if (ramp && v.nav_state_timestamp <= _retired) { return false; }
+
 		if (_arm != v.armed_time || !_last || _last > now || now - _last > 50000) {
-			*this = {};
+			invalidate();
+			if (ramp && v.nav_state_timestamp <= _retired) { return false; }
 		}
 
 		const auto fresh = [&](uint64_t stamp, uint64_t published) {
 			return stamp > v.armed_time && stamp <= published && published <= now && now - stamp < 50000;
+		};
+
+		const auto reject = [&]() {
+			invalidate();
+
+			if (ramp && armed && v.armed_time && v.nav_state_timestamp <= now
+			    && m.timestamp_sample > v.armed_time && m.timestamp_sample > v.nav_state_timestamp) {
+				for (unsigned i = 0; i < 4; ++i) {
+					if (m.control[i] > 0.f && v.nav_state_timestamp > _retired) { _retired = v.nav_state_timestamp; }
+				}
+			}
+
+			return false;
 		};
 
 		if (!armed || !v.armed_time || v.arming_state != v.ARMING_STATE_ARMED || v.takeoff_time || v.failsafe
@@ -38,10 +56,9 @@ public:
 		    || flight.timestamp_sample > m.timestamp_sample + 20000 || m.timestamp_sample > flight.timestamp_sample + 20000
 		    || p.timestamp_sample > m.timestamp_sample + 20000 || m.timestamp_sample > p.timestamp_sample + 20000
 		    || !p.xy_valid || !p.z_valid || !p.v_xy_valid || !p.v_z_valid
-		    || !(std::isfinite(p.z) && fabsf(p.vz) < .12f && hypotf(p.vx, p.vy) < .15f)
+		    || !(std::isfinite(p.x) && std::isfinite(p.y) && std::isfinite(p.z) && fabsf(p.vz) < .12f && hypotf(p.vx, p.vy) < .15f)
 		    || (p.dist_bottom_valid && !(p.dist_bottom >= 0.f && p.dist_bottom < .25f))) {
-			*this = {};
-			return false;
+			return reject();
 		}
 
 		bool idle = true;
@@ -49,8 +66,7 @@ public:
 
 		for (unsigned i = 0; i < 4; ++i) {
 			if (!(m.control[i] >= 0.f && m.control[i] <= 1.f)) {
-				*this = {};
-				return false;
+				return reject();
 			}
 
 			idle &= m.control[i] <= 0.f;
@@ -58,9 +74,9 @@ public:
 		}
 
 		if (!_arm || (ramp && _entry != v.nav_state_timestamp)) {
-			*this = {};
+			invalidate();
 
-			if (!ramp || !landed) { return false; }
+			if (!ramp || !landed || v.nav_state_timestamp <= _retired) { return reject(); }
 
 			_arm = v.armed_time;
 			_entry = v.nav_state_timestamp;
@@ -74,8 +90,7 @@ public:
 
 		if (_reset != p.z_reset_counter || _xy != p.xy_reset_counter || _vz != p.vz_reset_counter
 		    || _vxy != p.vxy_reset_counter || _reference != p.ref_timestamp || !(fabsf(p.z - _z) < .12f)) {
-			*this = {};
-			return false;
+			return reject();
 		}
 
 		_last = now;
@@ -87,8 +102,7 @@ public:
 
 		if (!_driven || proof.timestamp != v.nav_state_timestamp || proof.armed_time != _arm
 		    || proof.previous_timestamp != _entry || v.nav_state_timestamp <= _entry || (_hold && _hold != v.nav_state_timestamp)) {
-			*this = {};
-			return false;
+			return reject();
 		}
 
 		_hold = v.nav_state_timestamp;
@@ -98,8 +112,7 @@ public:
 		}
 
 		if (!idle) {
-			*this = {};
-			return false;
+			return reject();
 		}
 
 		// Native ground_contact, maybe_landed and landed still have to mature.
@@ -107,6 +120,14 @@ public:
 	}
 
 private:
+	void invalidate()
+	{
+		const uint64_t retired = _driven && _entry > _retired ? _entry : _retired;
+		*this = {};
+		_retired = retired;
+	}
+
+	uint64_t _retired{};
 	uint64_t _arm{}, _last{}, _entry{}, _hold{};
 	float _z{};
 	uint64_t _reference{};

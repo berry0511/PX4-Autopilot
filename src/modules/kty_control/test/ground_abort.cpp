@@ -5,7 +5,7 @@
 
 int main()
 {
-	for (unsigned fault = 0; fault < 37; ++fault) {
+	for (unsigned fault = 0; fault < 45; ++fault) {
 		kty::GroundAbort guard{};
 		vehicle_status_s v{};
 		vehicle_local_position_s l{};
@@ -27,6 +27,22 @@ int main()
 			for (int j = 0; j < 4; ++j) { m.control[j] = i < 30 && fault != 1 ? .2f : 0.f; }
 			kty_hold_transition_s proof{v.nav_state_timestamp, v.armed_time, 1010000};
 			bool calm = true, armed = true;
+			if (i == 4) {
+				// Native landed is still true during the first positive ramp.
+				if (fault == 37) { ++l.z_reset_counter; }
+				if (fault == 38) { calm = false; }
+				if (fault == 39) { l.v_z_valid = false; }
+				if (fault == 40) { flight.airborne = true; }
+				if (fault == 41) { ++l.ref_timestamp; }
+				if (fault == 42) { l.x = NAN; }
+				if (fault == 43) { l.y = NAN; }
+				if (fault == 44) { m.timestamp_sample -= 21000; }
+			}
+			if (i == 5) {
+				l.v_z_valid = true;
+				flight.airborne = false;
+				l.x = l.y = 0.f;
+			}
 			if (i == 29 || i == 30) {
 				switch (fault) {
 				case 2: flight.airborne = true; break;
@@ -69,6 +85,26 @@ int main()
 			const bool accept = guard.update(now, armed, i < 10, calm, v, l, flight, m, proof);
 			assert(accept == (fault == 0 && i >= 30));
 		}
+
+		if (fault >= 37) {
+			// A distinct accepted TAKEOFF has its own ground reference.
+			l.x = l.y = 0.f;
+			v.nav_state_user_intention = v.nav_state = v.NAVIGATION_STATE_AUTO_TAKEOFF;
+			const uint64_t entry = v.nav_state_timestamp = 3000000;
+
+			for (unsigned i = 1; i <= 40; ++i) {
+				const uint64_t now = entry + i * dt;
+				if (i == 30) {
+					v.nav_state_user_intention = v.nav_state = v.NAVIGATION_STATE_AUTO_LOITER;
+					v.nav_state_timestamp = now - 1;
+				}
+
+				v.timestamp = l.timestamp = l.timestamp_sample = flight.timestamp = flight.timestamp_sample = m.timestamp = m.timestamp_sample = now;
+				for (int j = 0; j < 4; ++j) { m.control[j] = i < 30 ? .2f : 0.f; }
+				kty_hold_transition_s proof{v.nav_state_timestamp, v.armed_time, entry};
+				assert(guard.update(now, true, i < 10, true, v, l, flight, m, proof) == (i >= 30));
+			}
+		}
 	}
-	printf("PASS %u Hz: ramp withdrawal and 36 exclusions\n", unsigned(kty::Timing::control_hz));
+	printf("PASS %u Hz: ramp withdrawal and 44 exclusions, 8 new attempts\n", unsigned(kty::Timing::control_hz));
 }
