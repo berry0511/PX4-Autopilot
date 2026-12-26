@@ -166,3 +166,7 @@ px4_add_unit_gtest(SRC MavlinkStatustextHandlerTest.cpp
 if(CONFIG_NET AND "${PX4_PLATFORM}" MATCHES "nuttx")
 	target_link_libraries(modules__mavlink PRIVATE nuttx_apps) # netlib_get_ipv4netmask
 endif()
+
+if(PX4_BOARD_LABEL STREQUAL "kty_sih")
+	target_compile_definitions(modules__mavlink PRIVATE KTY_H743_SIH)
+endif()

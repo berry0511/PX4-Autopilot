@@ -411,7 +411,9 @@ MavlinkReceiver::handle_message(mavlink_message_t *msg)
 		}
 	}
 
-#else
+#elif !defined(KTY_H743_SIH)
+	// SIH owns simulated measurements on board. Do not admit external
+	// HIL sensor, GPS or ground-truth state publishers alongside it.
 	if (_mavlink.get_hil_enabled()) {
 		switch (msg->msgid) {
 		case MAVLINK_MSG_ID_HIL_SENSOR:
