@@ -11,6 +11,7 @@ int main()
 	kty_flight_state_s s{};
 	s.timestamp = now;
 	s.timestamp_sample = now - dt;
+	s.lift_time = s.timestamp_sample;
 	s.airborne = true;
 	assert(!kty::confirmedLift(now, arm, 0, 0, s));
 	s.lift_confirmed = true;
@@ -21,6 +22,12 @@ int main()
 	assert(!kty::confirmedLift(now, now - dt, 0, 0, s));
 	assert(!kty::confirmedLift(now - 1, arm, 0, 0, s));
 	assert(!kty::confirmedLift(now + 50001, arm, 0, 0, s));
+	s.lift_time = arm;
+	assert(!kty::confirmedLift(now, arm, 0, 0, s));
+	s.lift_time = now;
+	assert(!kty::confirmedLift(now, arm, 0, 0, s));
+	s.lift_time = now - 3 * dt;
+	assert(!kty::confirmedLift(now, arm, now - 2 * dt, arm + dt, s));
 	s.landing_idle = true;
 	assert(!kty::confirmedLift(now, arm, 0, 0, s));
 
@@ -52,6 +59,9 @@ int main()
 	vehicle_local_position_s p{};
 	assert(kty::descentConsistent(p, .3f, false));
 	assert(!kty::descentConsistent(p, .3f, true));
+	p.v_z_valid = true;
+	assert(!kty::descentConsistent(p, .3f, false));
+	p.v_z_valid = false;
 	p.dist_bottom_valid = true;
 	for (float h : {NAN, -1.f, 1.f, 20.f}) {
 		p.dist_bottom = h;

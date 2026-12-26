@@ -12,11 +12,11 @@ inline bool confirmedLift(uint64_t now, uint64_t arm, uint64_t last_land, uint64
 			  const kty_flight_state_s &s)
 {
 	return arm && takeoff <= last_land && s.airborne && s.lift_confirmed && !s.landing_idle
-	       && s.timestamp_sample > arm && s.timestamp_sample > last_land
+	       && s.lift_time > arm && s.lift_time > last_land && s.lift_time <= s.timestamp_sample
 	       && s.timestamp_sample <= s.timestamp && s.timestamp <= now && now - s.timestamp_sample <= 50000;
 }
 
-// Consume each Commander takeoff stamp once, including when several flights
+// Consume each MAX lift stamp once, including when several flights
 // share one arm epoch. Only LandDetector persists the total, on disarm.
 struct FlightClock {
 	uint64_t start{}, closed{}, pending{}, epoch{};
@@ -55,7 +55,7 @@ inline bool liveThrust(uint64_t now, uint64_t arm, uint64_t sample, uint64_t pub
 // accelerate it. Unknown horizontal speed is not evidence of no motion.
 inline bool descentConsistent(const vehicle_local_position_s &p, float max_z, bool moving_xy)
 {
-	return !moving_xy && (!p.z_valid || fabsf(p.z_deriv) < max_z)
+	return !p.v_z_valid && !moving_xy && (!p.z_valid || fabsf(p.z_deriv) < max_z)
 	       && (!p.dist_bottom_valid || (p.dist_bottom >= 0.f && p.dist_bottom < 1.f))
 	       && (!p.v_xy_valid || (std::isfinite(p.vx) && std::isfinite(p.vy)));
 }

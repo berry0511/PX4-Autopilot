@@ -174,6 +174,15 @@ private:
 
 			_reported_airborne = state.airborne;
 			state.lift_confirmed = _lift_confirmed;
+
+			if (!_lift_confirmed) {
+				_lift_time = 0;
+
+			} else if (!_lift_time) {
+				_lift_time = sample;
+			}
+
+			state.lift_time = _lift_time;
 		}
 
 		_flight_state.publish(state);
@@ -1152,6 +1161,7 @@ private:
 			clear();
 			_arm_time = v.armed_time;
 			_reported_airborne = _lift_confirmed = _seen_unlanded = false;
+			_lift_time = 0;
 			_sent = 0;
 			_ready_sample = 0;
 			if (_arm_time) {
@@ -1584,6 +1594,7 @@ private:
 	uint64_t _arm_time{}, _failure_time{}, _failure_gyro{}, _failure_accel{};
 	uint32_t _failure_gdt{}, _failure_adt{};
 	uint8_t _nav_state{};
+	uint64_t _lift_time{};
 	bool _reported_airborne{}, _lift_confirmed{}, _seen_unlanded{};
 	uORB::Publication<kty_flight_state_s> _flight_state{ORB_ID(kty_flight_state)};
 	uORB::Subscription _mission{ORB_ID(mission_result)};

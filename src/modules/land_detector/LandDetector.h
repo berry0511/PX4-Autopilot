@@ -156,6 +156,7 @@ protected:
 	vehicle_status_s         _vehicle_status{};
 
 #if defined(CONFIG_MODULES_KTY_CONTROL)
+	kty_flight_state_s _flight{};
 	hrt_abstime _accel_sample{}, _rate_sample{}, _armed_time{};
 #endif
 	matrix::Vector3f _acceleration{};

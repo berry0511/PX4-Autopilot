@@ -342,7 +342,7 @@ private:
 	uORB::Subscription _kty_ground_imu{ORB_ID(sensor_combined)};
 	uORB::Subscription _kty_loss_sub{ORB_ID(kty_attitude_loss)};
 	uORB::Subscription _kty_attitude_sub{ORB_ID(vehicle_attitude)};
-	hrt_abstime _kty_last_landing{};
+	hrt_abstime _kty_last_landing{}, _kty_last_lift{};
 	uORB::Subscription _kty_flight_state_sub{ORB_ID(kty_flight_state)};
 #endif
 	uORB::Subscription					_vtol_vehicle_status_sub{ORB_ID(vtol_vehicle_status)};

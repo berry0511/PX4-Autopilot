@@ -172,6 +172,11 @@ bool MulticopterLandDetector::_get_ground_contact_state()
 	const hrt_abstime time_now_us = hrt_absolute_time();
 
 	const bool lpos_available = ((time_now_us - _vehicle_local_position.timestamp) < 1_s);
+#if defined(CONFIG_MODULES_KTY_CONTROL)
+	const bool current_position = _vehicle_local_position.timestamp_sample > _armed_time
+				      && _vehicle_local_position.timestamp_sample <= _vehicle_local_position.timestamp
+				      && time_now_us - _vehicle_local_position.timestamp_sample < 1_s;
+#endif
 
 	if (lpos_available) {
 		// Check if we are moving vertically.
@@ -188,7 +193,11 @@ bool MulticopterLandDetector::_get_ground_contact_state()
 		if (_vehicle_local_position.v_z_valid && (fabsf(_vehicle_local_position.vz) < vertical_velocity_threshold)) {
 			_vertical_movement = false;
 
-		} else if (_vehicle_local_position.z_valid && (fabsf(_vehicle_local_position.z_deriv) < vertical_velocity_threshold)) {
+		} else if (
+#if defined(CONFIG_MODULES_KTY_CONTROL)
+			!_vehicle_local_position.v_z_valid &&
+#endif
+			_vehicle_local_position.z_valid && (fabsf(_vehicle_local_position.z_deriv) < vertical_velocity_threshold)) {
 			// The Z derivative is often less accurate than VZ but is less affected by biased velocity measurements.
 			_vertical_movement = false;
 
@@ -238,7 +247,7 @@ bool MulticopterLandDetector::_get_ground_contact_state()
 #if defined(CONFIG_MODULES_KTY_CONTROL)
 	// Standby zeros may maintain ground state, never establish new contact.
 	if (_armed && !_landed_hysteresis.get_state()) {
-		_vehicle_thrust_setpoint_valid = kty::liveThrust(time_now_us, _armed_time, _thrust_sample,
+		_vehicle_thrust_setpoint_valid = current_position && kty::liveThrust(time_now_us, _armed_time, _thrust_sample,
 						_vehicle_thrust_setpoint_last_update, -_vehicle_thrust_setpoint_throttle);
 	}
 #endif
@@ -248,16 +257,16 @@ bool MulticopterLandDetector::_get_ground_contact_state()
 #if defined(CONFIG_MODULES_KTY_CONTROL)
 	kty_hold_transition_s provenance{};
 	_hold_sub.copy(&provenance);
-	kty_flight_state_s flight{};
+
 	actuator_motors_s motors{};
-	_kty_flight_sub.copy(&flight);
+	_kty_flight_sub.copy(&_flight);
 	_kty_motors_sub.copy(&motors);
 	const bool calm = _accel_sample && _accel_sample <= time_now_us && time_now_us - _accel_sample < 50_ms
 			  && _rate_sample && _rate_sample <= time_now_us && time_now_us - _rate_sample < 50_ms
 			  && _flag_control_climb_rate_enabled && !_freefall_hysteresis.get_state()
 			  && _angular_velocity.norm() < .15f && fabsf(_acceleration.norm() - CONSTANTS_ONE_G) < 1.f;
 	const bool aborted = _ground_abort.update(hrt_absolute_time(), _armed, _landed_hysteresis.get_state(),
-			     calm, _vehicle_status, _vehicle_local_position, flight, motors, provenance);
+			     calm, _vehicle_status, _vehicle_local_position, _flight, motors, provenance);
 
 	if (_pending_abort && !_landed_hysteresis.get_state() && !aborted) {
 		ground_contact = false;
@@ -285,14 +294,17 @@ bool MulticopterLandDetector::_get_ground_contact_state()
 		_in_descend &= _intent_time > _armed_time && _intent_time >= _vehicle_status.nav_state_timestamp
 			       && _intent_time <= time_now_us && time_now_us - _intent_time < 100_ms;
 #endif
-		// ground contact requires commanded descent until landed
-		if (!_maybe_landed_hysteresis.get_state() && !_landed_hysteresis.get_state()) {
+		// On KTY, keep checking through the provisional stage. A withdrawn
+		// descent cannot finish a landing just because maybe_landed was set.
 #if defined(CONFIG_MODULES_KTY_CONTROL)
+		if (!_landed_hysteresis.get_state()) {
 			ground_contact &= _in_descend || aborted;
-#else
-			ground_contact &= _in_descend;
-#endif
 		}
+#else
+		if (!_maybe_landed_hysteresis.get_state() && !_landed_hysteresis.get_state()) {
+			ground_contact &= _in_descend;
+		}
+#endif
 
 	} else {
 		_in_descend = false;
@@ -364,7 +376,10 @@ bool MulticopterLandDetector::_get_maybe_landed_state()
 	const bool vertical_estimate = local_position_updated && vertical_velocity_valid;
 
 #if defined(CONFIG_MODULES_KTY_CONTROL)
-	const bool consistent = local_position_updated
+	// Never bank low thrust from a period of valid VZ for a future outage.
+	const bool consistent = local_position_updated && _vehicle_local_position.timestamp_sample > _armed_time
+				&& _vehicle_local_position.timestamp_sample <= _vehicle_local_position.timestamp
+				&& now - _vehicle_local_position.timestamp_sample < 1_s
 				&& kty::descentConsistent(_vehicle_local_position, _param_lndmc_z_vel_max.get(), _horizontal_movement);
 	_minimum_thrust_8s_hysteresis.set_state_and_update(live && minimum_thrust_now && consistent, now);
 #endif

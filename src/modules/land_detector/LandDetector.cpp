@@ -184,7 +184,8 @@ void LandDetector::Run()
 	// set the flight time when disarming (not necessarily when landed, because all param changes should
 	// happen on the same event and it's better to set/save params while not in armed state)
 #if defined(CONFIG_MODULES_KTY_CONTROL)
-	const uint64_t elapsed = _flight_clock.update(now_us, _armed_time, landDetected, _vehicle_status.takeoff_time);
+	const bool confirmed = kty::confirmedLift(now_us, _armed_time, _flight_clock.closed, _flight_clock.start, _flight);
+	const uint64_t elapsed = _flight_clock.update(now_us, _armed_time, landDetected, confirmed ? _flight.lift_time : 0);
 
 	if (elapsed) {
 		_total_flight_time += elapsed;
