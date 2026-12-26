@@ -52,6 +52,8 @@ public:
 		float target_yaw{NAN};
 		double down_speed{}; // commanded NED m/s in LAND or DESCEND
 		bool velocity_only{};
+		uint64_t takeoff_stamp{};
+		double takeoff_down{NAN};
 	};
 
 	void recapture(const Nav &nav)
@@ -358,7 +360,18 @@ public:
 				in.down_speed = nav.down_speed;
 				if (due && !_land.guide(in).apply(horizontal, height, t)) { return false; }
 
-			} else if (_guidance != Guidance::Takeoff && guidance == Guidance::Takeoff && !_loop.airborne()) {
+			} else if (guidance == Guidance::Takeoff && _loop.airborne() && std::isfinite(nav.takeoff_down)) {
+				if (entering || _guidance != Guidance::Takeoff) {
+					horizontal.command = HorizontalControl::Command::Lock;
+				}
+
+				height.command = HeightControl::Command::Position;
+				height.goal = -100. * nav.takeoff_down;
+
+			} else if (guidance == Guidance::Takeoff && !_loop.airborne()
+				   && (_guidance != Guidance::Takeoff || nav.takeoff_stamp > _takeoff_stamp)) {
+				if (due) { _takeoff_stamp = nav.takeoff_stamp; }
+
 				// Returning from vertical-only guidance is not a new takeoff.
 				height.command = HeightControl::Command::Takeoff;
 				height.goal = height_cm;
@@ -421,6 +434,7 @@ private:
 	DirectLand _land{};
 	float _allocation_down{NAN};
 	QuadRateLoop _loop{};
+	uint64_t _takeoff_stamp{};
 	double _anchor_down{};
 	Mode _mode{Mode::Stabilized};
 	bool _started{}, _moving{}, _relock_xy{};

@@ -991,12 +991,18 @@ private:
 		_navigator.update(&_navigator_status);
 		_setpoints.update(&_triplet);
 		const auto &sp = _triplet.current;
+		// Loiter::reposition adopts a command prepared just before the
+		// mode edge. Only the current activation's published triplet
+		// can carry that LOITER target, within Navigator's 500 ms window.
+		const bool adopted = v.nav_state == Status::NAVIGATION_STATE_AUTO_LOITER
+				     && sp.type == position_setpoint_s::SETPOINT_TYPE_LOITER
+				     && sp.timestamp <= _triplet.timestamp && _triplet.timestamp - sp.timestamp < 500000;
 		return v.nav_state_timestamp && _arm_time && v.nav_state_timestamp <= now
 		       && _navigator_status.nav_state == v.nav_state && _navigator_status.timestamp >= v.nav_state_timestamp
 		       && _navigator_status.timestamp <= now && now - _navigator_status.timestamp <= 1500000
 		       && _navigator_status.failure == navigator_status_s::FAILURE_NONE
 		       && _triplet.timestamp >= v.nav_state_timestamp && _triplet.timestamp <= now
-		       && sp.valid && sp.timestamp >= v.nav_state_timestamp && sp.timestamp >= _arm_time
+		       && sp.valid && (sp.timestamp >= v.nav_state_timestamp || adopted) && sp.timestamp >= _arm_time
 		       && sp.timestamp <= _triplet.timestamp;
 	}
 
@@ -1012,6 +1018,7 @@ private:
 		if (!PX4_ISFINITE(height) || height < .1f) { return false; }
 
 		_height = height;
+		_pad_target = _triplet.current.timestamp;
 		return true;
 	}
 
@@ -1286,9 +1293,22 @@ private:
 		if (_mode != Modes::Mode::Stabilized && !nav.z && !nav.velocity_only) { return 10; }
 		if (_mode == Modes::Mode::Position && !nav.xy) { return 11; }
 
-		if (_guidance == Guidance::Takeoff && (!flying || _landing.active(_arm_time))
-		    && !takeoffTarget(v, l, now)) {
-			_guidance = Guidance::Hold;
+		if (_guidance == Guidance::Takeoff) {
+			if (!flying || _landing.active(_arm_time)) {
+				if (takeoffTarget(v, l, now)) {
+					nav.takeoff_stamp = _pad_target;
+
+				} else {
+					_guidance = Guidance::Hold;
+				}
+
+			} else if (currentTarget(v, now) && _triplet.current.timestamp > _pad_target
+				   && _triplet.current.type == position_setpoint_s::SETPOINT_TYPE_TAKEOFF
+				   && l.z_global && PX4_ISFINITE(l.ref_alt) && PX4_ISFINITE(_triplet.current.alt)) {
+				// An in-air revision is an absolute target, not another
+				// ground ramp. Navigator already resolved the AMSL floor.
+				nav.takeoff_down = double(l.ref_alt) - double(_triplet.current.alt);
+			}
 		}
 
 		const bool route_mode = v.nav_state == Status::NAVIGATION_STATE_AUTO_RTL
@@ -1500,6 +1520,7 @@ private:
 	uORB::Publication<kty_flight_state_s> _flight_state{ORB_ID(kty_flight_state)};
 	uORB::Subscription _mission{ORB_ID(mission_result)};
 	uint64_t _takeoff_entry{};
+	uint64_t _pad_target{};
 	bool _finish_takeoff{};
 #if defined(KTY_SITL_RECEIPTS)
 	uORB::Publication<kty_control_receipt_s> _receipts{ORB_ID(kty_control_receipt)};
