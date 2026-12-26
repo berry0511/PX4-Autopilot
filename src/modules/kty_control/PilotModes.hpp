@@ -215,7 +215,7 @@ public:
 		} else {
 			// Both assisted modes own Z through HeightControl, never direct throttle.
 			height.velocity_only = nav.velocity_only;
-			height.position = nav.velocity_only ? NAN : -100. * nav.down;
+			height.position = nav.velocity_only ? double(NAN) : -100. * nav.down;
 			height.velocity = -100. * nav.vd;
 			height.acceleration = -100. * nav.ad;
 			height.home = height.goal = -100. * _anchor_down;
