@@ -32,7 +32,8 @@ export PYTHONPATH="$out:${PYTHONPATH:-}"
 export PX4_GZ_MODELS="$PWD/Tools/simulation/gz/models"
 export PX4_GZ_WORLDS="$PWD/Tools/simulation/gz/worlds"
 export GZ_SIM_RESOURCE_PATH="$PX4_GZ_MODELS:$PX4_GZ_WORLDS:${GZ_SIM_RESOURCE_PATH:-}"
-export GZ_SIM_SERVER_CONFIG_PATH="$PWD/src/modules/simulation/gz_bridge/server.config"
+export GZ_SIM_SERVER_CONFIG_PATH="$out/kty_server.config"
+cmake -Dgz_server_config="$GZ_SIM_SERVER_CONFIG_PATH" -P src/modules/simulation/gz_bridge/kty_server.cmake
 export GZ_SIM_SYSTEM_PLUGIN_PATH="$PWD/build/px4_sitl_kty/src/modules/simulation/gz_plugins:${GZ_SIM_SYSTEM_PLUGIN_PATH:-}"
 [[ -f $PX4_GZ_MODELS/x500/model.sdf && -f $PX4_GZ_WORLDS/default.sdf && -r $GZ_SIM_SERVER_CONFIG_PATH ]]
 # The bare X500 has no camera. Omit only the optional video plugin in this

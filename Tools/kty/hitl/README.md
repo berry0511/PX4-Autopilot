@@ -2,7 +2,7 @@
 
 本机工程根：/home/berry/ws/PX4-Autopilot。使用工程内的脚本；交付包中的脚本是同路径备份，不是脱离 PX4 源码运行的独立安装包。
 
-1. 在工程根执行 Tools/kty/gazebo_hitl.sh --check。仅做本机依赖与 PTY 协议自检，不打开 USB、不启动世界。依赖已初始化的 PX4 子模块、Gazebo Harmonic、系统 Python 3 的 gz.transport13、gz.msgs10、pyserial 和 MAVLink 生成依赖。本机使用 /opt/ros/jazzy/setup.bash。
+1. 在工程根执行 Tools/kty/gazebo_hitl.sh --check。仅做本机依赖与 PTY 协议自检，不打开 USB、不启动世界。依赖 CMake、已初始化的 PX4 子模块、Gazebo Harmonic、系统 Python 3 的 gz.transport13、gz.msgs10、pyserial 和 MAVLink 生成依赖。本机使用 /opt/ros/jazzy/setup.bash。
 2. 拆桨、断开电调动力和执行器，仅 USB 供电。使用兼容的 PX4 引导程序烧入 build/micoair_h743-v2_kty_hitl/micoair_h743-v2_kty_hitl.px4（板号 1179）。如不能识别引导程序或提示板号不符，请停止，不强刷。重新编译命令：make micoair_h743-v2_kty_hitl。不要用于实飞。
 3. 本目标固定 SYS_HITL=1、SYS_AUTOSTART=1001，使用专属 SD 参数文件 /fs/microsd/kty_hitl.bson，不自动继承飞行或 SIH 的遥控标定。建议插入可写 FAT 卡；无卡无法持久保存设置。地面站改接 UART1（TELEM1，板端 /dev/ttyS0），校验真实 SBUS/CRSF 接收机、校准和模式映射。使用独立 3.3 V TTL 转串口或兼容数传，TX/RX 交叉、共地，不接转接器供电。地面站选对应的独立端口，8N1、无流控，波特率按 SER_TEL1_BAUD（默认 57600）。HITL 启动固定 MAV_0 为 TELEM1 Normal，不转发，不运行电台配置；UART1 启动失败不应影响 USB。配置工具关闭飞控 USB 自动连接，USB ACM 只给 Gazebo。
 4. 保持未解锁，使用实际飞控端口：Tools/kty/gazebo_hitl.sh /dev/ttyACM0（也支持 /dev/serial/by-id/ 下对应的 ACM 链接）。脚本启动原生 default 世界与 x500_0，独占串口。只需一个入口，不运行 make px4_sitl、不启动 SIH。Ctrl+C 结束，应先确认已上锁。

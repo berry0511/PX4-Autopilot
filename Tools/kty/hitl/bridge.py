@@ -76,7 +76,7 @@ class Sensors:
         if kind == "mag":
             b = msg.field_tesla
             # Same Harmonic handedness and units as GZBridge::magnetometerCallback.
-            self.mag = (-b.y, -b.x, b.z)
+            self.mag = (b.x, -b.y, -b.z)
             if not all(map(math.isfinite, self.mag)):
                 raise ValueError("invalid magnetic measurement")
         elif kind == "baro":

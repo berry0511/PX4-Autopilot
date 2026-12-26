@@ -183,7 +183,7 @@ def test():
         full, pos, short = read(3)
         assert full.get_type() == "HIL_SENSOR" and full.fields_updated == 0x1bff
         assert abs(full.zacc + 9.81) < 1e-5 and full.ygyro == -.125
-        assert (full.xmag, full.ymag, full.zmag, full.abs_pressure) == (-.25, -.125, .5, 1013.25)
+        assert (full.xmag, full.ymag, full.zmag, full.abs_pressure) == (.125, -.25, -.5, 1013.25)
         assert pos.get_type() == "HIL_GPS" and pos.get_srcSystem() == 242
         assert abs(pos.lat-470000000) < 10 and abs(pos.lon-80000000) < 10
         assert abs(pos.vn-300) < 10 and abs(pos.ve-400) < 10 and abs(pos.vd+100) < 10
