@@ -22,6 +22,7 @@ struct FlightClock {
 	enum class Event { None, Lift, Land };
 	Event event{Event::None};
 	uint64_t start{}, closed{}, pending{}, epoch{};
+	bool was_landed{true};
 
 	uint64_t observe(uint64_t now, uint64_t arm, bool landed, const kty_flight_state_s &s)
 	{
@@ -41,10 +42,14 @@ struct FlightClock {
 
 		epoch = arm;
 
-		if (landed || !arm) {
-			closed = now;
+		// Only a touchdown edge retires the preceding interval. Moving
+		// this boundary on every ground sample would discard MAX lifts
+		// that lead the native release by one or more detector cycles.
+		if (!arm || (landed && !was_landed)) { closed = now; }
 
-		} else if (!start && takeoff > arm && takeoff > closed && takeoff <= now) {
+		was_landed = landed;
+
+		if (arm && !landed && !start && takeoff > arm && takeoff > closed && takeoff <= now) {
 			start = takeoff;
 			event = Event::Lift;
 		}

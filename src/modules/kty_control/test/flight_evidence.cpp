@@ -46,6 +46,26 @@ int main()
 	assert(!pulse.observe(now + 4 * dt, arm, false, s) && pulse.event == Event::None);
 	assert(pulse.observe(now + 5 * dt, 0, true, s) == 4 * dt && pulse.event == Event::None);
 
+	// A MAX edge may lead native release. Require the latest sample to
+	// still confirm it on release; never resurrect a retired flight.
+	kty::FlightClock early{};
+	assert(!early.observe(arm, arm, true, {}) && early.event == Event::None);
+	s.lift_time = s.timestamp_sample = s.timestamp = now;
+	assert(!early.observe(now, arm, true, s) && early.event == Event::None);
+	s.timestamp_sample = s.timestamp = now + dt;
+	assert(!early.observe(now + dt, arm, true, s) && early.event == Event::None);
+	s.timestamp_sample = s.timestamp = now + 2 * dt;
+	assert(!early.observe(now + 2 * dt, arm, false, s) && early.event == Event::Lift);
+	assert(!early.observe(now + 3 * dt, arm, true, s) && early.event == Event::Land);
+	s.timestamp_sample = s.timestamp = now + 4 * dt;
+	assert(!early.observe(now + 4 * dt, arm, false, s) && early.event == Event::None);
+	assert(!early.observe(now + 5 * dt, arm, true, s) && early.event == Event::None);
+	s.lift_time = s.timestamp_sample = s.timestamp = now + 6 * dt;
+	assert(!early.observe(now + 6 * dt, arm, true, s) && early.event == Event::None);
+	s.timestamp_sample = s.timestamp = now + 7 * dt;
+	assert(!early.observe(now + 7 * dt, arm, false, s) && early.event == Event::Lift);
+	assert(early.observe(now + 8 * dt, 0, true, {}) == 5 * dt);
+
 	kty::FlightClock c{};
 	assert(!c.update(arm, arm, true, 0));
 	assert(!c.update(arm + dt, arm, false, 0));
