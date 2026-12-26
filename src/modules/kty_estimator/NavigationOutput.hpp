@@ -148,9 +148,9 @@ struct NavigationOutput {
 			// MAX seeds velocity before applying its horizontal position
 			// correction. Do not freeze a translation during that transient.
 			const double gain = nav.gains.xy_s;
-			const double correcting = gain * .01 * hypot(nav.accumulated(0), nav.accumulated(1));
+			const double remaining = .01 * hypot(nav.accumulated(0), nav.accumulated(1));
 
-			if (!(gain > 0. && correcting <= double(gps_speed_accuracy))) {
+			if (!(gain > 0. && remaining <= double(gps_eph))) {
 				pending_start = pending_fix = 0;
 				return false;
 			}
@@ -170,11 +170,13 @@ struct NavigationOutput {
 				pending_start = gps->receipt;
 			}
 
-			// One XY correction time constant below the receiver's speed
-			// uncertainty. This never extends the age of a fix or the pair.
+			// Keep the remaining XY error within the receiver's position
+			// uncertainty for two nominal XY time constants. Do not use
+			// velocity precision as a tolerance on position. The pair
+			// and the current fix must still meet the age limit.
 			const double elapsed = double(gps->receipt - pending_start) * 1.e-6;
 
-			if (span > .25 || !(elapsed * gain >= 1.)) {
+			if (span > .25 || !(elapsed * gain >= 2.)) {
 				pending_translation = offset;
 				pending_accuracy = gps_eph;
 				pending_fix = gps->receipt;
