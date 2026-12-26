@@ -384,6 +384,15 @@ private:
 			return candidate.active(_arm_time);
 		}
 
+		if (v.nav_state == Status::NAVIGATION_STATE_DESCEND && _guidance == Guidance::InertialDescend
+		    && !_h.local.z_valid && !_h.local.v_z_valid) {
+			vehicle_land_detected_s report{};
+			return !_queued && _land.copy(&report)
+			       && candidate.blindTouchdown(sample, _arm_time, v.takeoff_time, v.nav_state_timestamp,
+						report, _trace.flight.airborne, _trace.throttle, matrix::Vector3f(_h.rate_frd).norm());
+		}
+
+		candidate.blind_flight = 0;
 		const bool route_land = v.nav_state == Status::NAVIGATION_STATE_AUTO_RTL && _guidance == Guidance::RouteLand;
 
 		if (!v.takeoff_time || v.takeoff_time <= _arm_time || (!selected && !route_land)) {
@@ -1295,7 +1304,14 @@ private:
 		const bool flying = _running && _modes.airborne();
 		const bool pilot_valid = !automatic && have_input && m.timestamp_sample && m.timestamp_sample <= now;
 
-		if (flying && !nav.z && (_mode != Modes::Mode::Stabilized || !pilot_valid)) {
+		if (!flying && _running && _landing.active(_arm_time) && v.nav_state == Status::NAVIGATION_STATE_DESCEND
+		    && !nav.z && !velocity) {
+			// MAX can clear its flight flag before native auto-disarm.
+			// Keep producing fresh, zero-demand allocations, never a pilot input.
+			_mode = Modes::Mode::Stabilized;
+			_guidance = Guidance::GroundIdle;
+
+		} else if (flying && !nav.z && (_mode != Modes::Mode::Stabilized || !pilot_valid)) {
 			const bool descend = v.nav_state == Status::NAVIGATION_STATE_DESCEND;
 
 			if (velocity) {

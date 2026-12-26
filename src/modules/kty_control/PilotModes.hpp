@@ -8,7 +8,7 @@ namespace kty
 class PilotModes
 {
 public:
-	enum class Guidance { Pilot, Takeoff, Hold, Land, VerticalHold, Descend, Level, InertialDescend, Route, RouteLand };
+	enum class Guidance { Pilot, Takeoff, Hold, Land, VerticalHold, Descend, Level, InertialDescend, Route, RouteLand, GroundIdle };
 	enum class Mode { Stabilized, Altitude, Position };
 	struct Pilot {
 		double roll{}, pitch{}, yaw{}, throttle{}; // normalized, centered
@@ -273,7 +273,15 @@ public:
 			guidance = Guidance::Hold;
 		}
 
-		if (guidance == Guidance::Level || guidance == Guidance::InertialDescend) {
+		if (guidance == Guidance::GroundIdle) {
+			if (z || _loop.airborne() || s.stopped) { return false; }
+
+			t.angles.zero();
+			t.yaw_command = AngleTracker::YawCommand::Lock;
+			t.throttle = 0.;
+			s.idle = true;
+
+		} else if (guidance == Guidance::Level || guidance == Guidance::InertialDescend) {
 			if (z || !_loop.airborne() || s.stopped) { return false; }
 
 			// FlightTaskDescend's no-velocity target is +0.3 m/s² NED.

@@ -8,6 +8,35 @@ int main()
 	using namespace kty;
 	constexpr uint64_t step = Timing::period_us * Timing::control_divisor;
 	constexpr uint64_t arm = 1000000, lift = 2000000, touchdown = 3000000;
+	for (int fault = 0; fault <= 18; ++fault) {
+		LandingIdle idle{};
+		vehicle_land_detected_s d{};
+		d.timestamp = lift + 20000;
+		d.vertical_movement = true; // no velocity: unknown, not a zero observation
+		const uint64_t entry = lift + 10000;
+		assert(!idle.blindTouchdown(d.timestamp, arm, lift, entry, d, fault != 1, 50., .1));
+		d.timestamp = touchdown;
+		d.has_low_throttle = d.at_rest = d.maybe_landed = true;
+		assert(!idle.blindTouchdown(touchdown, arm, lift, entry, d, true, 5., .1));
+		d.landed = true;
+		switch (fault) {
+		case 2: d.maybe_landed = false; break;
+		case 3: d.at_rest = false; break;
+		case 4: d.freefall = true; break;
+		case 5: d.has_low_throttle = false; break;
+		case 6: d.timestamp++; break;
+		case 7: d.rotational_movement = true; break;
+		case 8: d.horizontal_movement = true; break;
+		case 9: d.timestamp = lift + 20000; break;
+		}
+		const bool ok = idle.blindTouchdown(fault == 10 ? touchdown + 1250000 : touchdown,
+						    fault == 11 ? lift : arm, fault == 12 ? 0 : lift,
+						    fault == 13 ? touchdown - 1 : entry, d, true,
+						    fault == 14 ? NAN : (fault == 15 ? 15. : 5.),
+						    fault == 16 ? NAN : (fault == 17 ? .15 : (fault == 18 ? -.01 : .1)));
+		assert(ok == !fault && idle.active(arm) == !fault && !idle.active(arm + 1));
+	}
+
 	manual_control_setpoint_s m{};
 	rc_channels_s rc{};
 	m.data_source = m.SOURCE_RC;

@@ -14,7 +14,7 @@ namespace kty
 struct LandingIdle {
 	uint64_t epoch{}, airborne_stamp{}, last{}, since{}, captured_at{};
 	uint8_t mode{}, receiver{}, channels{};
-	uint64_t receiver_since{};
+	uint64_t receiver_since{}, blind_flight{};
 
 	// rc_channels can update before rc_update accepts the new receiver.
 	// A matching old low stick is not evidence of post-change authority.
@@ -83,6 +83,35 @@ struct LandingIdle {
 		};
 		return agrees(rc_channels_s::FUNCTION_THROTTLE, m.throttle) && agrees(rc_channels_s::FUNCTION_ROLL, m.roll)
 		       && agrees(rc_channels_s::FUNCTION_PITCH, m.pitch) && agrees(rc_channels_s::FUNCTION_YAW, m.yaw);
+	}
+
+	// No VZ: PX4 can confirm landed via its minimum-thrust hysteresis
+	// without ground_contact. vertical_movement then means unknown.
+	// Require an actual transition after lift in this DESCEND activation.
+	bool blindTouchdown(uint64_t sample, uint64_t arm, uint64_t lift, uint64_t entry,
+			    const vehicle_land_detected_s &land, bool airborne, double throttle, double rate)
+	{
+		if (active(arm)) { return true; }
+
+		if (!arm || lift <= arm || entry < arm || land.timestamp <= entry || land.timestamp <= lift
+		    || land.timestamp > sample || sample - land.timestamp >= 1250000 || land.freefall) {
+			return false;
+		}
+
+		if (airborne && !land.landed && !land.maybe_landed && !land.ground_contact) {
+			blind_flight = land.timestamp;
+		}
+
+		if (blind_flight <= entry || blind_flight <= lift || blind_flight >= land.timestamp
+		    || !land.landed || !land.maybe_landed || !land.at_rest || !land.has_low_throttle
+		    || land.horizontal_movement || land.rotational_movement
+		    || !(rate >= 0. && rate < .15 && throttle >= 0. && throttle < 15.)) {
+			return false;
+		}
+
+		epoch = arm;
+		captured_at = sample;
+		return true;
 	}
 
 	bool update(uint64_t sample, uint64_t arm, uint64_t lift, uint8_t nav, const vehicle_land_detected_s &land,
