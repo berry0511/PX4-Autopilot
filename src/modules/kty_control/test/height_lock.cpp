@@ -1,4 +1,5 @@
 #include "../QuadRateLoop.hpp"
+#include "PlantFeedback.hpp"
 #include <cassert>
 #include <cstdio>
 #include <initializer_list>
@@ -25,7 +26,7 @@ int main()
 	for (double goal : {-10., 0., 10.}) {
 		in.goal = goal;
 		assert(control.advance(in, eso, 1., false, 4., .07f, out));
-		assert(out.trajectory.first == 35. && out.throttle == (goal > 0. ? 4.05 : in.idle));
+		assert(out.trajectory.first == 35. && out.throttle == (goal > 0. ? 4. + 20. * kty::Timing::control_dt : in.idle));
 	}
 
 	in.command = Cmd::Lock;
@@ -33,6 +34,7 @@ int main()
 	assert(out.mode == Cmd::Position && out.throttle == in.idle);
 
 	for (double hover : {25., 40., 55.}) {
+		PlantFeedback plant;
 		kty::QuadRateLoop loop;
 		assert(loop.reset(true, true, true, true));
 		kty::QuadRateLoop::Sample s{};
@@ -45,11 +47,11 @@ int main()
 		unsigned locks{};
 
 		for (int i = 0; i < 24000; ++i) {
-			s.time_us += 1250;
+			s.time_us += kty::Timing::period_us;
 			const bool lifted = drive > hover || z.position > 0.;
 			s.up_acceleration = z.acceleration = lifted ? 980.665 * (drive / hover - 1.) : 0.;
-			z.position += z.velocity / 800. + z.acceleration / 1280000.;
-			z.velocity += z.acceleration / 800.;
+			z.position += z.velocity / double(kty::Timing::observer_hz) + z.acceleration / (2. * kty::Timing::observer_hz * kty::Timing::observer_hz);
+			z.velocity += z.acceleration / double(kty::Timing::observer_hz);
 			z.command = Cmd::Continue;
 
 			if (i == 1 || i == 12001) {
@@ -62,7 +64,7 @@ int main()
 
 			const auto prior = trace.height.mode;
 			assert(loop.stepAngles(s, t, trace, &z, &xy));
-			drive += (trace.allocation.collective - drive) / (800. * static_cast<double>(.07f));
+			drive += (plant.apply(s, trace).collective - drive) / (double(kty::Timing::observer_hz) * static_cast<double>(.07f));
 
 			if (prior == Cmd::Lock && trace.height.mode == Cmd::Position) {
 				assert(trace.flight.airborne && fabs(z.velocity) <= 10.);

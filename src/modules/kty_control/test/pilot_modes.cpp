@@ -22,7 +22,7 @@ int main()
 		int updates = 0;
 
 		for (int i = 0; i < 8000; ++i) {
-			s.time_us = t += 1250;
+			s.time_us = t += kty::Timing::period_us;
 			s.airborne = i >= 100;
 			const double wave = sin(i * .007);
 			s.gyro = {.03 * wave, .04 * wave, -.05 * wave};
@@ -49,12 +49,12 @@ int main()
 			}
 		}
 
-		assert(updates == 4000);
+		assert(updates == 8000 / kty::Timing::control_divisor);
 
 		for (double value : peak) { assert(std::isfinite(value) && value > 1.e-6); }
 
 		printf("mode=%d ticks=8000 allocations=%d ESO peaks %g %g %g %g\n", int(mode), updates, peak[0], peak[1], peak[2], peak[3]);
-		s.time_us = t += 2500;
+		s.time_us = t += 2 * kty::Timing::period_us;
 		assert(!m.step(mode, {}, nav, s, 0., trace));
 		assert(!trace.allocation_time);
 		assert(std::isnan(m.allocationDown()));
@@ -62,7 +62,7 @@ int main()
 
 	nav = {};
 	s.airborne = false;
-	s.time_us = t += 1250;
+	s.time_us = t += kty::Timing::period_us;
 	assert(!m.step(Modes::Mode::Altitude, {}, nav, s, 0., trace));
 	nav.z = true;
 	assert(!m.step(Modes::Mode::Position, {}, nav, s, 0., trace));

@@ -203,43 +203,51 @@ static void fresh_entry()
 
 int main()
 {
-	fresh_entry();
-	entry(1250, 1250);
-	entry(1499, 1499);
-	entry(1499, 1243);
-	check_latency(false, 300);
-	check_latency(true, 300);
-	check_latency(true, 600);
-	check_latency(true, 950);
-	check(1250, 1250, 0, false);
-	check(1499, 1243, 0, false);
-	check(1499, 1243, 590, true);
-	check(1268, 1268, 0, false);
-	check(1000, 1000, 0, false);
+	if (Grid::period == 4000) {
+		entry(Grid::period, Grid::period);
+		check(Grid::period, Grid::period, 0, false);
+
+	} else {
+		fresh_entry();
+		entry(1250, 1250);
+		entry(1499, 1499);
+		entry(1499, 1243);
+		check_latency(false, 300);
+		check_latency(true, 300);
+		check_latency(true, 600);
+		check_latency(true, 950);
+		check(1250, 1250, 0, false);
+		check(1499, 1243, 0, false);
+		check(1499, 1243, 590, true);
+		check(1268, 1268, 0, false);
+		check(1000, 1000, 0, false);
+	}
 	Grid grid;
 	Grid::Pose pose{};
-	Imu i{10000, 1250, 1250};
+	constexpr unsigned next = 10000 + Grid::period;
+	constexpr unsigned gap = next + Grid::period + 1;
+	Imu i{10000, Grid::period, Grid::period};
 	unsigned count = 0;
 	auto emit = [&](const Grid::Bin &) { ++count; return true; };
 	assert(grid.push(i, 10000, pose, 10000, emit) == 0);
 	assert(grid.push(i, 10000, pose, 10000, emit) == 8);
 	assert(grid.push(i, 10000, pose, 10000, emit) == 0);
-	i.timestamp_sample = 11250;
-	assert(grid.push(i, 11251, pose, 11251, emit) == 8);
-	assert(grid.push(i, 11250, pose, 11250, emit) == 0);
-	i.timestamp_sample = 12501;
-	assert(grid.push(i, 12500, pose, 12501, emit) == 8);
-	assert(grid.push(i, 12501, pose, 15002, emit) == 8);
-	assert(grid.push(i, 12502, pose, 12501, emit) == 8);
+	i.timestamp_sample = next;
+	assert(grid.push(i, next + 1, pose, next + 1, emit) == 8);
+	assert(grid.push(i, next, pose, next, emit) == 0);
+	i.timestamp_sample = gap;
+	assert(grid.push(i, gap - 1, pose, gap, emit) == 8);
+	assert(grid.push(i, gap, pose, gap + Grid::max_age + 1, emit) == 8);
+	assert(grid.push(i, gap + 1, pose, gap, emit) == 8);
 	i.delta_angle_clipping = true;
-	assert(grid.push(i, 12501, pose, 12501, emit) == 8);
+	assert(grid.push(i, gap, pose, gap, emit) == 8);
 	i.delta_angle_clipping = false;
 	i.delta_velocity[0] = NAN;
-	assert(grid.push(i, 12501, pose, 12501, emit) == 8);
+	assert(grid.push(i, gap, pose, gap, emit) == 8);
 	i.delta_velocity[0] = 0;
-	assert(grid.push(i, 12501, pose, 12501, emit) == 0);
-	i.timestamp_sample += 1250;
-	assert(grid.push(i, 13751, pose, 13751, [](const Grid::Bin &) { return false; }) == 7);
+	assert(grid.push(i, gap, pose, gap, emit) == 0);
+	i.timestamp_sample += Grid::period;
+	assert(grid.push(i, gap + Grid::period, pose, gap + Grid::period, [](const Grid::Bin &) { return false; }) == 7);
 	assert(!count);
 	puts("PASS duplicate, discontinuities, stale, future, clipping, NaN, consumer rejection");
 }

@@ -1,4 +1,5 @@
 #include "../QuadRateLoop.hpp"
+#include "PlantFeedback.hpp"
 #include <cassert>
 #include <cstdio>
 #include <initializer_list>
@@ -9,10 +10,11 @@ int main()
 	using V = matrix::Vector3d;
 	using Mode = kty::HorizontalControl::Command;
 	using Q = matrix::Quatd;
-	constexpr double dt = 1. / 800.;
+	constexpr double dt = 1. / double(kty::Timing::observer_hz);
 	constexpr double lag = .07f;
 
 	for (double hover : {25., 40., 55.}) {
+		PlantFeedback plant;
 		kty::QuadRateLoop loop;
 		kty::QuadRateLoop::Sample s{};
 		kty::QuadRateLoop::AngleTarget t{};
@@ -32,9 +34,9 @@ int main()
 		unsigned locks{}, braking{};
 
 		for (int i = 0; i < 56000; ++i) {
-			s.time_us += 1250;
+			s.time_us += kty::Timing::period_us;
 
-			if (i == 2) {
+			if (i == kty::Timing::control_divisor) {
 				z.command = kty::HeightControl::Command::Continue;
 			}
 
@@ -44,7 +46,8 @@ int main()
 			t.yaw = 2. * atan2(q(3), q(0));
 			s.tilt = Q{matrix::Euler<double>{0., 0., -t.yaw}} * q;
 			const V up = q.rotateVector(V{0., 0., 1.});
-			s.cosine = up(2);
+			// Same as KtyControl: rotating a unit vector may round above 1.
+			s.cosine = 1. - 2. * (q(1) * q(1) + q(2) * q(2));
 			const V acc = lift ? up * (980.665 * drive / hover) - V{0., 0., 980.665} : V{};
 			s.up_acceleration = z.acceleration = acc(2);
 			z.position = pos(2);
@@ -68,7 +71,7 @@ int main()
 
 			if (i == 32000) {
 				assert((pos - V{-100., 150., 150.}).norm() < 1. && vel.norm() < 1.);
-				assert(allocations == 16000);
+				assert(allocations == 32000 / kty::Timing::control_divisor);
 			}
 
 			if (i >= 32000) {
@@ -87,6 +90,7 @@ int main()
 
 			const auto prior = out.horizontal.mode;
 			assert(loop.stepAngles(s, t, out, &z, &xy));
+			const auto applied = plant.apply(s, out);
 
 			if (out.allocation_time == s.time_us && i >= 32000) {
 				if (out.horizontal.mode == Mode::Lock) {
@@ -95,7 +99,7 @@ int main()
 				} else if (prior == Mode::Lock && out.horizontal.mode == Mode::Position) {
 					held = xy.position + xy.velocity * .5;
 					assert(out.horizontal.velocity.norm() == 0.);
-					assert(locks == 0 ? braking + 1 > 400 : braking + 1 == 400);
+					assert(locks == 0 ? braking + 1 > kty::Timing::control_hz : braking + 1 == kty::Timing::control_hz);
 					printf("hover %.0f brake ticks %u hold %.2f %.2f\n", hover, braking + 1, held(0), held(1));
 					++locks;
 				}
@@ -121,21 +125,21 @@ int main()
 			s.gyro += power * dt;
 
 			for (int k = 0; k < 3; ++k) {
-				const double u = out.allocation.realized(k);
+				const double u = applied.realized(k);
 				power(k) += k == 2 ? u - power(k) : dt / lag * (5.5 * u - power(k));
 			}
 
-			drive += dt / lag * (out.allocation.collective - drive);
+			drive += dt / lag * (applied.collective - drive);
 		}
 
 		printf("end %.3f %.3f %.3f speed %.5f peak %.4f allocations %u\n",
 		       pos(0), pos(1), pos(2), vel.norm(), peak, allocations);
 		assert(fabs(pos(2) - 150.) < 1.);
-		assert(detected > lift && detected - lift < 800);
+		assert(detected > lift && detected - lift < kty::Timing::observer_hz);
 		printf("lift %u detected %u delay %.4f s\n", lift, detected, (detected - lift) * dt);
-		assert(allocations == 28000 && peak > .1);
+		assert(allocations == 56000 / kty::Timing::control_divisor && peak > .1);
 		assert(fabs(t.yaw + .6) < .01);
-		s.time_us += 1250;
+		s.time_us += kty::Timing::period_us;
 		xy.velocity(0) = NAN;
 		assert(!loop.stepAngles(s, t, out, &z, &xy) && !out.allocation_time);
 		assert(!loop.stepAngles(s, t, out, &z));

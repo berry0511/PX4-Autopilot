@@ -1,5 +1,6 @@
 #include "X500Shadow.hpp"
 #include "../PilotModes.hpp"
+#include "PlantFeedback.hpp"
 #include <cassert>
 #include <cstdio>
 #include <initializer_list>
@@ -28,6 +29,7 @@ int main()
 		assert(!kty::x500Shadow(q, t, t, frame));
 	}
 	kty::PilotModes modes;
+	PlantFeedback plant;
 	kty::QuadRateLoop::Sample in{};
 	in.idle = true;
 	in.cosine = cos(.35);
@@ -40,7 +42,11 @@ int main()
 
 		if (i) {
 			assert(trace.allocation_time == in.time_us - ((i + 1) % kty::Timing::control_divisor) * kty::Timing::period_us);
+#ifdef KTY_PX4_ALLOCATION
+			assert(trace.throttle == 0. && trace.request.norm() == 0.);
+#else
 			for (auto r : trace.allocation.rotor) { assert(r == 10.); }
+#endif
 
 			assert(trace.allocation.realized.norm() == 0. && trace.allocation.collective == 0.);
 		}
@@ -54,6 +60,7 @@ int main()
 		in.idle = i >= 500;
 		kty::QuadRateLoop::Trace trace{};
 		assert(modes.step(kty::PilotModes::Mode::Stabilized, {0., 0., 0., in.idle ? -1. : 0.}, {}, in, 0., trace));
+		plant.apply(in, trace);
 		if (in.idle) { assert(trace.flight.airborne && trace.flight.pre_rp && trace.flight.pre_yaw); }
 	}
 

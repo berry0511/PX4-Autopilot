@@ -17,7 +17,7 @@ int main()
 	assert(!obs.feedback(0., 1.));
 	assert(obs.reset({}) && obs.correct(0., false, out));
 	assert(obs.feedback(4., .5));
-	assert(obs.correct(0., false, out) && fabs(out.power - 11. / (800. * double(.07f))) < 1.e-12);
+	assert(obs.correct(0., false, out) && fabs(out.power - 11. / (kty::Timing::observer_hz * double(.07f))) < 1.e-12);
 	assert(!obs.feedback(0., 0.));
 	assert(!obs.correct(0., false, out));
 	assert(obs.reset({}) && !obs.correct(NAN, false, out));
