@@ -421,7 +421,7 @@ private:
 	{
 		if (!_output || !_output->vehicle_enabled || _frames.dao_connected) { return; }
 
-		// One site per IMU epoch. No model lookup on unqualified packets,
+		// One site per IMU epoch and simulated binding. No model lookup on unqualified packets,
 		// no resetting the reference on receiver dropouts.
 		const auto &slot = _positions[0];
 		const auto &fix = slot.result;

@@ -190,6 +190,7 @@ struct PvtInput {
 		if (p.timestamp == receipt || p.timestamp < imu_epoch || now - p.timestamp > 2000000ULL) {
 			return;
 		}
+		const uint64_t previous_sample = local_sample ? local_sample : state.last;
 		receipt = p.timestamp;
 		local_sample = sample;
 		expire(receipt);
@@ -217,8 +218,15 @@ struct PvtInput {
 		// A brief outage can invalidate the PX4 solution while MAX still
 		// retains its receiver. Do not feed an inconsistent first fix into
 		// the position observer. Use the normal receiver reacquisition gate.
-		if (was_available && local.initialized && receipt - previous > 250000) {
-			const double dt = double(receipt - previous) * 1.e-6;
+		// Changes in publication delay can hide a gap between samples.
+		// Retain the receipt check as well. Only board-local timestamps
+		// are used here; a receipt-only receiver keeps its original clock.
+		const uint64_t current_sample = sample ? sample : receipt;
+		const uint64_t observation_dt = current_sample > previous_sample ?
+					       current_sample - previous_sample : receipt - previous;
+
+		if (was_available && local.initialized && (receipt - previous > 250000 || observation_dt > 250000)) {
+			const double dt = double(observation_dt) * 1.e-6;
 			Local next = local;
 			Result candidate{};
 			candidate.available = true;

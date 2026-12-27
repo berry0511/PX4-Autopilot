@@ -34,6 +34,27 @@ int main()
 	assert(retain(15000, false, true) && !retain(15001, false, true));
 	assert(!retain(3501, true, true) && !retain(3501, false, true, false));
 
+	// The publication gap can be shorter than the sample gap. The
+	// receiver keeps the same map, but a six-metre jump must requalify.
+	for (int jump = 0; jump < 2; ++jump) {
+		P delayed{};
+		delayed.device = 42;
+		Packet report{};
+		report.flags = 1;
+		report.velocity_ned_mm_s[0] = report.velocity_ned_mm_s[1] = 0;
+
+		for (uint64_t stamp = 100000; stamp <= 4000000; stamp += 100000) {
+			report.timestamp = stamp + 100000;
+			delayed.observe(report, report.timestamp, 1, false, false, stamp);
+		}
+
+		assert(delayed.result.available && delayed.local.initialized);
+		report.timestamp = 4300000;
+		report.latitude_e7 = jump ? 540 : 0;
+		delayed.observe(report, report.timestamp, 1, false, false, report.timestamp);
+		assert(delayed.local.initialized && delayed.result.available == !jump);
+	}
+
 	P sim{};
 	sim.device = 42;
 	Packet fix{};
