@@ -144,6 +144,7 @@ class Link:
         self.last_kty = self.armed_since = self.diag_stamp = 0
         self.diag = None
         self.diag_missing = False
+        self.diag_source = None
         self.ever_armed = False
 
     @property
@@ -158,7 +159,7 @@ class Link:
         if msg.get_srcComponent() != mav.MAV_COMP_ID_AUTOPILOT1:
             return
         source = msg.get_srcSystem()
-        if self.system and self.system != source:
+        if (self.system and self.system != source) or (self.diag_source is not None and self.diag_source != source):
             raise RuntimeError("multiple autopilots on link")
         kind = msg.get_type()
         if kind == "HEARTBEAT":
@@ -173,13 +174,16 @@ class Link:
                 self.zero()
             elif not self.armed_since:
                 self.armed_since = now
-        elif self.system and kind == "DEBUG_FLOAT_ARRAY" and msg.name == "KTY_HITL" and msg.array_id == 743:
-            if msg.time_usec <= self.diag_stamp:
-                return
+        elif kind == "DEBUG_FLOAT_ARRAY" and msg.name == "KTY_HITL" and msg.array_id == 743:
+            # Configuration errors are explicit even before the first heartbeat
+            # or with a missing timestamp. This cannot confirm a handshake.
             if msg.data[22] != 2.:
                 raise RuntimeError("Update KTY HITL firmware: virtual motor range v2 required")
             if msg.data[21] != 1.:
                 raise RuntimeError("KTY HITL configuration invalid")
+            self.diag_source = source
+            if msg.time_usec <= self.diag_stamp:
+                return
             self.last_kty, self.diag_stamp, self.diag = now, msg.time_usec, msg.data
         elif self.system and kind == "PARAM_VALUE" and msg.param_id in EXPECTED:
             if integer(msg) != EXPECTED[msg.param_id]:
@@ -212,9 +216,15 @@ class Link:
         if self.system and self.pending and now >= self.requested:
             self.codec.param_request_read_send(self.system, 1, next(iter(self.pending)).encode(), -1)
             self.requested = now + .1
+        # A fresh packet waiting in the port must not erase the preceding gap.
+        if self.last_kty:
+            self.check_diagnostic(now)
         if self.port.in_waiting:
             for msg in self.codec.parse_buffer(self.port.read(self.port.in_waiting)) or ():
                 self.receive(msg, now)
+        self.check_diagnostic(now)
+
+    def check_diagnostic(self, now):
         if self.confirmed:
             missing = not self.last_kty or now > self.last_kty + 4
             if missing != self.diag_missing:

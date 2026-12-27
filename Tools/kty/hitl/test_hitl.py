@@ -3,7 +3,8 @@ import os
 import select
 import struct
 import time
-from contextlib import ExitStack
+from contextlib import ExitStack, redirect_stdout
+from io import StringIO
 from unittest.mock import patch
 
 import bridge as b
@@ -129,9 +130,13 @@ def test():
             remote.param_value_send(name.encode(), raw, b.mav.MAV_PARAM_TYPE_INT32, 10, 0)
             tick(1.01)
 
+        remote.debug_float_array_send(1, b"KTY_HITL", 743, [0.]*22+[2.]+[0.]*35)
+        expect_error(lambda: tick(.98))  # explicit failure before heartbeat
         expect_error(lambda: heartbeat(0))
         expect_error(lambda: heartbeat(b.HIL | b.ARMED))
         heartbeat(b.HIL)
+        remote.debug_float_array_send(0, b"KTY_HITL", 743, [0.]*22+[2.]+[0.]*35)
+        expect_error(lambda: tick(1.005))  # zero time cannot hide a failure
         expect_error(lambda: param("SYS_HITL", 2))
         assert read()[0].param_id == "SYS_HITL"
         for key, value in b.EXPECTED.items():
@@ -191,11 +196,29 @@ def test():
         remote.debug_float_array_send(3, b"KTY_HITL", 743, [0.]*21+[1., 2.]+[0.]*35)
         tick(5.05)
         assert not link.diag_missing and link.diag is not None
+        remote.heartbeat_send(2, b.mav.MAV_AUTOPILOT_PX4, b.HIL, 0, 3)
+        tick(6.9)
+        remote.debug_float_array_send(4, b"KTY_HITL", 743, [0.]*21+[1., 2.]+[0.]*35)
+        warnings = StringIO()
+        with redirect_stdout(warnings):
+            tick(9.06)  # first late poll already contains the restored diagnostic
+        text = warnings.getvalue()
+        assert text.count("WARNING KTY_HITL") == 1 and text.index("WARNING") < text.index("restored")
+        assert not link.diag_missing and link.diag_stamp == 4
+        print("PASS explicit pre-heartbeat and zero-stamp errors; late poll warns before recovery")
         other = b.mav.MAVLink(peer, srcSystem=32, srcComponent=1)
         other.heartbeat_send(2, b.mav.MAV_AUTOPILOT_PX4, b.HIL, 0, 3)
-        expect_error(lambda: tick(5.06))
+        expect_error(lambda: tick(9.07))
         isolated = b.Link(port, out.append)
         isolated.tick(5.07)
+        remote.debug_float_array_send(5, b"KTY_HITL", 743, [0.]*21+[1., 2.]+[0.]*35)
+        assert select.select([port], [], [], 1)[0]
+        isolated.tick(5.071)
+        assert not isolated.confirmed and not isolated.system
+        other.heartbeat_send(2, b.mav.MAV_AUTOPILOT_PX4, b.HIL, 0, 3)
+        assert select.select([port], [], [], 1)[0]
+        expect_error(lambda: isolated.tick(5.072))  # cannot combine an early diagnostic with another FC
+        isolated = b.Link(port, out.append)
         other.hil_actuator_controls_send(1, [0.]*16, b.HIL | b.ARMED, 0)
         assert select.select([port], [], [], 1)[0]
         expect_error(lambda: isolated.tick(5.08))
