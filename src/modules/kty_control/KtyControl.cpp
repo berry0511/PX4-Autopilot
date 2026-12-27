@@ -185,7 +185,7 @@ private:
 			state.lift_time = _lift_time;
 		}
 
-		_flight_state.publish(state);
+		if (_flight_state.publish(state)) { _standby_stamp = 0; }
 	}
 
 	// PX4 owns arming, mode selection and motor authority. Never latch a
@@ -347,7 +347,7 @@ private:
 				kty_flight_state_s state{};
 				state.timestamp = now;
 				state.observer_sample = _configured && _native.readyAt(_ready_sample) ? _ready_sample : 0;
-				_flight_state.publish(state);
+				if (_flight_state.publish(state)) { _standby_stamp = state.observer_sample; }
 			}
 		} else {
 			_zero_errors.fetch_add(1);
@@ -470,7 +470,7 @@ private:
 				kty_flight_state_s state{};
 				state.timestamp = now;
 				state.observer_sample = sample;
-				_flight_state.publish(state);
+				if (_flight_state.publish(state)) { _standby_stamp = 0; }
 			}
 
 			return;
@@ -482,6 +482,9 @@ private:
 
 		auto candidate = _landing;
 		const bool idle = landingIdle(candidate, v, sample);
+		// Account for the complete envelope calculation in the final
+		// observation-age check. Landing idle zeros all axes below.
+		const float rp_scale = idle ? 1.f : _native.boundRollPitch(_trace);
 		now = hrt_absolute_time();
 
 		if (_driving && overdue(now)) {
@@ -544,7 +547,7 @@ private:
 			_ramp_sequence = false;
 		}
 
-		if (!_native.publish(_trace, now, sample)) {
+		if (!_native.publish(_trace, now, sample, rp_scale)) {
 			recordFailure(13, false);
 			stop(now);
 			return;
@@ -680,6 +683,15 @@ private:
 
 		if (!_configured || !_native.readyAt(_ready_sample)) { _ready_sample = 0; }
 
+		// Withdraw only our own published standby evidence. Do not wait
+		// for the next zero pair, and retry a failed withdrawal.
+		if (_standby_stamp && (!_configured || !_native.readyAt(_standby_stamp))) {
+			kty_flight_state_s revoked{};
+			revoked.timestamp = hrt_absolute_time();
+
+			if (_flight_state.publish(revoked)) { _standby_stamp = 0; }
+		}
+
 		// An arming-state callback can arrive without a new IMU sample.
 		// Never treat a duplicate wake as a missing control command.
 		if ((_running || _driving) && _armed.updated()) {
@@ -784,7 +796,7 @@ private:
 			memcpy(d.name, "KTY_HITL", 9);
 			// The host can verify the profile before it supplies any IMU
 			// measurements. This is not a standby observer receipt.
-			d.data[21] = _configured && _native.trimReady() ? 1.f : 0.f;
+			d.data[21] = _configured && (_arm_time || _native.trimReady()) ? 1.f : 0.f;
 			d.data[22] = 2.f; // virtual motor range protocol
 #else
 			memcpy(d.name, "KTY_ESO", 8);
@@ -1642,7 +1654,7 @@ private:
 	uint32_t _history_bins{}, _commit_expired{};
 	bool _driving{};
 	kty::ObserverClock _clock{};
-	uint64_t _ready_sample{};
+	uint64_t _ready_sample{}, _standby_stamp{};
 	uint64_t _last_step{}, _epoch{}, _attempt{};
 	bool _advanced{}, _hole_pending{}, _stall_reported{}, _resume_retried{};
 	uint32_t _holds{}, _missed{}, _aged{};

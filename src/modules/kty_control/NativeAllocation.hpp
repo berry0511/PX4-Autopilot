@@ -130,12 +130,18 @@ public:
 
 		_seen_geometry = true;
 
-		if (!g.valid || !g.timestamp || g.timestamp < _geometry_stamp || g.timestamp > hrt_absolute_time()) {
+		if (!g.timestamp || g.timestamp <= _geometry_stamp || g.timestamp > hrt_absolute_time()) {
 			_valid = false;
 			return false;
 		}
 
+		// A withdrawal also retires every older snapshot.
 		_geometry_stamp = g.timestamp;
+
+		if (!g.valid) {
+			_valid = false;
+			return false;
+		}
 
 		// A skipped publication can hide A -> B -> A. Even if the final
 		// values match, queued feedback cannot be attributed to A.
@@ -251,9 +257,9 @@ public:
 
 		for (int i = 0; i < count; ++i) {
 			const double lift = -double(mix(i, THRUST_Z));
-			const double d = double(mix(i, ROLL)) * roll + double(mix(i, PITCH)) * pitch;
-			const double lower = double(lo(i)) - trim(i);
-			const double upper = double(hi(i)) - trim(i);
+			const double d = double(mix(i, ROLL)) * double(roll) + double(mix(i, PITCH)) * double(pitch);
+			const double lower = double(lo(i)) - double(trim(i));
+			const double upper = double(hi(i)) - double(trim(i));
 
 			if (!(lower <= 0. && upper >= 0.) || !std::isfinite(d) || !std::isfinite(lift)) { return 0.f; }
 
@@ -282,15 +288,14 @@ public:
 		return static_cast<float>(scale);
 	}
 
-	void boundRollPitch(float &roll, float &pitch, double collective, double hover) const
+	float boundRollPitch(const QuadRateLoop::Command &trace) const
 	{
-		const float scale = rollPitchScale(_mix, numConfiguredActuators(), _actuator_trim, _actuator_min,
-						  _actuator_max, roll, pitch, collective, hover);
-		roll *= scale;
-		pitch *= scale;
+		return rollPitchScale(_mix, numConfiguredActuators(), _actuator_trim, _actuator_min, _actuator_max,
+				      static_cast<float>(trace.request(0) * rp), static_cast<float>(-trace.request(1) * rp),
+				      trace.throttle * .01, trace.hover);
 	}
 
-	bool publish(const QuadRateLoop::Command &trace, uint64_t now, uint64_t sample)
+	bool publish(const QuadRateLoop::Command &trace, uint64_t now, uint64_t sample, float rp_scale)
 	{
 		vehicle_torque_setpoint_s torque{};
 		vehicle_thrust_setpoint_s thrust{};
@@ -298,11 +303,10 @@ public:
 		torque.timestamp_sample = thrust.timestamp_sample = sample;
 		// FLU -> FRD. MAX uses percentage points over the 90-point active
 		// span; PX4's normalized X roll/pitch basis is 1/sqrt(2).
-		torque.xyz[0] = static_cast<float>(trace.request(0) * rp);
-		torque.xyz[1] = static_cast<float>(-trace.request(1) * rp);
+		torque.xyz[0] = static_cast<float>(trace.request(0) * rp) * rp_scale;
+		torque.xyz[1] = static_cast<float>(-trace.request(1) * rp) * rp_scale;
 		torque.xyz[2] = static_cast<float>(-trace.request(2) * yaw);
 		thrust.xyz[2] = static_cast<float>(-trace.throttle * .01);
-		boundRollPitch(torque.xyz[0], torque.xyz[1], trace.throttle * .01, trace.hover);
 
 		// The torque publication schedules the allocator.
 		if (!_thrust.publish(thrust) || !_torque.publish(torque)) { return false; }
