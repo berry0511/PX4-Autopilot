@@ -106,6 +106,7 @@ if [ $STORAGE_AVAILABLE = yes ]
 then
 	set LOGGER_ARGS ""
 	set LOGGER_BUF 64
+	. ${R}etc/init.d/rc.kty_logging
 	. ${R}etc/init.d/rc.logging
 fi
 param lock
