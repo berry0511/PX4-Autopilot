@@ -7,6 +7,7 @@
 #include "../flight_mode_manager/tasks/FlightTask/LandingSpeed.hpp"
 #include <uORB/topics/home_position.h>
 #include "LandingIdle.hpp"
+#include "LandingBounds.hpp"
 #include "PowerSchedule.hpp"
 #include "HorizontalDisturbance.hpp"
 #include "Oscillation.hpp"
@@ -654,30 +655,7 @@ private:
 		parameter_update_s update{};
 
 		if (_params.update(&update) || !_checked) {
-			// Reuse the existing PX4 parameters. Never install a partially
-			// updated or non-finite profile in flight.
-			float high{}, low{}, near_ground{}, speed{}, limit{}, crawl{};
-
-			if (param_get(param_find("MPC_LAND_ALT1"), &high) == PX4_OK
-			    && param_get(param_find("MPC_LAND_ALT2"), &low) == PX4_OK
-			    && param_get(param_find("MPC_LAND_ALT3"), &near_ground) == PX4_OK
-			    && param_get(param_find("MPC_LAND_SPEED"), &speed) == PX4_OK
-			    && param_get(param_find("MPC_Z_VEL_MAX_DN"), &limit) == PX4_OK
-			    && param_get(param_find("MPC_LAND_CRWL"), &crawl) == PX4_OK
-			    && high >= 0.f && high <= 122.f && low >= 0.f && low <= 122.f
-			    && near_ground >= 0.f && near_ground <= 122.f && limit >= .5f && limit <= 4.f
-			    && speed > 0.f && PX4_ISFINITE(speed) && crawl > 0.f && PX4_ISFINITE(crawl)) {
-				_land_high = math::max(high, low);
-				_land_low = low;
-				_land_near = near_ground;
-				_land_max = limit;
-				_land_speed = math::min(speed, limit);
-				_land_crawl = math::min(crawl, limit);
-
-			} else {
-				PX4_WARN("invalid PX4 landing parameters, retaining previous profile");
-			}
-
+			updateLandingLimits();
 			updateRouteLimits();
 
 			// Only the mixer inverse curve is live; report next-boot changes separately.
@@ -695,7 +673,7 @@ private:
 		}
 
 		// Layout changes follow the native allocator, not parameter delivery.
-		_configured = _native.refreshGeometry() && _land_max > 0.f && _cruise > 0.f;
+		_configured = _native.refreshGeometry() && _land_max > 0.f;
 
 		if (!_configured || !_native.readyAt(_ready_sample)) { _ready_sample = 0; }
 
@@ -1042,13 +1020,47 @@ private:
 		return process();
 	}
 
+	void updateLandingLimits()
+	{
+		// DESCEND depends on this pair even without an automatic landing
+		// profile. Keep the last coherent pair on a failed update.
+		float speed{}, limit{};
+
+		if (param_get(param_find("MPC_LAND_SPEED"), &speed) == PX4_OK
+		    && param_get(param_find("MPC_Z_VEL_MAX_DN"), &limit) == PX4_OK
+		    && PX4_ISFINITE(speed) && speed > 0.f && kty::bounds::valid_MPC_Z_VEL_MAX_DN(limit)) {
+			_land_max = limit;
+			_land_speed = math::min(speed, limit);
+
+		} else {
+			PX4_WARN("invalid descent speeds, retaining previous limits");
+		}
+
+		float high{}, low{}, near_ground{}, crawl{};
+
+		if (param_get(param_find("MPC_LAND_ALT1"), &high) == PX4_OK
+		    && param_get(param_find("MPC_LAND_ALT2"), &low) == PX4_OK
+		    && param_get(param_find("MPC_LAND_ALT3"), &near_ground) == PX4_OK
+		    && param_get(param_find("MPC_LAND_CRWL"), &crawl) == PX4_OK
+		    && kty::bounds::valid_MPC_LAND_ALT1(high) && kty::bounds::valid_MPC_LAND_ALT2(low)
+		    && kty::bounds::valid_MPC_LAND_ALT3(near_ground) && PX4_ISFINITE(crawl) && crawl > 0.f) {
+			_land_high = math::max(high, low);
+			_land_low = low;
+			_land_near = near_ground;
+			_land_crawl = crawl;
+
+		} else {
+			PX4_WARN("invalid landing profile, retaining previous heights and crawl speed");
+		}
+	}
+
 	void updateRouteLimits()
 	{
 		// Same limits as FlightTaskAuto::_updateTrajConstraints. Read on
 		// parameter notification, never on the high-rate waypoint path.
 		const auto read = [](const char *name) {
 			float x{};
-			return param_get(param_find(name), &x) == PX4_OK && PX4_ISFINITE(x) && x > 0.f ? x : 0.f;
+			return param_get(param_find(name), &x) == PX4_OK && PX4_ISFINITE(x) ? x : -1.f;
 		};
 		const float xy_err = read("MPC_XY_ERR_MAX");
 		const float z_err = read("MPC_Z_ERR_MAX");
@@ -1059,12 +1071,12 @@ private:
 		const float speed = read("MPC_XY_VEL_MAX");
 		const float cruise = read("MPC_XY_CRUISE");
 		const float up = math::min(read("MPC_Z_V_AUTO_UP"), read("MPC_Z_VEL_MAX_UP"));
-		const float down = math::min(read("MPC_Z_V_AUTO_DN"), _land_max);
+		const float down = read("MPC_Z_V_AUTO_DN");
 		const float accel_up = read("MPC_ACC_UP_MAX");
 		const float accel_down = read("MPC_ACC_DOWN_MAX");
 		const float radius = read("NAV_ACC_RAD");
 
-		if (!(xy_gain > 0.f && accel > 0.f && jerk > 0.f && speed > 0.f && cruise > 0.f && up > 0.f
+		if (!(xy_err >= 0.f && z_err >= 0.f && xy_gain > 0.f && accel > 0.f && jerk > 0.f && speed > 0.f && cruise > 0.f && up > 0.f
 		      && down > 0.f && accel_up > 0.f && accel_down > 0.f && radius > 0.f && z_radius > 0.f)) {
 			PX4_WARN("invalid auto limits, keeping previous values");
 			return;
@@ -1167,7 +1179,7 @@ private:
 		_route.setTargetAcceptanceRadius(PX4_ISFINITE(sp.acceptance_radius) && sp.acceptance_radius > 0.f ?
 					     sp.acceptance_radius : _radius);
 		_route.setMaxAccelerationZ(target(2) < l.z ? _accel_up : _accel_down);
-		_route.setMaxVelocityZ(target(2) < l.z ? _auto_up : _auto_down);
+		_route.setMaxVelocityZ(target(2) < l.z ? _auto_up : math::min(_auto_down, _land_max));
 
 		PositionSmoothing::PositionSmoothingSetpoints path{};
 		_route.generateSetpoints(position, target, {NAN, NAN, NAN}, float(kty::Timing::period_us) * 1.e-6f, false, path);
@@ -1442,13 +1454,15 @@ private:
 		if (_guidance == Guidance::Land || _guidance == Guidance::Descend || _guidance == Guidance::RouteLand) {
 			nav.down_speed = _land_speed;
 
-			if (v.nav_state == Status::NAVIGATION_STATE_AUTO_LAND || _guidance == Guidance::RouteLand) {
+			// Without a valid height profile retain the checked base descent
+			// speed. Never interpolate with uninitialized heights.
+			if (_land_crawl > 0.f && (v.nav_state == Status::NAVIGATION_STATE_AUTO_LAND || _guidance == Guidance::RouteLand)) {
 				home_position_s home{};
 				const bool valid_home = _home.copy(&home) && home.valid_alt && PX4_ISFINITE(home.z);
 				const float bottom = l.dist_bottom_valid && PX4_ISFINITE(l.dist_bottom) ? l.dist_bottom : NAN;
 				const float height = flight_task::distanceToGround(bottom, l.z, valid_home, home.z);
 				nav.down_speed = flight_task::landingSpeed(height, bottom, _land_high, _land_low,
-						 _land_near, _land_speed, _land_max, _land_crawl);
+						 _land_near, _land_speed, _land_max, math::min(_land_crawl, _land_max));
 			}
 		}
 

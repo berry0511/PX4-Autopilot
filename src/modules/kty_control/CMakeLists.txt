@@ -19,13 +19,24 @@ set_property(GLOBAL APPEND PROPERTY PX4_MODULE_CONFIG_FILES
 	${PX4_SOURCE_DIR}/src/modules/mc_pos_control/multicopter_stabilized_mode_params.yaml
 	${PX4_SOURCE_DIR}/src/modules/mc_pos_control/multicopter_takeoff_land_params.yaml)
 
+# Runtime parameter handles expose types/defaults, not the YAML min/max.
+set(landing_bounds ${CMAKE_CURRENT_BINARY_DIR}/LandingBounds.hpp)
+set(landing_metadata
+	${PX4_SOURCE_DIR}/src/modules/mc_pos_control/multicopter_takeoff_land_params.yaml
+	${PX4_SOURCE_DIR}/src/modules/mc_pos_control/multicopter_position_control_limits_params.yaml)
+add_custom_command(OUTPUT ${landing_bounds}
+	COMMAND ${PYTHON_EXECUTABLE} ${CMAKE_CURRENT_SOURCE_DIR}/landing_bounds.py ${landing_bounds} ${landing_metadata}
+	DEPENDS ${CMAKE_CURRENT_SOURCE_DIR}/landing_bounds.py ${landing_metadata}
+	VERBATIM)
+
 px4_add_module(
 	MODULE modules__kty_control
 	MAIN kty_control
-	SRCS KtyControl.cpp
+	SRCS KtyControl.cpp ${landing_bounds}
 	MODULE_CONFIG parameters.yaml
 	DEPENDS px4_work_queue motion_planning ControlAllocation VehicleActuatorEffectiveness ActuatorEffectiveness
 )
+target_include_directories(modules__kty_control PRIVATE ${CMAKE_CURRENT_BINARY_DIR})
 target_compile_definitions(modules__kty_control PRIVATE KTY_PX4_ALLOCATION)
 if(PX4_BOARD_LABEL STREQUAL "kty_sih")
 	if(NOT CONFIG_BOARD_ROMFSROOT STREQUAL "kty_common/sih")

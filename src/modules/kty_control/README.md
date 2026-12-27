@@ -31,6 +31,12 @@ MPC_Z_VEL_MAX_DN). Only a valid bottom distance enables crawl. Otherwise
 the shared function uses height above home or the local vertical origin.
 DESCEND with vertical feedback uses MPC_LAND_SPEED; without a vertical
 reference it targets a downward acceleration, not a guaranteed speed.
+Readiness requires a valid base descent speed and maximum. Automatic
+route limits and the height/crawl profile are updated independently;
+invalid updates preserve each last valid group. Before the first valid
+route, no path is generated. Without valid landing heights, LAND retains
+the checked base descent speed without height interpolation or crawl.
+The maximum and altitude bounds are generated from native parameter YAML.
 Failsafe modes and repeated takeoffs in one process are not qualified.
 
 Timing.hpp derives numerical steps, filters and control spacing from each build.
