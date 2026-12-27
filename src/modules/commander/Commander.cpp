@@ -2478,10 +2478,11 @@ bool Commander::ktyControlReady()
 	// Check both the observer behind the proven inactive request and
 	// the latest state (which may explicitly withdraw its readiness).
 	return !state.timestamp_sample && kty::currentControlState(state.observer_sample, state.timestamp, edge, now)
-	       && validKtyAllocation(proof, now) && !proof.timestamp_sample
+	       && validKtyAllocation(proof, now) && !proof.timestamp_sample && proof.at_rest
 	       && kty::currentControlState(proof.observer_sample, proof.request, edge, now)
 	       && !motors.timestamp_sample && motors.timestamp >= proof.timestamp && motors.timestamp <= now
-	       && kty::validMotorGroup(motors, proof.motor_count);
+	       && kty::validMotorGroup(motors, proof.motor_count) && kty::stationarySetpoint(motors, proof.motor_count)
+	       && kty::activeMotorLayout(proof.motor_count, proof.allocator, proof.revision);
 }
 
 void Commander::checkKtyMotorSafety()

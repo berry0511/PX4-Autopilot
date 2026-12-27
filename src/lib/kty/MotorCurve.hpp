@@ -2,6 +2,7 @@
 
 #if defined(CONFIG_MODULES_KTY_CONTROL)
 #include <px4_platform_common/atomic.h>
+#include <control_allocation/control_allocation/ControlAllocationPseudoInverse.hpp>
 #endif
 
 namespace kty
@@ -32,10 +33,38 @@ inline px4::atomic<int> &confirmedMotorCount()
 	return count;
 }
 
+// Recheck A before trusting the last complete group's size. In
+// particular the output task may run before KTY collects a changed
+// layout. Do not put the full matrix on an output driver's stack.
+inline bool activeMotorLayout(int count, uint64_t instance = 0, uint64_t revision = 0)
+{
+	static KtyAllocationSnapshot active{};
+	static px4::atomic_bool busy{};
+	bool expected = false;
+
+	if (!busy.compare_exchange(&expected, true)) { return false; }
+
+	const bool matches = KtyAllocationSnapshot::readAfter(0, active) && active.count == count
+			     && (!instance || (instance == active.instance && revision == active.revision));
+	busy.store(false);
+	return matches;
+}
+
+template<typename Motors>
+inline bool stationarySetpoint(const Motors &motors, int count)
+{
+	for (int i = 0; i < count; ++i) {
+		if (!(fabsf(motors.control[i]) <= 0.f)) { return false; }
+	}
+
+	return true;
+}
+
 template<typename Motors>
 inline bool validMotorGroup(const Motors &motors)
 {
-	return validMotorGroup(motors, confirmedMotorCount().load());
+	const int count = confirmedMotorCount().load();
+	return validMotorGroup(motors, count) && activeMotorLayout(count);
 }
 #endif
 }

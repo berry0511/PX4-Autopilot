@@ -154,55 +154,73 @@ private:
 		}
 	};
 
-	void beginRequest(uint64_t stamp, uint64_t sample, uint64_t observer)
+	// Keep the same number of candidate requests as the ESO window.
+	// A newer send may finish while the previous motor publish is in flight.
+	struct Ticket {
+		uint64_t owner{}, cycle{}, before{}, stamp{}, sample{}, observer{};
+		unsigned missed{}, torque{}, thrust{};
+	};
+
+	Ticket &beginRequest(uint64_t stamp, uint64_t sample, uint64_t observer)
 	{
-		_pending = 0;
+		auto &ticket = _pending[_cursor++ % 4];
+		ticket = {};
 		IO io{};
 
-		if (!IO::readAfter(0, 0, io) || !io.active) { return; }
+		if (IO::readAfter(0, 0, io) && io.active) {
+			ticket.owner = io.instance;
+			ticket.cycle = io.cycle;
+			ticket.missed = KtyAllocationSnapshot::missedWrites();
+			ticket.before = KtyAllocationSnapshot::readAfter(0, _snapshot) ? _snapshot.sequence : 0;
+			ticket.stamp = stamp;
+			ticket.sample = sample;
+			ticket.observer = observer;
+		}
 
-		_owner = io.instance;
-		_cycle = io.cycle;
-		_missed = KtyAllocationSnapshot::missedWrites();
-		_before = KtyAllocationSnapshot::readAfter(0, _snapshot) ? _snapshot.sequence : 0;
-		_pending = stamp;
-		_sample = sample;
-		_observer = observer;
+		return ticket;
 	}
 
 	void collect()
 	{
-		if (!_pending) { return; }
-
 		IO io{};
 
-		if (!IO::readAfter(0, 0, io) || !io.active || io.instance != _owner || io.cycle != _cycle + 1
-		    || !io.torque_read || !io.thrust_read || !io.thrust_advanced || !io.output_attempted
-		    || !io.generation_known || !io.api_success || !_torque.generation || !_thrust.generation
-		    || io.torque.generation != _torque.generation || io.thrust_input.generation != _thrust.generation
-		    || io.torque.timestamp != _pending || io.thrust_input.timestamp != _pending
-		    || io.torque.sample != _sample || io.thrust_input.sample != _sample || io.output.sample != _sample
-		    || _sample > _pending || io.output.timestamp < _pending || io.output.timestamp > hrt_absolute_time()) {
+		if (!IO::readAfter(0, _consumed, io) || !io.active || !io.torque_read || !io.thrust_read
+		    || !io.thrust_advanced || !io.output_attempted || !io.generation_known || !io.api_success
+		    || !io.torque.generation || !io.thrust_input.generation || io.output.timestamp > hrt_absolute_time()) {
 			return;
 		}
 
+		for (const auto &ticket : _pending) {
+			if (ticket.stamp && io.instance == ticket.owner && io.cycle > ticket.cycle
+			    && io.torque.generation == ticket.torque && io.thrust_input.generation == ticket.thrust
+			    && io.torque.timestamp == ticket.stamp && io.thrust_input.timestamp == ticket.stamp
+			    && io.torque.sample == ticket.sample && io.thrust_input.sample == ticket.sample
+			    && io.output.sample == ticket.sample && ticket.sample <= ticket.stamp
+			    && io.output.timestamp >= ticket.stamp) {
+				complete(io, ticket);
+				return;
+			}
+		}
+	}
+
+	void complete(const IO &io, const Ticket &ticket)
+	{
 		// A successful native torque update necessarily calls allocate().
 		// Exactly one record in this bracket, with no missed writer, identifies
 		// that calculation even though library and module IDs are unrelated.
 		actuator_motors_s motors{};
 
 		if (!_motors.copy(&motors) || _motors.get_last_generation() != io.output.generation
-		    || motors.timestamp != io.output.timestamp || motors.timestamp_sample != _sample
-		    || !KtyAllocationSnapshot::readAfter(_before, _snapshot) || _snapshot.sequence != _before + 1
-		    || KtyAllocationSnapshot::missedWrites() != _missed) {
+		    || motors.timestamp != io.output.timestamp || motors.timestamp_sample != ticket.sample
+		    || !KtyAllocationSnapshot::readAfter(ticket.before, _snapshot) || _snapshot.sequence != ticket.before + 1
+		    || KtyAllocationSnapshot::missedWrites() != ticket.missed) {
 			return;
 		}
 
-		const auto stamp = _pending;
-		_pending = 0;
+		_consumed = io.sequence;
 		const auto &g = _snapshot;
 
-		if (!_sample) {
+		if (!ticket.sample) {
 			for (float x : g.control) {
 				if (!(fabsf(x) <= 0.f)) { return; }
 			}
@@ -220,6 +238,7 @@ private:
 
 		if (!_valid || _library != g.instance || _revision != g.revision || _module != io.instance) {
 			_valid = false;
+			confirmedMotorCount().store(0);
 			_window.reset();
 			_applied = {};
 			_applied.missing = true;
@@ -240,9 +259,12 @@ private:
 		_completed = motors;
 		kty_allocation_receipt_s proof{};
 		proof.timestamp = motors.timestamp;
-		proof.timestamp_sample = _sample;
-		proof.request = stamp;
-		proof.observer_sample = _observer;
+		proof.timestamp_sample = ticket.sample;
+		proof.request = ticket.stamp;
+		proof.observer_sample = ticket.observer;
+		proof.allocator = g.instance;
+		proof.revision = g.revision;
+		proof.at_rest = !ticket.sample && stationarySetpoint(motors, g.count);
 		proof.motor_generation = io.output.generation;
 		proof.motor_count = static_cast<uint8_t>(g.count);
 		_receipt.publish(proof);
@@ -257,7 +279,7 @@ private:
 		_mix.setZero();
 
 		for (int i = 0; i < g.count; ++i) {
-			if (!(fabsf(g.minimum[i]) <= 0.f && fabsf(g.maximum[i] - 1.f) <= 0.f
+			if (!((fabsf(g.minimum[i]) <= 0.f || fabsf(g.minimum[i] + 1.f) <= 0.f) && fabsf(g.maximum[i] - 1.f) <= 0.f
 			      && fabsf(g.actuator_trim[i]) <= 0.f)) { return false; }
 
 			_actuator_min(i) = g.minimum[i];
@@ -532,11 +554,11 @@ public:
 		if (!matrix::Vector3f(torque.xyz).isAllFinite() || !std::isfinite(thrust.xyz[2])) { return false; }
 
 		// The torque publication schedules the allocator.
-		beginRequest(now, sample, 0);
-		if (!_thrust.send(thrust) || !_torque.send(torque)) {
-			_pending = 0;
-			return false;
-		}
+		auto &ticket = beginRequest(now, sample, 0);
+		if (!_thrust.send(thrust) || !_torque.send(torque)) { return false; }
+		ticket.thrust = _thrust.generation;
+		ticket.torque = _torque.generation;
+		_clear_due = true;
 
 		const uint64_t previous = _window.sent.empty() ? 0 : _window.sent[_window.sent.get_newest_index()].tick;
 		_window.sent.push({sample, trace.scale, trace.response, trace.allocation_time, now, previous, trace.environment});
@@ -550,16 +572,23 @@ public:
 		vehicle_thrust_setpoint_s thrust{};
 		vehicle_torque_setpoint_s torque{};
 		thrust.timestamp = torque.timestamp = now;
-		beginRequest(now, 0, observer);
+		auto &ticket = beginRequest(now, 0, observer);
 		const bool thrust_ok = _thrust.send(thrust);
 		const bool ok = _torque.send(torque) && thrust_ok;
-		if (!ok) { _pending = 0; }
+		if (ok) {
+			ticket.thrust = _thrust.generation;
+			ticket.torque = _torque.generation;
+			_clear_due = false;
+		}
+
 		return ok;
 	}
 
 	void clear(uint64_t now)
 	{
-		if (!_window.sent.empty()) { publishZero(now); }
+		// Model/curve invalidation may already have erased every fit.
+		// It must not erase the obligation to clear a published command.
+		if (_clear_due) { publishZero(now); }
 
 		_window.reset();
 		_applied = {};
@@ -740,8 +769,10 @@ private:
 	static constexpr double rp = 1.4142135623730951 / 90.;
 	static constexpr double yaw = .5 / 90.;
 	KtyAllocationSnapshot _snapshot{};
-	uint64_t _owner{}, _cycle{}, _before{}, _pending{}, _sample{}, _observer{};
-	uint32_t _missed{};
+	Ticket _pending[4]{};
+	unsigned _cursor{};
+	uint64_t _consumed{};
+	bool _clear_due{};
 	uint64_t _geometry_stamp{}, _library{}, _revision{}, _module{};
 	int32_t _airmode{-2};
 	actuator_motors_s _completed{};
