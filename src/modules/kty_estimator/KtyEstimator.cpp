@@ -22,6 +22,7 @@
 #include "NavigationCycle.hpp"
 #include <uORB/topics/vehicle_air_data.h>
 #include <uORB/topics/kty_imu.h>
+#include <uORB/topics/kty_flight_state.h>
 #include "ImuHandover.hpp"
 #if defined(CONFIG_ARCH_BOARD_MICOAIR_H743_V2) && !defined(KTY_SIM_IMU)
 # define KTY_DUAL_IMU
@@ -30,7 +31,6 @@
 #if defined(KTY_SITL_RECEIPTS)
 #include <uORB/topics/kty_estimator_receipt.h>
 #endif
-#include <uORB/topics/kty_flight_state.h>
 #include <cstdlib>
 #include <drivers/drv_sensor.h>
 #include <uORB/topics/sensor_gps.h>
@@ -147,39 +147,30 @@ public:
 			instance->checkBindings(true);
 
 			if (history) {
-				if (!instance->configurePvt()) {
+				// The simulation adapter owns its binding and geometry. Do not
+				// load, reinterpret or overwrite physical receiver parameters.
+#if defined(KTY_H743_SIH) || defined(KTY_H743_HITL)
+				instance->_simulated_gps = true;
+#elif defined(CONFIG_ARCH_BOARD_PX4_SITL)
+				instance->_simulated_gps = gazebo;
+#if defined(KTY_SITL_RECEIPTS)
+				if (vehicle) {
+					instance->_input_receipts.advertise();
+				}
+#endif
+#endif
+#if defined(CONFIG_ARCH_BOARD_PX4_SITL) || defined(KTY_H743_SIH) || defined(KTY_H743_HITL)
+				const bool physical = !instance->_simulated_gps;
+#else
+				constexpr bool physical = true;
+#endif
+				if (physical && !instance->configurePvt()) {
 					PX4_ERR("invalid N10 PVT binding or geometry");
 					delete instance;
 					return PX4_ERROR;
 				}
 
-#if defined(CONFIG_ARCH_BOARD_PX4_SITL) || defined(KTY_H743_SIH) || defined(KTY_H743_HITL)
-#if defined(KTY_H743_SIH) || defined(KTY_H743_HITL)
-				if (output) {
-#else
-				if (gazebo) {
-#endif
-					if (instance->_positions[0].device || instance->_arms[0].configured()) {
-						PX4_ERR("Simulation requires unbound receivers and zero standard lever arm");
-						delete instance;
-						return PX4_ERROR;
-					}
-
-					// Bind the actual simulated sensor_gps device on its first valid report.
-					instance->_simulated_gps = true;
-
-#if defined(KTY_SITL_RECEIPTS)
-					if (vehicle) {
-						instance->_input_receipts.advertise();
-					}
-#endif
-				}
-
-#endif
-				if (instance->_positions[0].device
-#if defined(CONFIG_ARCH_BOARD_PX4_SITL)
-				    || instance->_simulated_gps
-#endif
+				if (!physical || instance->_positions[0].device
 #if defined(CONFIG_ARCH_BOARD_MICOAIR_H743_V2)
 				    || output
 #endif
@@ -749,6 +740,23 @@ private:
 	kty::PvtInput _positions[2]{};
 	uORB::Subscription _pvt{ORB_ID(kty_gnss_pvt)};
 
+	uORB::Subscription _flight_state{ORB_ID(kty_flight_state)};
+
+	bool pvtAirborne(uint64_t now)
+	{
+		// Only post-allocation MAX evidence from this IMU epoch can relax
+		// accuracy retention. Missing or withdrawn evidence is not flight.
+		kty_flight_state_s state{};
+		const bool fresh = _output && _flight_state.copy(&state)
+				   && kty::PvtInput::freshFlight(state.timestamp_sample, state.timestamp, _epoch,
+						   _last.timestamp_sample, now);
+#if defined(CONFIG_ARCH_BOARD_PX4_SITL)
+		_flight_reports.fetch_add(fresh);
+		_air_reports.fetch_add(fresh && state.airborne);
+#endif
+		return fresh && state.airborne;
+	}
+
 	bool configurePvt()
 	{
 		auto &normal = _positions[0].device;
@@ -791,7 +799,6 @@ private:
 #endif
 
 #if defined(CONFIG_ARCH_BOARD_PX4_SITL)
-	uORB::Subscription _flight_state{ORB_ID(kty_flight_state)};
 	px4::atomic<unsigned> _flight_reports{0}, _air_reports{0};
 #endif
 	uORB::Subscription _sim_gps{ORB_ID(sensor_gps)};
@@ -802,7 +809,11 @@ private:
 
 	bool validSimStamp(const sensor_gps_s &g, uint64_t now) const
 	{
+#if defined(KTY_H743_HITL)
 		const uint64_t sample = g.timestamp_sample ? g.timestamp_sample : g.timestamp;
+#else
+		const uint64_t sample = g.timestamp_sample;
+#endif
 		return sample && sample >= _epoch && sample > _last_sim_sample && sample <= g.timestamp
 		       && g.timestamp <= now && now - sample <= 250000;
 	}
@@ -870,6 +881,10 @@ private:
 					slot = {};
 					slot.device = static_cast<int32_t>(g.device_id);
 					slot.epoch = g.timestamp;
+					// Recheck the site after qualification. Never reset the
+					// applied heading or bypass disarmed north alignment.
+					_site_checked = false;
+					_declination = _dip = _strength = NAN;
 					_position_tracks[0] = {};
 					_gate[0] = {};
 					_gate[0].resetImu(_epoch);
@@ -894,19 +909,10 @@ private:
 				p.h_acc_mm = lround(static_cast<double>(g.eph) * 1000.);
 				p.v_acc_mm = lround(static_cast<double>(g.epv) * 1000.);
 				_last_sim_sample = g.timestamp_sample ? g.timestamp_sample : g.timestamp;
-#if defined(CONFIG_ARCH_BOARD_PX4_SITL)
-				kty_flight_state_s state{};
-				const bool fresh = buffered() && _flight_state.copy(&state)
-						   && kty::PvtInput::freshFlight(state.timestamp_sample, state.timestamp, _epoch,
-								   _last.timestamp_sample, now);
-				_flight_reports.fetch_add(fresh);
-				_air_reports.fetch_add(fresh && state.airborne);
-#endif
-				// Match the standard receiver's conservative accuracy gate on all targets.
 				_accuracy[0][0] = g.eph;
 				_accuracy[0][1] = g.s_variance_m_s;
 				slot.delay = kty::PvtInput::simulationDelay(g.timestamp_sample, g.timestamp);
-				slot.observe(p, now, _epoch, false, false, g.timestamp_sample);
+				slot.observe(p, now, _epoch, false, pvtAirborne(now), g.timestamp_sample);
 			}
 		}
 
@@ -953,8 +959,8 @@ private:
 			const bool gap = _pvt.get_last_generation() != generation + 1u;
 			if (gap) { ++_z_log.pvt_gaps; }
 			const auto prior = slot.state.last;
-			// Single standard receiver; keep the existing ground accuracy limits.
-			slot.observe(packet, hrt_absolute_time(), _epoch, false, false);
+			const uint64_t now = hrt_absolute_time();
+			slot.observe(packet, now, _epoch, false, pvtAirborne(now));
 			if (slot.state.last != prior && slot.state.last == packet.timestamp) {
 				_accuracy[0][0] = static_cast<float>(packet.h_acc_mm) * .001f;
 				_accuracy[0][1] = static_cast<float>(packet.s_acc_mm_s) * .001f;
@@ -1012,6 +1018,10 @@ private:
 
 				continue;
 			}
+
+			// Preserve the receiver session during a short gap, but do
+			// not advance its velocity track using an expired observation.
+			if (!slot.fresh(hrt_absolute_time())) { continue; }
 
 			const auto velocity = arm.configured() ? arm.velocity : matrix::Vector3d{r.east, r.north, r.up};
 			track.step(sample, dt, _gain, slot.epoch, slot.state.last, r.xyz, slot.targetDelay(), velocity);
@@ -2013,7 +2023,7 @@ private:
 	{
 		const auto &slot = _positions[i];
 		const auto &arm = _arms[i];
-		if (_output && !slot.fresh(hrt_absolute_time())) {
+		if (!slot.fresh(hrt_absolute_time())) {
 			return false;
 		}
 		return slot.result.available && slot.state.last && (!arm.configured() || (arm.ready && arm.stamp == slot.state.last));
@@ -2151,7 +2161,8 @@ private:
 			for (int i = 0; i < 2; ++i) {
 				const auto &track = _position_tracks[i];
 
-				if (track.epoch && track.health.mature && track.health.covered) {
+				if (track.epoch && track.health.mature && track.health.covered && usablePvt(i)
+				    && track.epoch == _positions[i].epoch && track.stamp == _positions[i].state.last) {
 					round.offer(first_gps_slot + i, track.group, track.health.score);
 				}
 			}
