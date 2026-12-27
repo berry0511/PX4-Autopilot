@@ -45,7 +45,12 @@ int main()
 		case 6: current.vz = 328.f; break;
 		}
 
-		assert(!Output::prepareVehiclePosition(current, global));
+		assert(Output::prepareVehiclePosition(current, global) == (fault != 4));
+		if (fault == 0 || fault == 2 || fault == 5) {
+			assert(!current.v_xy_valid && current.v_z_valid && std::isnan(current.evh));
+		} else if (fault == 1 || fault == 3 || fault == 6) {
+			assert(current.v_xy_valid && !current.v_z_valid && std::isnan(current.evv));
+		}
 		assert(std::isfinite(current.heading));
 		assert(!current.v_xy_valid || !current.v_z_valid || !current.heading_good_for_control);
 		const float speeds[]{current.vx, current.vy, current.vz};
@@ -60,6 +65,14 @@ int main()
 		assert(Output::prepareVehiclePosition(current, global));
 		assert(current.vxy_reset_counter == 3 && fabsf(current.vx - 1.f) < 1.e-6f);
 	}
+
+	current = state;
+	current.vx = 327.67f;
+	current.vy = -327.68f;
+	assert(Output::prepareVehiclePosition(current, global));
+	assert(current.v_xy_valid && current.vx == 327.67f && current.vy == -327.68f);
+	assert(static_cast<int16_t>(current.vx * 100.f) == 32767);
+	assert(static_cast<int16_t>(current.vy * 100.f) == -32768);
 
 	global.lat_lon_valid = false;
 	assert(!Output::prepareVehiclePosition(current, global));

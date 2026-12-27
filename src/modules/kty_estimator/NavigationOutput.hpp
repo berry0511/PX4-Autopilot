@@ -206,7 +206,9 @@ struct NavigationOutput {
 	{
 		const auto representable = [](float speed) {
 			const float cms = speed * 100.f;
-			return cms >= -32768.f && cms <= 32767.f;
+			// Float-to-integer conversion truncates toward zero. In
+			// particular 327.67f * 100.f can be slightly above 32767.
+			return cms > -32769.f && cms < 32768.f;
 		};
 
 		if (!current.xy_valid) { current.x = current.y = NAN; }
@@ -214,11 +216,13 @@ struct NavigationOutput {
 
 		if (!current.v_xy_valid || !representable(current.vx) || !representable(current.vy)) {
 			current.v_xy_valid = false;
+			current.evh = NAN;
 			current.vx = current.vy = 0.f;
 		}
 
 		if (!current.v_z_valid || !representable(current.vz)) {
 			current.v_z_valid = false;
+			current.evv = NAN;
 			current.vz = 0.f;
 		}
 
@@ -228,7 +232,9 @@ struct NavigationOutput {
 			return false;
 		}
 
-		return global_pos.lat_lon_valid && global_pos.alt_valid && current.v_xy_valid && current.v_z_valid
+		// Velocity validity belongs to the local report. A bad velocity
+		// does not invalidate an independently referenced position.
+		return global_pos.lat_lon_valid && global_pos.alt_valid
 		       && std::isfinite(global_pos.lat) && std::isfinite(global_pos.lon) && std::isfinite(global_pos.alt);
 	}
 
@@ -417,7 +423,8 @@ struct NavigationOutput {
 		l.heading_good_for_control = vehicle_enabled && heading_aided;
 		l.dist_bottom = l.dist_bottom_var = NAN;
 		l.vxy_max = l.vz_max = l.hagl_min = l.hagl_max_z = l.hagl_max_xy = NAN;
-		if (!xy || !vxy) { l.eph = l.evh = g.eph = NAN; }
+		if (!xy) { l.eph = g.eph = NAN; }
+		if (!vxy) { l.evh = NAN; }
 		l.ref_timestamp = reference;
 		l.ref_lat = reference ? reference_lat_rad * (180. / M_PI) : double(NAN);
 		l.ref_lon = reference ? reference_lon_rad * (180. / M_PI) : double(NAN);
