@@ -2,7 +2,7 @@
 
 #include "QuadRateLoop.hpp"
 #include <parameters/param.h>
-#include <cfloat>
+#include <float.h>
 #include <lib/ringbuffer/TimestampedRingBuffer.hpp>
 #include <ControlAllocationPseudoInverse.hpp>
 #include <uORB/topics/kty_allocation_geometry.h>

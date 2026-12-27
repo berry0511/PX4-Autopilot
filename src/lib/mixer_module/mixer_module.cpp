@@ -545,7 +545,8 @@ MixingOutput::limitAndUpdateOutputs(float outputs[MAX_ACTUATORS], bool has_updat
 #if defined(CONFIG_MODULES_KTY_CONTROL)
 	// Flight latch only. Native test state may outlive a disarmed interval;
 	// it must never exempt an armed vehicle from the existing stop.
-	if (_armed.force_motor_stop && _armed.armed) {
+	// Termination can select non-stop failsafe values even after disarm.
+	if (_armed.force_motor_stop && (_armed.armed || _armed.termination)) {
 		for (int i = 0; i < _max_num_outputs; ++i) {
 			if (_function_assignment[i] >= OutputFunction::Motor1 && _function_assignment[i] <= OutputFunction::MotorMax) {
 				_current_output_value[i] = _disarmed_value[i];

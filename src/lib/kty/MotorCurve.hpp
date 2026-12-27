@@ -1,8 +1,7 @@
 #pragma once
 
 #if defined(CONFIG_MODULES_KTY_CONTROL)
-#include <parameters/param.h>
-#include <px4_platform_common/param.h>
+#include <uORB/topics/kty_allocation_geometry.h>
 #endif
 
 namespace kty
@@ -28,8 +27,11 @@ inline bool validMotorGroup(const Motors &motors, int count)
 template<typename Motors>
 inline bool validMotorGroup(const Motors &motors)
 {
-	int32_t count{};
-	return param_get(param_handle(px4::params::CA_ROTOR_COUNT), &count) == PX4_OK && validMotorGroup(motors, count);
+	// Only one 6 x 4 applied geometry is currently supported. Never
+	// substitute pending CA_ROTOR_COUNT writes for an applied layout.
+	// Variable layouts need a count correlated with the motor sample.
+	constexpr int count = sizeof(kty_allocation_geometry_s::effectiveness) / sizeof(float) / 6;
+	return validMotorGroup(motors, count);
 }
 #endif
 }

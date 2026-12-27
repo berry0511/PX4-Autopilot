@@ -2057,6 +2057,10 @@ void Commander::run()
 	_arm_on_boot_requested = _param_com_arm_on_boot.get();
 
 	arm_auth_init(&_mavlink_log_pub, &_vehicle_status.system_id);
+#if defined(CONFIG_MODULES_KTY_CONTROL)
+	// The native worker can end calibration after the publication below.
+	bool previous_calibration = _actuator_armed.in_esc_calibration_mode;
+#endif
 
 	while (!should_exit()) {
 
@@ -2217,10 +2221,12 @@ void Commander::run()
 		    || _actuator_armed.kill != actuator_armed_prev.kill
 		    || _actuator_armed.lockdown != actuator_armed_prev.lockdown
 		    || _actuator_armed.termination != actuator_armed_prev.termination
-		    || _actuator_armed.in_esc_calibration_mode != actuator_armed_prev.in_esc_calibration_mode
+		    || _actuator_armed.in_esc_calibration_mode != previous_calibration
 		    || _actuator_armed.force_motor_stop != actuator_armed_prev.force_motor_stop) {
 			_actuator_armed.authorization_timestamp = hrt_absolute_time();
 		}
+
+		previous_calibration = _actuator_armed.in_esc_calibration_mode;
 #endif
 		// Send parachute command upon termination
 		if (!actuator_armed_prev.termination && _actuator_armed.termination && isArmed()) {
