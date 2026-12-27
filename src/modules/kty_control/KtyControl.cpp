@@ -1671,7 +1671,7 @@ private:
 #if defined(KTY_SITL_RECEIPTS)
 			const bool descending = _guidance == Guidance::Land || _guidance == Guidance::RouteLand
 					       || _guidance == Guidance::Descend || _guidance == Guidance::InertialDescend
-					       || (_guidance == Guidance::Pilot && _mode == Modes::Mode::Stabilized && pilot.throttle < -.8);
+					       || (_mode == Modes::Mode::Stabilized && s.idle);
 			_landing_probe.capture(s, sample, descending, uint8_t(_guidance), uint8_t(_mode), _h.attitude.quat_reset_counter, _h.local);
 #endif
 			if (_guidance == Guidance::Pilot && entered >= _next_pilot_record) {

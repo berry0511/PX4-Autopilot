@@ -157,7 +157,7 @@ public:
 		const bool fresh = same && sample > _last && currentControlState(sample, _flight.timestamp, _arm, now);
 		if (!same || (!fresh && sample > _arm && (d.airborne || d.lift_confirmed || d.lift_time)
 			      && (!_first || sample < _first))) { _disputed = true; }
-		if (!_first && (d.landing_idle || (!d.airborne && (d.lift_confirmed || d.lift_time)))) { _disputed = true; }
+		if (sample > _last && !_first && (d.landing_idle || (!d.airborne && (d.lift_confirmed || d.lift_time)))) { _disputed = true; }
 		if (fresh && d.airborne && !_first && !_disputed) {
 			if (confirmedLift(now, _arm, 0, 0, _flight) && d.lift_time == sample) {
 				_first = sample;
