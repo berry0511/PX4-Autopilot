@@ -60,12 +60,16 @@ public:
 			return true;
 		}
 
-		if (expired(complete, now)) {
-			s.trip = {s.arm, s.edge, complete, now};
+		// A delayed frame may be older than the last complete group.
+		// Once opened, either deadline can be the first observed expiry.
+		const bool late_sample = sample > s.edge && expired(sample, now);
+
+		if (expired(complete, now) || late_sample) {
+			s.trip = {s.arm, s.edge, late_sample ? sample : complete, now};
 			return true;
 		}
 
-		return sample <= s.edge || sample > now || expired(sample, now);
+		return sample <= s.edge || sample > now;
 	}
 
 private:
