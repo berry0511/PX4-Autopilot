@@ -1,27 +1,35 @@
 #pragma once
 
+#if defined(CONFIG_MODULES_KTY_CONTROL)
+#include <parameters/param.h>
+#include <px4_platform_common/param.h>
+#endif
+
 namespace kty
 {
-// Both arming supervision and the output gate must recognize the
-// same single forward-only four-motor allocation, before curve mapping.
+// Check the configured rotor group, never infer its size from the finite values.
 template<typename Motors>
-inline bool validMotorGroup(const Motors &motors)
+inline bool validMotorGroup(const Motors &motors, int count)
 {
-	if (motors.reversible_flags || !motors.timestamp || motors.timestamp_sample > motors.timestamp) {
+	if (count <= 0 || count > Motors::NUM_CONTROLS || !motors.timestamp || motors.timestamp_sample > motors.timestamp) {
 		return false;
 	}
 
-	for (int i = 0; i < 4; ++i) {
-		if (!(motors.control[i] >= 0.f && motors.control[i] <= 1.f)) { return false; }
+	for (int i = 0; i < count; ++i) {
+		const float minimum = (motors.reversible_flags & (1u << i)) ? -1.f : 0.f;
+
+		if (!(motors.control[i] >= minimum && motors.control[i] <= 1.f)) { return false; }
 	}
 
 	return true;
 }
 
-// A non-negative reference nonlinearity requires f >= 1 - m.
-// In particular, a legacy linear inverse must use the full interval.
-constexpr bool validMotorCurve(float factor, float full)
+#if defined(CONFIG_MODULES_KTY_CONTROL)
+template<typename Motors>
+inline bool validMotorGroup(const Motors &motors)
 {
-	return full >= .6f && full <= 1.f && factor >= 0.f && factor <= 1.f && factor + full >= 1.f;
+	int32_t count{};
+	return param_get(param_handle(px4::params::CA_ROTOR_COUNT), &count) == PX4_OK && validMotorGroup(motors, count);
 }
+#endif
 }

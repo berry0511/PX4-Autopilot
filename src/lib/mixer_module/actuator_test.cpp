@@ -43,33 +43,13 @@ ActuatorTest::ActuatorTest(const OutputFunction function_assignments[MAX_ACTUATO
 	reset();
 }
 
-void ActuatorTest::update(int num_outputs, float thrust_curve, float motor_full, hrt_abstime motor_barrier, bool fault_stop)
+void ActuatorTest::update(int num_outputs, float thrust_curve)
 {
 	const hrt_abstime now = hrt_absolute_time();
 
 	actuator_test_s actuator_test;
 
 	while (_actuator_test_sub.update(&actuator_test)) {
-#if defined(CONFIG_MODULES_KTY_CONTROL)
-		if (actuator_test.action == actuator_test_s::ACTION_DO_CONTROL
-		    && (fault_stop != actuator_test.fault_ground_test
-			|| (fault_stop && (!actuator_test.timeout_ms || actuator_test.timeout_ms > 3000
-					   || actuator_test.function < actuator_test_s::FUNCTION_MOTOR1
-					   || actuator_test.function >= actuator_test_s::FUNCTION_MOTOR1 + actuator_test_s::MAX_NUM_MOTORS)))) {
-			continue;
-		}
-
-#else
-		(void)fault_stop;
-#endif
-		// A release is not a drive command. Do not discard it at an arm/kill edge.
-		if (actuator_test.action == actuator_test_s::ACTION_DO_CONTROL
-		    && actuator_test.function >= actuator_test_s::FUNCTION_MOTOR1
-		    && actuator_test.function < actuator_test_s::FUNCTION_MOTOR1 + actuator_test_s::MAX_NUM_MOTORS
-		    && actuator_test.timestamp <= motor_barrier) {
-			continue;
-		}
-
 		if (actuator_test.timestamp == 0 ||
 		    hrt_elapsed_time(&actuator_test.timestamp) > 100_ms) {
 			continue;
@@ -88,14 +68,6 @@ void ActuatorTest::update(int num_outputs, float thrust_curve, float motor_full,
 				_output_overridden[i] = in_test_mode;
 
 				if (in_test_mode) {
-#if defined(CONFIG_MODULES_KTY_CONTROL)
-					// A fault-test exception belongs to this output alone.
-					// A later test on another motor must not extend it.
-					if (fault_stop) {
-						_fault_deadline[i] = actuator_test.timestamp + actuator_test.timeout_ms * 1000;
-
-					} else
-#endif
 					if (actuator_test.timeout_ms > 0) {
 						_next_timeout = now + actuator_test.timeout_ms * 1000;
 					}
@@ -104,11 +76,11 @@ void ActuatorTest::update(int num_outputs, float thrust_curve, float motor_full,
 
 					// handle motors
 					if ((int)OutputFunction::Motor1 <= actuator_test.function && actuator_test.function <= (int)OutputFunction::MotorMax) {
-						actuator_motors_s motors{};
+						actuator_motors_s motors;
 						motors.reversible_flags = 0;
 						_actuator_motors_sub.copy(&motors);
 						int motor_idx = actuator_test.function - (int)OutputFunction::Motor1;
-						FunctionMotors::updateValues(motors.reversible_flags >> motor_idx, thrust_curve, &value, 1, motor_full);
+						FunctionMotors::updateValues(motors.reversible_flags >> motor_idx, thrust_curve, &value, 1);
 					}
 
 					// handle servos: add trim
@@ -136,13 +108,6 @@ void ActuatorTest::update(int num_outputs, float thrust_curve, float motor_full,
 		bool any_overridden = false;
 
 		for (int i = 0; i < num_outputs; ++i) {
-#if defined(CONFIG_MODULES_KTY_CONTROL)
-			if (fault_stop && now >= _fault_deadline[i]) {
-				_output_overridden[i] = false;
-				_current_outputs[i] = NAN;
-			}
-
-#endif
 			any_overridden |= _output_overridden[i];
 		}
 
@@ -172,9 +137,6 @@ void ActuatorTest::reset()
 	_next_timeout = 0;
 
 	for (int i = 0; i < MAX_ACTUATORS; ++i) {
-#if defined(CONFIG_MODULES_KTY_CONTROL)
-		_fault_deadline[i] = 0;
-#endif
 		_current_outputs[i] = NAN;
 		_output_overridden[i] = false;
 	}

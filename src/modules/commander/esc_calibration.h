@@ -44,10 +44,6 @@
 
 #include <uORB/topics/actuator_armed.h>
 
-#if defined(CONFIG_MODULES_KTY_CONTROL)
-bool kty_pwm_calibration_available(uint16_t expected);
-#endif
-
 int do_esc_calibration(orb_advert_t *mavlink_log_pub);
 
 bool check_battery_disconnected(orb_advert_t *mavlink_log_pub);

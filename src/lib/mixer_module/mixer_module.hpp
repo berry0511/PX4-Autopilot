@@ -164,9 +164,6 @@ public:
 	void setMaxTopicUpdateRate(unsigned max_topic_update_interval_us);
 
 	const actuator_armed_s &armed() const { return _armed; }
-#if defined(CONFIG_MODULES_KTY_CONTROL)
-	bool hasBackupSchedule() const { return _has_backup_schedule; }
-#endif
 	bool isActuatorTestRunning() const { return _actuator_test.inTestMode(); }
 
 	void setAllFailsafeValues(uint16_t value);
@@ -299,12 +296,6 @@ private:
 
 	uORB::SubscriptionCallbackWorkItem *_subscription_callback{nullptr}; ///< current scheduling callback
 
-
-#if defined(CONFIG_MODULES_KTY_CONTROL)
-	float _startup_thrust_factor{};
-	float _startup_motor_full{1.f};
-	bool _fixed_sim_outputs{};
-#endif
 
 	DEFINE_PARAMETERS(
 		(ParamInt<px4::params::MC_AIRMODE>) _param_mc_airmode,   ///< multicopter air-mode

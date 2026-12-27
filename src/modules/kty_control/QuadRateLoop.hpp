@@ -21,7 +21,7 @@ public:
 	// thrust slope. Scale the forward and inverse paths together.
 	struct Dynamics {
 		matrix::Vector3d gain{5.5, 5.5, 1.};
-		double tau{.07f}, idle{}, quadratic{}, inverse{}, full{1.};
+		double tau{.07f}, idle{}, quadratic{}, inverse{};
 		bool physical{};
 
 		// Internal differential units are positive on all axes (including yaw).
@@ -52,9 +52,9 @@ public:
 
 			const double b = 1. - inverse;
 			const double derivative = sqrt(b * b + 4. * inverse * collective);
-			const double drive = full * 2. * collective / (b + derivative);
+			const double drive = 2. * collective / (b + derivative);
 			const double motor = idle + (1. - idle) * drive;
-			return full * (1. - idle) * (1. - quadratic + 2. * quadratic * motor) / derivative;
+			return (1. - idle) * (1. - quadratic + 2. * quadratic * motor) / derivative;
 		}
 	};
 

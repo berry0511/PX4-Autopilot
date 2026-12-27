@@ -53,8 +53,7 @@ public:
 
 	FunctionMotors(const Context &context) :
 		_topic(&context.work_item, ORB_ID(actuator_motors)),
-		_thrust_factor(context.thrust_factor),
-		_motor_full(context.motor_full)
+		_thrust_factor(context.thrust_factor)
 	{
 		for (int i = 0; i < actuator_motors_s::NUM_CONTROLS; ++i) {
 			_data.control[i] = NAN;
@@ -75,7 +74,7 @@ public:
 			}
 
 #endif
-			updateValues(_data.reversible_flags, _thrust_factor, _data.control, actuator_motors_s::NUM_CONTROLS, _motor_full);
+			updateValues(_data.reversible_flags, _thrust_factor, _data.control, actuator_motors_s::NUM_CONTROLS);
 		}
 	}
 
@@ -95,7 +94,7 @@ public:
 
 	bool getLatestSampleTimestamp(hrt_abstime &t) const override { t = _data.timestamp_sample; return t != 0; }
 
-	static inline void updateValues(uint32_t reversible, float thrust_factor, float *values, int num_values, float motor_full = 1.f)
+	static inline void updateValues(uint32_t reversible, float thrust_factor, float *values, int num_values)
 	{
 		if (thrust_factor > FLT_EPSILON && thrust_factor <= 1.f) {
 			// thrust factor
@@ -124,37 +123,24 @@ public:
 		}
 
 		for (int i = 0; i < num_values; ++i) {
-#if defined(CONFIG_MODULES_KTY_CONTROL)
-			// Reject a mismatched allocator/test profile even on a partial restart.
-			if (reversible & (1u << i)) {
-				values[i] = NAN;
-				continue;
-			}
-#endif
 			if ((reversible & (1u << i)) == 0) {
 				if (values[i] < -FLT_EPSILON) {
 					values[i] = NAN;
 
 				} else {
 					// remap from [0, 1] to [-1, 1]
-					// Scale above idle exactly once, before the driver's endpoint map.
-					values[i] = values[i] * motor_full * 2.f - 1.f;
+					values[i] = values[i] * 2.f - 1.f;
 				}
 			}
 		}
 	}
 
-#if defined(CONFIG_MODULES_KTY_CONTROL)
-	bool reversible(OutputFunction) const override { return false; }
-#else
 	bool reversible(OutputFunction func) const override { return _data.reversible_flags & (1u << ((int)func - (int)OutputFunction::Motor1)); }
-#endif
 
 private:
 	uORB::SubscriptionCallbackWorkItem _topic;
 	actuator_motors_s _data{};
 	const float &_thrust_factor;
-	const float _motor_full;
 #if defined(CONFIG_MODULES_KTY_CONTROL)
 	hrt_abstime _complete{};
 #endif

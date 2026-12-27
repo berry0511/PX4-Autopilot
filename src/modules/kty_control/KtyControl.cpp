@@ -661,8 +661,7 @@ private:
 
 			updateRouteLimits();
 
-			// One physical profile per startup. Do not discard valid allocation
-			// reports just because the stored next-boot profile changed.
+			// Only the mixer inverse curve is live; report next-boot changes separately.
 			if (!_checked) {
 				if (!_native.physicalModel()) {
 					PX4_WARN("reference dynamics: no airframe inertia");
@@ -671,9 +670,9 @@ private:
 				}
 				_checked = true;
 				clear();
-			} else {
-				_pending_model = _native.changed();
 			}
+
+			_pending_model = _native.updateModelParameters();
 		}
 
 		// Layout changes follow the native allocator, not parameter delivery.

@@ -6,8 +6,29 @@
 
 int main()
 {
-	static_assert(kty::validMotorCurve(.24f, .95f) && kty::validMotorCurve(0.f, 1.f), "valid profiles");
-	static_assert(!kty::validMotorCurve(0.f, .95f), "incompatible legacy curve");
+	struct Group {
+		enum { NUM_CONTROLS = 12 };
+		unsigned timestamp{2}, timestamp_sample{1}, reversible_flags{};
+		float control[NUM_CONTROLS]{};
+	} motors;
+
+	for (int count = 1; count <= Group::NUM_CONTROLS; ++count) {
+		assert(kty::validMotorGroup(motors, count));
+		motors.control[count - 1] = NAN;
+		assert(!kty::validMotorGroup(motors, count));
+
+		if (count > 1) { assert(kty::validMotorGroup(motors, count - 1)); }
+
+		motors.control[count - 1] = 0.f;
+	}
+
+	assert(!kty::validMotorGroup(motors, 0) && !kty::validMotorGroup(motors, 13));
+	motors.control[1] = -1.f;
+	assert(!kty::validMotorGroup(motors, 2));
+	motors.reversible_flags = 2;
+	assert(kty::validMotorGroup(motors, 2));
+	motors.control[1] = -1.01f;
+	assert(!kty::validMotorGroup(motors, 2));
 	kty::PowerSchedule p{};
 	auto tick = [&](uint64_t t, float v, bool armed, unsigned id, float ref, float temp) {
 		p.battery(t, t, id, armed, v);

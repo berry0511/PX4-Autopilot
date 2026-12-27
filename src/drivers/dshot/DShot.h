@@ -239,9 +239,6 @@ private:
 	};
 
 	DShotCommand _current_command{};
-#if defined(CONFIG_MODULES_KTY_CONTROL)
-	hrt_abstime _last_authorization{};
-#endif
 
 	// DShot Programming Mode
 	enum class ProgrammingState {

@@ -57,8 +57,7 @@ public:
 
 	void reset();
 
-	void update(int num_outputs, float thrust_curve, float motor_full = 1.f, hrt_abstime motor_barrier = 0,
-		    bool fault_stop = false);
+	void update(int num_outputs, float thrust_curve);
 
 	void overrideValues(float outputs[MAX_ACTUATORS], int num_outputs);
 
@@ -71,9 +70,6 @@ private:
 	uORB::Subscription _actuator_servos_trim_sub{ORB_ID(actuator_servos_trim)};
 	bool _in_test_mode{false};
 	hrt_abstime _next_timeout{0};
-#if defined(CONFIG_MODULES_KTY_CONTROL)
-	hrt_abstime _fault_deadline[MAX_ACTUATORS]{};
-#endif
 
 	float _current_outputs[MAX_ACTUATORS];
 	bool _output_overridden[MAX_ACTUATORS];

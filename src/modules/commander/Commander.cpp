@@ -1570,22 +1570,6 @@ Commander::handle_command(const vehicle_command_s &cmd)
 
 				} else if ((int)(cmd.param7) == 1) {
 					/* do esc calibration */
-#if defined(CONFIG_MODULES_KTY_CONTROL)
-					const hrt_abstime now = hrt_absolute_time();
-
-					if (!kty_pwm_calibration_available(0)) {
-						answer_command(cmd, vehicle_command_ack_s::VEHICLE_CMD_RESULT_UNSUPPORTED);
-						return true;
-					}
-
-					if (_kty_stop_arm || _actuator_armed.kill || _actuator_armed.termination || _actuator_armed.lockdown
-					    || cmd.timestamp <= _actuator_armed.authorization_timestamp || cmd.timestamp > now
-					    || now - cmd.timestamp > 100_ms || (_safety.isButtonAvailable() && !_safety.isSafetyOff())) {
-						answer_command(cmd, vehicle_command_ack_s::VEHICLE_CMD_RESULT_DENIED);
-						return true;
-					}
-
-#endif
 					if (check_battery_disconnected(&_mavlink_log_pub)) {
 						answer_command(cmd, vehicle_command_ack_s::VEHICLE_CMD_RESULT_ACCEPTED);
 
@@ -1866,13 +1850,6 @@ void Commander::handleCommandsFromModeExecutors()
 
 unsigned Commander::handleCommandActuatorTest(const vehicle_command_s &cmd)
 {
-#if defined(CONFIG_MODULES_KTY_CONTROL)
-	if (_actuator_armed.kill || _actuator_armed.lockdown || _actuator_armed.termination
-	    || _actuator_armed.in_esc_calibration_mode || (_actuator_armed.force_motor_stop && !_kty_ground_test)) {
-		return vehicle_command_ack_s::VEHICLE_CMD_RESULT_DENIED;
-	}
-
-#endif
 	if (isArmed() || (_safety.isButtonAvailable() && !_safety.isSafetyOff())) {
 		return vehicle_command_ack_s::VEHICLE_CMD_RESULT_DENIED;
 	}
@@ -1918,20 +1895,6 @@ unsigned Commander::handleCommandActuatorTest(const vehicle_command_s &cmd)
 		actuator_test.timeout_ms = 3000;
 	}
 
-#if defined(CONFIG_MODULES_KTY_CONTROL)
-	if (actuator_test.action == actuator_test_s::ACTION_DO_CONTROL
-	    && actuator_test.function >= actuator_test_s::FUNCTION_MOTOR1
-	    && actuator_test.function < actuator_test_s::FUNCTION_MOTOR1 + actuator_test_s::MAX_NUM_MOTORS) {
-		if (cmd.timestamp <= _actuator_armed.authorization_timestamp || cmd.timestamp > actuator_test.timestamp
-		    || actuator_test.timestamp - cmd.timestamp > 100_ms) {
-			return vehicle_command_ack_s::VEHICLE_CMD_RESULT_TEMPORARILY_REJECTED;
-		}
-
-		actuator_test.timestamp = cmd.timestamp;
-		actuator_test.fault_ground_test = _actuator_armed.force_motor_stop && _kty_ground_test;
-	}
-
-#endif
 	_actuator_test_pub.publish(actuator_test);
 	return vehicle_command_ack_s::VEHICLE_CMD_RESULT_ACCEPTED;
 }
@@ -2245,16 +2208,6 @@ void Commander::run()
 		// _actuator_armed.in_esc_calibration_mode // VEHICLE_CMD_PREFLIGHT_CALIBRATION
 
 #if defined(CONFIG_MODULES_KTY_CONTROL)
-		// Finish or revoke calibration before publishing this snapshot. A
-		// disallowed interval ends the session, even after kill is released.
-		checkWorkerThread();
-
-		if (_actuator_armed.kill || _actuator_armed.lockdown || _actuator_armed.termination
-		    || _kty_stop_arm || (_safety.isButtonAvailable() && !_safety.isSafetyOff())) {
-			_actuator_armed.in_esc_calibration_mode = false;
-		}
-
-		const bool previous_ground_test = _kty_ground_test;
 		checkKtyMotorSafety();
 
 		// Keep the most recent edge in the same snapshot even when an output
@@ -2265,7 +2218,6 @@ void Commander::run()
 		    || _actuator_armed.lockdown != actuator_armed_prev.lockdown
 		    || _actuator_armed.termination != actuator_armed_prev.termination
 		    || _actuator_armed.in_esc_calibration_mode != actuator_armed_prev.in_esc_calibration_mode
-		    || previous_ground_test != _kty_ground_test
 		    || _actuator_armed.force_motor_stop != actuator_armed_prev.force_motor_stop) {
 			_actuator_armed.authorization_timestamp = hrt_absolute_time();
 		}
@@ -2307,9 +2259,7 @@ void Commander::run()
 			_failure_detector.publishStatus(_health_and_arming_checks.getEscArmStatus(), _health_and_arming_checks.getMotorFailureMask());
 		}
 
-#if !defined(CONFIG_MODULES_KTY_CONTROL)
 		checkWorkerThread();
-#endif
 		updateTunes();
 		control_status_leds(_status_changed, _battery_warning);
 
@@ -2540,7 +2490,7 @@ bool Commander::ktyAttitudeReady(vehicle_attitude_s &attitude)
 	       && fabsf(matrix::Quatf{attitude.q}.norm() - 1.f) <= 1.e-5f;
 }
 
-// NativeAllocation supports a single, forward-only four-rotor group.
+// Match the configured group used by the motor output provider.
 // A missing motor or an invalid output cannot refresh the whole group.
 static bool validKtyMotors(const actuator_motors_s &motors)
 {
@@ -2684,78 +2634,6 @@ void Commander::checkKtyMotorSafety()
 		}
 	}
 
-	// Retain the flight latch across disarm. Only fresh, stationary ground
-	// maintenance can use the normal test path. Disarm alone makes PX4's
-	// landed flag true, so require a new at-rest report and live inertial data.
-	bool ground_test = false;
-
-	if (_kty_stop_arm && !arm && _last_disarmed_timestamp && !_actuator_armed.kill
-	    && !_actuator_armed.lockdown && !_actuator_armed.termination && !_actuator_armed.in_esc_calibration_mode
-	    && (!_safety.isButtonAvailable() || _safety.isSafetyOff())) {
-		const auto &land = _vehicle_land_detected;
-		sensor_combined_s imu{};
-		const bool received = _kty_ground_imu.copy(&imu);
-		const hrt_abstime now = hrt_absolute_time();
-		ground_test = land.timestamp > _last_disarmed_timestamp && land.timestamp <= now
-			      && now - land.timestamp <= 1250_ms && land.landed && land.at_rest && !land.freefall
-			      && !land.rotational_movement && !land.horizontal_movement
-			      && received && imu.timestamp > _last_disarmed_timestamp && imu.timestamp <= now
-			      && now - imu.timestamp <= 100_ms && !imu.accelerometer_clipping && !imu.gyro_clipping
-			      && imu.accelerometer_timestamp_relative != sensor_combined_s::RELATIVE_TIMESTAMP_INVALID
-			      && imu.accelerometer_timestamp_relative >= -100000
-			      && int64_t(imu.timestamp) + imu.accelerometer_timestamp_relative > int64_t(_last_disarmed_timestamp)
-			      && int64_t(imu.timestamp) + imu.accelerometer_timestamp_relative <= int64_t(now)
-			      && int64_t(imu.timestamp) + imu.accelerometer_timestamp_relative >= int64_t(now) - 100000
-			      && fabsf(matrix::Vector3f{imu.accelerometer_m_s2}.norm() - CONSTANTS_ONE_G) < 0.5f
-			      && matrix::Vector3f{imu.gyro_rad}.norm() < 0.15f;
-
-		// Native at_rest alone can age true after its IMU source stops.
-		// Match the selected sensor and require a continuous quiet interval.
-		sensor_selection_s selection{};
-		bool quiet = false;
-
-		if (ground_test && _kty_selection.copy(&selection) && selection.gyro_device_id && selection.accel_device_id) {
-			for (auto &sub : _kty_imu_status) {
-				vehicle_imu_status_s status{};
-
-				if (sub.copy(&status) && status.gyro_device_id == selection.gyro_device_id
-				    && status.accel_device_id == selection.accel_device_id && status.timestamp > _last_disarmed_timestamp
-				    && status.timestamp <= now && now - status.timestamp <= 250_ms
-				    && status.gyro_vibration_metric <= 0.02f && status.accel_vibration_metric <= 1.2f) {
-					quiet = true;
-					break;
-				}
-			}
-		}
-
-		// Without a current velocity solution, vibration and gravity alone
-		// cannot distinguish steady translation from a stationary bench.
-		vehicle_local_position_s local{};
-		sensor_gps_s gps{};
-		const bool local_motion = _kty_position.copy(&local) && local.timestamp_sample > _last_disarmed_timestamp
-					  && local.timestamp_sample <= now && now - local.timestamp_sample <= 100_ms;
-		const bool gps_motion = _kty_gps.copy(&gps) && gps.timestamp > _last_disarmed_timestamp
-					&& gps.timestamp <= now && now - gps.timestamp <= 250_ms && gps.fix_type >= 3 && gps.vel_ned_valid;
-		const bool local_xy = local_motion && local.v_xy_valid;
-		const bool local_z = local_motion && local.v_z_valid;
-		ground_test = quiet && ((local_xy && local_z) || gps_motion)
-			      && (!local_xy || hypotf(local.vx, local.vy) < 0.3f)
-			      && (!local_z || fabsf(local.vz) < 0.12f)
-			      && (!gps_motion || (hypotf(gps.vel_n_m_s, gps.vel_e_m_s) < 0.3f && fabsf(gps.vel_d_m_s) < 0.3f));
-	}
-
-	if (!ground_test) {
-		_kty_quiet_since = 0;
-
-	} else if (!_kty_quiet_since) {
-		_kty_quiet_since = hrt_absolute_time();
-		ground_test = false;
-
-	} else {
-		ground_test = hrt_elapsed_time(&_kty_quiet_since) >= 1_s;
-	}
-
-	_kty_ground_test = ground_test;
 	_actuator_armed.force_motor_stop = _kty_stop_arm != 0;
 }
 #endif

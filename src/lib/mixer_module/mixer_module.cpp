@@ -34,9 +34,6 @@
 #include "mixer_module.hpp"
 
 #include <uORB/Publication.hpp>
-#if defined(CONFIG_MODULES_KTY_CONTROL)
-#include <lib/kty/MotorCurve.hpp>
-#endif
 #include <px4_platform_common/log.h>
 
 using namespace time_literals;
@@ -98,16 +95,6 @@ MixingOutput::MixingOutput(const char *param_prefix, uint8_t max_num_outputs, Ou
 	}
 
 	updateParams();
-#if defined(CONFIG_MODULES_KTY_CONTROL)
-	// Same airframe lifetime as CA geometry and the KTY motor model.
-	_startup_thrust_factor = _param_thr_mdl_fac.get();
-	if (param_get(param_find("KTY_MOT_FULL"), &_startup_motor_full) != PX4_OK
-	    || !kty::validMotorCurve(_startup_thrust_factor, _startup_motor_full)) {
-		PX4_ERR("invalid motor curve");
-		_startup_motor_full = NAN;
-	}
-	_fixed_sim_outputs = !strcmp(_param_prefix, "SIM_GZ_EC") || !strcmp(_param_prefix, "HIL_ACT");
-#endif
 
 	_outputs_pub.advertise();
 }
@@ -166,11 +153,6 @@ void MixingOutput::printStatus() const
 void MixingOutput::updateParams()
 {
 	ModuleParams::updateParams();
-#if defined(CONFIG_MODULES_KTY_CONTROL)
-	// Dedicated virtual motor endpoints are defined by the startup
-	// profile. Do not remap or reverse them on unrelated param updates.
-	if (_fixed_sim_outputs) { return; }
-#endif
 
 	bool function_changed = false;
 
@@ -285,11 +267,7 @@ bool MixingOutput::updateSubscriptions(bool allow_wq_switch)
 
 	cleanupFunctions();
 
-#if defined(CONFIG_MODULES_KTY_CONTROL)
-	const FunctionProviderBase::Context context{_interface, _startup_thrust_factor, _startup_motor_full};
-#else
 	const FunctionProviderBase::Context context{_interface, _param_thr_mdl_fac.reference()};
-#endif
 	int provider_indexes[MAX_ACTUATORS] {};
 	int next_provider = 0;
 	int subscription_callback_provider_index = INT_MAX;
@@ -443,22 +421,7 @@ void MixingOutput::unregister()
 bool MixingOutput::update()
 {
 	// check arming state
-#if defined(CONFIG_MODULES_KTY_CONTROL)
-	const hrt_abstime previous_authorization = _armed.authorization_timestamp;
-#endif
 	if (_armed_sub.update(&_armed)) {
-#if defined(CONFIG_MODULES_KTY_CONTROL)
-		// A PWM calibration publishes motor tests too. Drivers without
-		// calibration support (especially DShot) must not consume them.
-		if (_armed.in_esc_calibration_mode && !_support_esc_calibration) {
-			_armed.force_motor_stop = true;
-		}
-
-		if (previous_authorization != _armed.authorization_timestamp) {
-			_actuator_test.reset();
-		}
-
-#endif
 		_armed.in_esc_calibration_mode &= _support_esc_calibration;
 
 		if (_ignore_lockdown) {
@@ -471,7 +434,7 @@ bool MixingOutput::update()
 	}
 
 	// only used for sitl with lockstep
-	bool has_updates = _armed.kill || _armed.force_motor_stop || (_subscription_callback && _subscription_callback->updated());
+	bool has_updates = _subscription_callback && _subscription_callback->updated();
 
 	// update topics
 	for (int i = 0; i < MAX_ACTUATORS && _function_allocated[i]; ++i) {
@@ -479,27 +442,11 @@ bool MixingOutput::update()
 	}
 
 	if (_has_backup_schedule) {
-#if defined(CONFIG_MODULES_KTY_CONTROL)
-		// Keep allocator callbacks as the only normal trigger. Bound the wait
-		// for a stop if control or allocation falls silent while armed.
-		_interface.ScheduleDelayed(_armed.armed ? 6_ms : 50_ms);
-#else
 		_interface.ScheduleDelayed(50_ms);
-#endif
 	}
 
 	// check for actuator test
-#if defined(CONFIG_MODULES_KTY_CONTROL)
-	_actuator_test.update(_max_num_outputs, _startup_thrust_factor, _startup_motor_full, _armed.authorization_timestamp,
-			      _armed.force_motor_stop);
-
-	if (!_armed.timestamp || _armed.kill || _armed.armed || _armed.lockdown || _armed.termination) {
-		_actuator_test.reset();
-	}
-
-#else
 	_actuator_test.update(_max_num_outputs, _param_thr_mdl_fac.get());
-#endif
 
 	// get output values
 	float outputs[MAX_ACTUATORS];
@@ -595,19 +542,17 @@ MixingOutput::limitAndUpdateOutputs(float outputs[MAX_ACTUATORS], bool has_updat
 		}
 	}
 
-	// Final motor-only interlock: even a retained allocator sample or a configured
-	// termination value must not drive a motor. Preserve non-motor failsafe outputs.
 #if defined(CONFIG_MODULES_KTY_CONTROL)
-	if (_armed.force_motor_stop && !_actuator_test.inTestMode()) {
-#else
-	if (_armed.force_motor_stop) {
-#endif
+	// Flight latch only. Native test state may outlive a disarmed interval;
+	// it must never exempt an armed vehicle from the existing stop.
+	if (_armed.force_motor_stop && _armed.armed) {
 		for (int i = 0; i < _max_num_outputs; ++i) {
 			if (_function_assignment[i] >= OutputFunction::Motor1 && _function_assignment[i] <= OutputFunction::MotorMax) {
 				_current_output_value[i] = _disarmed_value[i];
 			}
 		}
 	}
+#endif
 
 	/* now return the outputs to the driver */
 	if (_interface.updateOutputs(_current_output_value, _max_num_outputs, has_updates)) {
@@ -625,14 +570,7 @@ float MixingOutput::output_limit_calc_single(int i, float value) const
 		return _disarmed_value[i];
 	}
 
-#if defined(CONFIG_MODULES_KTY_CONTROL)
-	// KTY motor profiles are forward-only even if the persisted reverse
-	// mask changes after boot. Preserve reversal for non-motor channels.
-	const bool motor = _function_assignment[i] >= OutputFunction::Motor1 && _function_assignment[i] <= OutputFunction::MotorMax;
-	if (!motor && (_reverse_output_mask & (1 << i))) {
-#else
 	if (_reverse_output_mask & (1 << i)) {
-#endif
 		value = -1.f * value;
 	}
 

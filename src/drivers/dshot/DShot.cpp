@@ -118,14 +118,6 @@ void DShot::Run()
 
 	// check at end of cycle (updateSubscriptions() can potentially change to a different WorkQueue thread)
 	_mixing_output.updateSubscriptions(true);
-#if defined(CONFIG_MODULES_KTY_CONTROL)
-	// An asynchronous first trigger can collide with an unfinished bidirectional
-	// transfer. Repeat STOP independently of incoming allocation callbacks.
-	// Never replace the periodic fallback timer when callback registration failed.
-	if ((_mixing_output.armed().kill || _mixing_output.armed().force_motor_stop) && _mixing_output.hasBackupSchedule()) {
-		ScheduleDelayed(2000);
-	}
-#endif
 
 	perf_end(_cycle_perf);
 }
@@ -154,26 +146,7 @@ bool DShot::updateOutputs(float *outputs, unsigned num_outputs, unsigned num_con
 
 	_armed_prev = armed;
 
-#if defined(CONFIG_MODULES_KTY_CONTROL)
-	// A pending command (including a queued save or partial EEPROM write)
-	// belongs to the authorization observed when it was selected.
-	const auto &state = _mixing_output.armed();
-	const bool edge = _last_authorization != state.authorization_timestamp;
-	_last_authorization = state.authorization_timestamp;
-
-	if (edge || !state.timestamp || state.armed || state.kill || state.force_motor_stop || state.lockdown || state.termination
-	    || state.in_esc_calibration_mode) {
-#else
-	if (_mixing_output.armed().kill || _mixing_output.armed().force_motor_stop) {
-#endif
-		// Do not defer an interrupted command or write across a stop.
-		_current_command.clear();
-		_dshot_programming_active = false;
-		_programming_state = ProgrammingState::Idle;
-		_settings_written_mask[0] = _settings_written_mask[1] = 0;
-		update_motor_outputs(hw_outputs, num_outputs);
-
-	} else if (!armed) {
+	if (!armed) {
 		// Select next command to send (if any)
 		if (_telemetry.telemetryResponseFinished() &&
 		    _current_command.finished() && _telemetry.commandResponseFinished()) {
@@ -213,13 +186,6 @@ void DShot::select_next_command()
 				PX4_ERR("esc_eeprom_write lost, generation %u -> %u", last_generation, current_generation);
 			}
 
-#if defined(CONFIG_MODULES_KTY_CONTROL)
-			if (_esc_eeprom_write.timestamp <= _mixing_output.armed().authorization_timestamp
-			    || _esc_eeprom_write.timestamp > hrt_absolute_time()) {
-				return;
-			}
-
-#endif
 			if (_esc_eeprom_write.index != 255 && _esc_eeprom_write.index >= DSHOT_MAX_MOTORS) {
 				PX4_ERR("esc_eeprom_write: invalid index %u", _esc_eeprom_write.index);
 
@@ -915,30 +881,7 @@ void DShot::handle_configure_actuator(const vehicle_command_s &command)
 	command_ack.result = vehicle_command_ack_s::VEHICLE_CMD_RESULT_UNSUPPORTED;
 
 	if ((motor_index >= 0) && (motor_index < DSHOT_MAX_MOTORS)) {
-#if defined(CONFIG_MODULES_KTY_CONTROL)
-		const auto &state = _mixing_output.armed();
-
-		if (!state.timestamp || state.armed || state.kill || state.force_motor_stop || state.lockdown || state.termination
-		    || state.in_esc_calibration_mode || command.timestamp <= state.authorization_timestamp
-		    || command.timestamp > hrt_absolute_time()) {
-			command_ack.result = vehicle_command_ack_s::VEHICLE_CMD_RESULT_TEMPORARILY_REJECTED;
-			command_ack.timestamp = hrt_absolute_time();
-			_command_ack_pub.publish(command_ack);
-			return;
-		}
-
-#endif
 		int type = lroundf(command.param1);
-#if defined(CONFIG_MODULES_KTY_CONTROL)
-		// Single-direction thrust only. Reject before scheduling any command,
-		// including SAVE_SETTINGS, but allow an explicit return to normal mode.
-		if (type == vehicle_command_s::ACTUATOR_CONFIGURATION_3D_MODE_ON) {
-			command_ack.timestamp = hrt_absolute_time();
-			_command_ack_pub.publish(command_ack);
-			return;
-		}
-
-#endif
 		PX4_DEBUG("motor_index: %i type: %i", motor_index, type);
 		_current_command.clear();
 		_current_command.command = DSHOT_CMD_MOTOR_STOP;
@@ -1026,12 +969,7 @@ void DShot::update_params()
 
 	// Cache params used in hot path
 	_bdshot_edt_enabled = _param_dshot_bidir_edt.get();
-#if defined(CONFIG_MODULES_KTY_CONTROL)
-	// This airframe rejects 3D mode at startup. Never remap a live zero.
-	_3d_enabled = false;
-#else
 	_3d_enabled = _param_dshot_3d_enable.get();
-#endif
 	_3d_dead_l = _param_dshot_3d_dead_l.get();
 	_3d_dead_h = _param_dshot_3d_dead_h.get();
 	_dshot_min = _param_dshot_min.get();
@@ -1228,7 +1166,7 @@ int DShot::print_status()
 	}
 
 	PX4_INFO("  ESC Type:           %s (%ld)", esc_type_str, _param_dshot_esc_type.get());
-	PX4_INFO("  3D Mode:            %s", _3d_enabled ? "Enabled" : "Disabled");
+	PX4_INFO("  3D Mode:            %s", _param_dshot_3d_enable.get() ? "Enabled" : "Disabled");
 
 	// Per-motor pole counts
 	PX4_INFO("  Motor Poles:");

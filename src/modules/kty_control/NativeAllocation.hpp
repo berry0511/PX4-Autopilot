@@ -1,8 +1,8 @@
 #pragma once
 
 #include "QuadRateLoop.hpp"
-#include <lib/kty/MotorCurve.hpp>
 #include <parameters/param.h>
+#include <cfloat>
 #include <lib/ringbuffer/TimestampedRingBuffer.hpp>
 #include <ControlAllocationPseudoInverse.hpp>
 #include <uORB/topics/kty_allocation_geometry.h>
@@ -72,13 +72,25 @@ public:
 
 
 	const matrix::Vector3d &baseGain() const { return _model.gain; }
-	float referenceVoltage() const { return _parameters[8]; }
+	float referenceVoltage() const { return _parameters[7]; }
 	bool physicalModel() const { return _model.physical; }
 
-	bool changed()
+	bool updateModelParameters()
 	{
 		ModelParameters p{};
 		if (!readModel(p)) { return true; }
+
+		// THR_MDL_FAC is live in FunctionMotors. Do not fit a command from
+		// the previous curve to a measurement on the new one. This also
+		// drops pending fits for the reference (unit slope) profile.
+		if (p[6] != _parameters[6]) {
+			_parameters[6] = p[6];
+			_model.inverse = p[6] > FLT_EPSILON && p[6] <= 1.f ? p[6] : 0.f;
+			_window.reset();
+			_applied = {};
+			_applied.missing = true;
+			_new_geometry = true;
+		}
 
 		for (unsigned i = 0; i < model_count; ++i) {
 			if (fabsf(p[i] - _parameters[i]) > 0.f) { return true; }
@@ -336,21 +348,13 @@ public:
 
 private:
 	uint64_t _first_read{};
-	static constexpr unsigned model_count = 12;
+	static constexpr unsigned model_count = 11;
 	using ModelParameters = float[model_count];
 
 	static bool readModel(ModelParameters &p)
 	{
-		int32_t reversible{};
-		if (param_get(param_find("CA_R_REV"), &reversible) != PX4_OK || reversible != 0) { return false; }
-
-		#if defined(CONFIG_DRIVERS_DSHOT)
-		int32_t reverse_mask{}, mode_3d{};
-		if (param_get(param_find("PWM_MAIN_REV"), &reverse_mask) != PX4_OK || reverse_mask != 0
-		    || param_get(param_find("DSHOT_3D_ENABLE"), &mode_3d) != PX4_OK || mode_3d != 0) { return false; }
-#endif
 		const char *names[]{"KTY_JXX", "KTY_JYY", "KTY_JZZ", "KTY_MOT_TAU",
-				    "KTY_MOT_IDLE", "KTY_MOT_QUAD", "THR_MDL_FAC", "KTY_MOT_FULL", "KTY_VREF",
+				    "KTY_MOT_IDLE", "KTY_MOT_QUAD", "THR_MDL_FAC", "KTY_VREF",
 				    "KTY_B_ROLL", "KTY_B_PITCH", "KTY_B_YAW"};
 		static_assert(sizeof(names) / sizeof(names[0]) == model_count, "model parameter count");
 		for (unsigned i = 0; i < model_count; ++i) {
@@ -365,17 +369,17 @@ private:
 		// The generic real board has no known airframe. Keep the declared
 		// MAX reference profile for all-zero inertia; never infer X500 from
 		// the board ID or silently accept a partial physical description.
-		// Motor curve and inertia remain the startup physical profile.
+		// The physical profile is fixed; only PX4 inverse compensation is live.
 		const auto &p = _parameters;
 		_model = {};
-		if (!(p[3] >= .004f && p[3] <= .5f && validMotorCurve(p[6], p[7])
-		      && (fabsf(p[8]) <= 0.f || (p[8] > 7.f && p[8] <= 100.f)))) { return false; }
+		if (!(p[3] >= .004f && p[3] <= .5f && p[6] >= 0.f && p[6] <= 1.f
+		      && (fabsf(p[7]) <= 0.f || (p[7] > 7.f && p[7] <= 100.f)))) { return false; }
 
 		// Rotor response is independent of how the baseline gain was obtained.
 		_model.tau = p[3];
 
 		if (fabsf(p[0]) + fabsf(p[1]) + fabsf(p[2]) <= 0.f) {
-			return _model.setReference(p[9], p[10], p[11]);
+			return _model.setReference(p[8], p[9], p[10]);
 		}
 
 		if (!QuadRateLoop::Dynamics::validInertia(p[0], p[1], p[2])) { return false; }
@@ -385,8 +389,7 @@ private:
 
 		_model.idle = p[4];
 		_model.quadratic = p[5];
-		_model.inverse = p[6];
-		_model.full = p[7];
+		_model.inverse = p[6] > FLT_EPSILON ? p[6] : 0.f;
 
 		// Native normalized torque -> differential drive -> Nm ->
 		// angular acceleration. FRD/FLU signs cancel on the diagonal.

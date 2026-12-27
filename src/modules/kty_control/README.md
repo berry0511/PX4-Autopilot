@@ -217,13 +217,10 @@ are unchanged. Expect a softer approach to target speed.
 
 Keep control_allocator as sole motor writer, including its native yaw
 desaturation. No extra yaw pre-scaling. FunctionMotors owns the sole inverse,
-including actuator test. Above driver idle the physical endpoint is
-KTY_MOT_FULL times the inverse of the normalized PX4 curve THR_MDL_FAC.
-For reference coefficients a,m use f=1-(1-a)m, full=m. The reference
-defaults .24/.95 are not measured motor specifications. Inspect persisted
-overrides before startup. Reject reversible motors and f + m < 1,
-including a persisted linear override paired with a shortened span.
-The X500 and SIH models retain their specified raw output spans.
+including actuator test. THR_MDL_FAC follows the PX4 parameter update;
+a curve change invalidates pending fitting pairs. The driver applies native
+endpoints once. Native reversible configuration is not evidence that MAX
+supports reversed flight. The X500 and SIH retain their specified output spans.
 Physical learning uses the derivative including full travel; the zero-inertia
 reference gain is already in the compensated domain. Do not identify inertia
 or pure delay from the fitted multiplier. The yaw observer retains the one-tick
