@@ -1105,33 +1105,31 @@ private:
 		_radius = radius;
 	}
 
-	bool currentTarget(const Status &v, uint64_t now)
+	bool currentTarget(const Status &v, uint64_t now, bool ground_ramp = false)
 	{
-		// A triplet is an event, not a heartbeat. Use the independent
-		// navigator_status for progress and the entry time for ownership.
+		// Navigator may retain a triplet across a mode change. Neither
+		// that event nor navigator_status is a motor heartbeat.
 		_navigator.update(&_navigator_status);
 		_setpoints.update(&_triplet);
 		const auto &sp = _triplet.current;
-		// Loiter::reposition adopts a command prepared just before the
-		// mode edge. Only the current activation's published triplet
-		// can carry that LOITER target, within Navigator's 500 ms window.
-		const bool adopted = v.nav_state == Status::NAVIGATION_STATE_AUTO_LOITER
-				     && sp.type == position_setpoint_s::SETPOINT_TYPE_LOITER
-				     && sp.timestamp <= _triplet.timestamp && _triplet.timestamp - sp.timestamp < 500000;
-		return v.nav_state_timestamp && _arm_time && v.nav_state_timestamp <= now
-		       && _navigator_status.nav_state == v.nav_state && _navigator_status.timestamp >= v.nav_state_timestamp
-		       && _navigator_status.timestamp <= now && now - _navigator_status.timestamp <= 1500000
-		       && _navigator_status.failure == navigator_status_s::FAILURE_NONE
-		       && _triplet.timestamp >= v.nav_state_timestamp && _triplet.timestamp <= now
-		       && sp.valid && (sp.timestamp >= v.nav_state_timestamp || adopted) && sp.timestamp >= _arm_time
-		       && sp.timestamp <= _triplet.timestamp;
+
+		// Do not let a cached target start the motors on a later arm.
+		// This path also serves re-entry from captured landing idle.
+		if (ground_ramp && (!_arm_time || !v.nav_state_timestamp || sp.timestamp < _arm_time
+		    || sp.timestamp < v.nav_state_timestamp || _navigator_status.timestamp < v.nav_state_timestamp)) {
+			return false;
+		}
+
+		return _navigator_status.nav_state == v.nav_state && _navigator_status.timestamp
+		       && _navigator_status.timestamp <= now && _navigator_status.failure == navigator_status_s::FAILURE_NONE
+		       && sp.valid && sp.timestamp && sp.timestamp <= _triplet.timestamp && _triplet.timestamp <= now;
 	}
 
 	bool takeoffTarget(const Status &v, const vehicle_local_position_s &l, uint64_t now)
 	{
 		// Only Navigator resolves AMSL vs MIS_TAKEOFF_ALT. The MAX
 		// ground ramp consumes a positive height above the current pad.
-		if (!currentTarget(v, now) || _triplet.current.type != position_setpoint_s::SETPOINT_TYPE_TAKEOFF
+		if (!currentTarget(v, now, true) || _triplet.current.type != position_setpoint_s::SETPOINT_TYPE_TAKEOFF
 		    || !l.z_global || !l.z_valid) { return false; }
 
 		const float height = _triplet.current.alt - (l.ref_alt - l.z);
@@ -1150,32 +1148,71 @@ private:
 		const auto &sp = _triplet.current;
 		const bool land = sp.type == position_setpoint_s::SETPOINT_TYPE_LAND;
 
-		if ((v.nav_state != Status::NAVIGATION_STATE_AUTO_RTL && sp.type != position_setpoint_s::SETPOINT_TYPE_LOITER)
-		    || !(land || sp.type == position_setpoint_s::SETPOINT_TYPE_POSITION || sp.type == position_setpoint_s::SETPOINT_TYPE_LOITER)
-		    || !(fabs(sp.lat) < 90. && fabs(sp.lon) <= 180. && fabs(l.ref_lat) < 90. && fabs(l.ref_lon) <= 180.)
-		    || !l.xy_global || !l.ref_timestamp || _cruise <= 0.f
-		    || (!land && (!l.z_global || !PX4_ISFINITE(l.ref_alt) || !PX4_ISFINITE(sp.alt)))) {
+		if (v.nav_state != Status::NAVIGATION_STATE_AUTO_RTL && sp.type != position_setpoint_s::SETPOINT_TYPE_LOITER) {
 			return false;
 		}
 
-		// Match NavigationOutput's inverse (radius, latitude and wrap).
-		kty::PvtInput::Local map{};
-		map.initialized = true;
-		map.lat0 = l.ref_lat * (M_PI / 180.);
-		map.lon0 = l.ref_lon * (M_PI / 180.);
-		kty::PvtInput::Result point{};
-		point.available = true;
-		point.lat = sp.lat;
-		point.lon = sp.lon;
-		map.update(point, sp.timestamp, 0, true);
+		// Like FlightTaskAuto, the airborne TAKEOFF waypoint has a
+		// position goal. Never turn velocity, idle or unknown commands
+		// into position requests or a ground takeoff.
+		switch (sp.type) {
+		case position_setpoint_s::SETPOINT_TYPE_LAND:
+			break;
 
-		const matrix::Vector3f target{float(.01 * map.north), float(.01 * map.east), land ? l.z : l.ref_alt - sp.alt};
+		case position_setpoint_s::SETPOINT_TYPE_TAKEOFF:
+		case position_setpoint_s::SETPOINT_TYPE_LOITER:
+		case position_setpoint_s::SETPOINT_TYPE_POSITION:
+			if (!l.z_global || !PX4_ISFINITE(l.ref_alt) || !PX4_ISFINITE(sp.alt)) { return false; }
+			break;
+
+		default:
+			return false; // no position path; retain the existing Hold guidance
+		}
+
 		const matrix::Vector3f position{l.x, l.y, l.z};
 		const matrix::Vector3f velocity{l.vx, l.vy, l.vz};
+		matrix::Vector3f target{l.x, l.y, land ? l.z : l.ref_alt - sp.alt};
 
-		if (!position.isAllFinite() || !velocity.isAllFinite() || !target.isAllFinite()) { return false; }
+		if (_cruise <= 0.f || !position.isAllFinite() || !velocity.isAllFinite() || !target.isAllFinite()) {
+			return false;
+		}
 
-		if (_route_entry != v.nav_state_timestamp || _route_ref != l.ref_timestamp) {
+		const bool reset = !_route_entry || _route_entry != v.nav_state_timestamp || _route_ref != l.ref_timestamp;
+		const bool local_hold = !PX4_ISFINITE(sp.lat) || !PX4_ISFINITE(sp.lon);
+
+		if (local_hold) {
+			// Capture once, not once per update. The local reference can
+			// change even when Navigator has not sent another target.
+			if (reset || !_route_xy_locked) {
+				_route_xy = matrix::Vector2f{l.x, l.y};
+			}
+
+			target(0) = _route_xy(0);
+			target(1) = _route_xy(1);
+
+		} else {
+			if (!l.xy_global || !l.ref_timestamp || !(fabs(sp.lat) < 90. && fabs(sp.lon) <= 180.
+			    && fabs(l.ref_lat) < 90. && fabs(l.ref_lon) <= 180.)) { return false; }
+
+			// Match NavigationOutput's inverse (radius, latitude and wrap).
+			kty::PvtInput::Local map{};
+			map.initialized = true;
+			map.lat0 = l.ref_lat * (M_PI / 180.);
+			map.lon0 = l.ref_lon * (M_PI / 180.);
+			kty::PvtInput::Result point{};
+			point.available = true;
+			point.lat = sp.lat;
+			point.lon = sp.lon;
+			map.update(point, sp.timestamp, 0, true);
+			target(0) = float(.01 * map.north);
+			target(1) = float(.01 * map.east);
+
+			if (!target.isAllFinite()) { return false; }
+		}
+
+		_route_xy_locked = local_hold;
+
+		if (reset) {
 			_route.reset({}, velocity, position);
 			_route_entry = v.nav_state_timestamp;
 			_route_ref = l.ref_timestamp;
@@ -1653,6 +1690,8 @@ private:
 	Guidance _guidance{};
 	float _height{};
 	PositionSmoothing _route{};
+	matrix::Vector2f _route_xy{};
+	bool _route_xy_locked{};
 	uint64_t _route_entry{}, _route_ref{};
 	float _cruise{}, _xy_limit{}, _auto_up{}, _auto_down{}, _accel_up{}, _accel_down{}, _radius{};
 	uORB::Subscription _navigator{ORB_ID(navigator_status)};
