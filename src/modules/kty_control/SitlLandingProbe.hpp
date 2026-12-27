@@ -7,11 +7,12 @@
 #include <lib/kty/FlightEvidence.hpp>
 #include <lib/kty/Timing.hpp>
 #include <uORB/topics/kty_landing_probe.h>
+#include <uORB/topics/vehicle_status.h>
 #include "QuadRateLoop.hpp"
 
 namespace kty
 {
-// Passive only. Does not read the platform land detector, flight truth or the output of this probe.
+// Passive only. L1 never uses platform landed flags. L2 records the existing lift report; neither has authority.
 class SitlLandingProbe
 {
 	static constexpr unsigned count = Timing::observer_hz;
@@ -20,9 +21,11 @@ class SitlLandingProbe
 	double _z[count]{}, _v[count]{}, _integral{}, _drive{}, _reference{};
 	unsigned _pos{}, _n{};
 	uint64_t _stable{}, _since{}, _ref_time{}, _arm{}, _last{}, _first{};
-	uint8_t _guidance{}, _z_reset{}, _v_reset{}, _q_reset{};
+	uint8_t _guidance{}, _mode{}, _z_reset{}, _v_reset{}, _q_reset{};
 	bool _seeded{}, _seen_disarmed{}, _disputed{};
 	kty_landing_probe_s _d{};
+	kty_flight_state_s _flight{};
+	uint64_t _highest{};
 
 	void clearSupport()
 	{
@@ -46,8 +49,9 @@ class SitlLandingProbe
 		const bool quiet = fabsf(d.accel_cm) < 35.f && fabsf(d.speed_cm) < 12.f;
 		const uint64_t t = d.timestamp_sample;
 
-		if (_guidance != d.guidance) {
+		if (_guidance != d.guidance || _mode != d.mode) {
 			_guidance = d.guidance;
+			_mode = d.mode;
 			_stable = _since = 0;
 		}
 
@@ -88,24 +92,35 @@ class SitlLandingProbe
 	}
 
 public:
-	void epoch(uint64_t arm)
+	void epoch(uint64_t arm, uint8_t state)
 	{
-		if (!arm) { _seen_disarmed = true; }
+		const bool disarmed = state == vehicle_status_s::ARMING_STATE_DISARMED && !arm;
+		if (!disarmed && (!arm || state != vehicle_status_s::ARMING_STATE_ARMED)) {
+			_disputed = true;
+			_seen_disarmed = false;
+			clearSupport();
+			return;
+		}
+		if (disarmed) { _seen_disarmed = true; }
 		if (_arm == arm) { return; }
+		_disputed = !disarmed && (!_seen_disarmed || arm <= _highest);
+		if (arm > _highest) { _highest = arm; }
 		_arm = arm;
-		_disputed = !_seen_disarmed;
-		_seen_disarmed = !arm;
+		_seen_disarmed = disarmed;
 		_last = _first = 0;
 		clearSupport();
 	}
 
-	void capture(const QuadRateLoop::Sample &s, uint64_t sample, bool descent, uint8_t guidance, uint8_t q_reset,
+	void flight(const kty_flight_state_s &state) { _flight = state; }
+
+	void capture(const QuadRateLoop::Sample &s, uint64_t sample, bool descent, uint8_t guidance, uint8_t mode, uint8_t q_reset,
 		     const vehicle_local_position_s &l)
 	{
 		auto &d = _d;
 		d = {};
 		d.timestamp_sample = sample;
 		d.guidance = guidance;
+		d.mode = mode;
 		d.descent = descent;
 		d.support = NAN;
 		d.tau = float(s.dynamics.tau);
@@ -126,22 +141,37 @@ public:
 		_q_reset = q_reset;
 	}
 
-	const kty_landing_probe_s &observe(uint64_t now, uint64_t sample, unsigned sequence, uint8_t nav, bool airborne, double hover)
+	const kty_landing_probe_s &observe(uint64_t now, uint64_t sample, unsigned sequence, uint8_t nav, double hover)
 	{
 		auto &d = _d;
 		d.timestamp = now;
 		d.sequence = sequence;
 		d.arm = _arm;
 		d.nav = nav;
-		d.airborne = airborne;
+		d.airborne = _flight.airborne;
+		d.lift_confirmed = _flight.lift_confirmed;
+		d.lift_time = _flight.lift_time;
+		d.landing_idle = _flight.landing_idle;
 		d.hover = float(hover);
-		const bool fresh = _arm && sample == d.timestamp_sample && sample > _last && currentControlState(sample, now, _arm, now);
-		if (airborne && (!fresh || now - sample > Timing::pair_age_us) && (!_first || sample < _first)) { _disputed = true; }
-		if (fresh && airborne && !_first && !_disputed) { _first = sample; }
-		d.first_lift = _first;
+		const bool same = _arm && sample == d.timestamp_sample && sample == _flight.timestamp_sample;
+		const bool fresh = same && sample > _last && currentControlState(sample, _flight.timestamp, _arm, now);
+		if (!same || (!fresh && sample > _arm && (d.airborne || d.lift_confirmed || d.lift_time)
+			      && (!_first || sample < _first))) { _disputed = true; }
+		if (!_first && (d.landing_idle || (!d.airborne && (d.lift_confirmed || d.lift_time)))) { _disputed = true; }
+		if (fresh && d.airborne && !_first && !_disputed) {
+			if (confirmedLift(now, _arm, 0, 0, _flight) && d.lift_time == sample) {
+				_first = sample;
+			} else {
+				_disputed = true;
+			}
+		}
+		d.first_lift = _disputed ? 0 : _first;
 		d.disputed = _disputed;
-		d.reset |= !fresh || now - sample > Timing::pair_age_us || sample - _last != period;
-		if (fresh) { _last = sample; }
+		d.reset |= !fresh || now - sample > Timing::pair_age_us;
+		if (fresh) {
+			if (_last && sample - _last != period) { clearSupport(); }
+			_last = sample;
+		}
 		d.candidate = support(double(d.applied), hover, double(d.tau));
 		d.reference_time = _ref_time;
 		d.reference = float(_reference);

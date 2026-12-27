@@ -21,6 +21,10 @@ float32 rate
 float32 tau
 uint8 nav
 uint8 guidance
+uint8 mode
+bool lift_confirmed
+bool landing_idle
+uint64 lift_time
 bool airborne
 bool descent
 bool vertical

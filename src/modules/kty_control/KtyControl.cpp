@@ -183,6 +183,9 @@ private:
 		}
 
 		if (_flight_state.publish(state)) { _standby_stamp = 0; }
+#if defined(KTY_SITL_RECEIPTS)
+		if (sample) { _landing_probe.flight(state); }
+#endif
 	}
 
 	// PX4 owns arming, mode selection and motor authority. Never latch a
@@ -603,11 +606,13 @@ private:
 		receipt.attitude = _h.attitude;
 		receipt.local = _h.local;
 		_receipts.publish(receipt);
-		_probe_pub.publish(_landing_probe.observe(hrt_absolute_time(), sample, receipt.sequence, v.nav_state,
-				   _trace.flight.airborne, _trace.vertical.hover));
 #endif
 
 		if (_mode != Modes::Mode::Stabilized) { publishVerticalIntent(now, idle ? NAN : _modes.allocationDown()); }
+#if defined(KTY_SITL_RECEIPTS)
+		_probe_pub.publish(_landing_probe.observe(hrt_absolute_time(), sample, receipt.sequence, v.nav_state,
+				   _trace.vertical.hover));
+#endif
 	}
 
 	void clear()
@@ -1270,7 +1275,7 @@ private:
 
 		// armed_time identifies a different flight, never a local grant.
 #if defined(KTY_SITL_RECEIPTS)
-		_landing_probe.epoch(v.armed_time);
+		_landing_probe.epoch(v.armed_time, v.arming_state);
 #endif
 		if (v.armed_time != _arm_time) {
 			stop(hrt_absolute_time());
@@ -1666,8 +1671,8 @@ private:
 #if defined(KTY_SITL_RECEIPTS)
 			const bool descending = _guidance == Guidance::Land || _guidance == Guidance::RouteLand
 					       || _guidance == Guidance::Descend || _guidance == Guidance::InertialDescend
-					       || (_guidance == Guidance::Pilot && pilot.throttle < -.5);
-			_landing_probe.capture(s, sample, descending, uint8_t(_guidance), _h.attitude.quat_reset_counter, _h.local);
+					       || (_guidance == Guidance::Pilot && _mode == Modes::Mode::Stabilized && pilot.throttle < -.8);
+			_landing_probe.capture(s, sample, descending, uint8_t(_guidance), uint8_t(_mode), _h.attitude.quat_reset_counter, _h.local);
 #endif
 			if (_guidance == Guidance::Pilot && entered >= _next_pilot_record) {
 				auto &d = _pilot_record;
