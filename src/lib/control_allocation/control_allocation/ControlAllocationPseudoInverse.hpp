@@ -58,7 +58,7 @@ struct KtyAllocationSnapshot {
 	uint64_t sequence;       // successful snapshots in this process
 	uint64_t instance;       // library object lifetime, not a vehicle ID
 	uint64_t calculation;    // calls on this instance, including skipped records
-	uint64_t revision;       // setEffectivenessMatrix calls on this instance
+	uint64_t revision;       // configuration epoch (matrix set or object assignment)
 	int count;               // allocation columns, not necessarily motors
 	int32_t airmode;
 	bool sequential;

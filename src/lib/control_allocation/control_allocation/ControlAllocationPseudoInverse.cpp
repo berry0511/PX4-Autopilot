@@ -46,23 +46,29 @@
 
 namespace
 {
-px4::atomic_bool snapshot_busy{};
+px4::atomic_bool writing{};
+px4::atomic<int> pinned{}; // 0 = free, otherwise slot + 1
+px4::atomic<int> published{};
 px4::atomic<uint32_t> missed_writes{};
-KtyAllocationSnapshot latest{};
+KtyAllocationSnapshot snapshots[2]{};
+uint64_t last_sequence{};
 uint64_t last_instance{};
 }
 
 bool KtyAllocationSnapshot::readAfter(uint64_t previous, KtyAllocationSnapshot &out)
 {
-	bool expected = false;
+	const int index = published.load();
+	int free_slot = 0;
 
-	if (!snapshot_busy.compare_exchange(&expected, true)) { return false; }
+	if (!pinned.compare_exchange(&free_slot, index + 1)) { return false; }
 
-	const bool newer = latest.sequence > previous;
+	// A writer that selected its slot before the pin must have left
+	// before we can read. Subsequent writers will avoid this slot.
+	const bool newer = !writing.load() && published.load() == index && snapshots[index].sequence > previous;
 
-	if (newer) { out = latest; }
+	if (newer) { out = snapshots[index]; }
 
-	snapshot_busy.store(false);
+	pinned.store(0);
 	return newer;
 }
 
@@ -77,14 +83,18 @@ void ControlAllocationPseudoInverse::recordCalculation(bool sequential, int32_t 
 	bool expected = false;
 
 	// Never wait for a diagnostic reader or another allocator.
-	if (!snapshot_busy.compare_exchange(&expected, true)) {
+	if (!writing.compare_exchange(&expected, true)) {
 		missed_writes.fetch_add(1);
 		return;
 	}
 
 	if (!_trace.instance) { _trace.instance = ++last_instance; }
 
-	++latest.sequence;
+	// One reader cannot cause a missed write. Multiple writers may
+	// contend, so the per-instance calculation count includes losses.
+	const int index = pinned.load() == 1 ? 1 : 0;
+	auto &latest = snapshots[index];
+	latest.sequence = ++last_sequence;
 	latest.instance = _trace.instance;
 	latest.calculation = _trace.calculation;
 	latest.revision = _trace.revision;
@@ -100,7 +110,8 @@ void ControlAllocationPseudoInverse::recordCalculation(bool sequential, int32_t 
 	_actuator_min.copyTo(latest.minimum);
 	_actuator_max.copyTo(latest.maximum);
 	_actuator_sp.copyTo(latest.raw);
-	snapshot_busy.store(false);
+	published.store(index);
+	writing.store(false);
 }
 #endif
 

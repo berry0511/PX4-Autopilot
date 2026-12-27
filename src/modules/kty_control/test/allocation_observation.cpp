@@ -75,6 +75,34 @@ int main()
 	a->~Allocator();
 	assert(!Record::readAfter(r.sequence, r));
 
+	Allocator solo;
+	configure(solo, 8);
+	solo.allocate();
+	assert(Record::readAfter(r.sequence, r));
+	const auto destination = r.instance;
+	solo = copy;
+	solo.allocate();
+	assert(Record::readAfter(r.sequence, r) && r.instance == destination && r.count == 4);
+	assert(r.revision == 2 && r.calculation == 2);
+	check(r);
+
+	// A busy reader must not displace the only writer.
+	const auto before = r.sequence;
+	std::atomic<bool> complete{};
+	std::thread single([&]() {
+		for (int i = 0; i < 30000; ++i) { solo.allocate(); }
+
+		complete.store(true);
+	});
+
+	while (!complete.load()) {
+		if (Record::readAfter(r.sequence, r)) { check(r); }
+	}
+
+	single.join();
+	if (Record::readAfter(r.sequence, r)) { check(r); }
+	assert(r.sequence == before + 30000 && !Record::missedWrites());
+
 	const auto start = r.sequence;
 	const auto drops = Record::missedWrites();
 	std::atomic<unsigned> done{};
