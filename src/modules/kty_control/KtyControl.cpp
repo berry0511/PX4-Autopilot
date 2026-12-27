@@ -39,6 +39,7 @@
 #include <uORB/topics/mission_result.h>
 #if defined(KTY_SITL_RECEIPTS)
 #include <uORB/topics/kty_control_receipt.h>
+#include "SitlLandingProbe.hpp"
 #endif
 
 // KTY Quad X. Commander owns arming. One rate loop and setpoint publisher across pilot modes.
@@ -602,6 +603,8 @@ private:
 		receipt.attitude = _h.attitude;
 		receipt.local = _h.local;
 		_receipts.publish(receipt);
+		_probe_pub.publish(_landing_probe.observe(hrt_absolute_time(), sample, receipt.sequence, v.nav_state,
+				   _trace.flight.airborne, _trace.vertical.hover));
 #endif
 
 		if (_mode != Modes::Mode::Stabilized) { publishVerticalIntent(now, idle ? NAN : _modes.allocationDown()); }
@@ -1266,6 +1269,9 @@ private:
 		_running = running(v);
 
 		// armed_time identifies a different flight, never a local grant.
+#if defined(KTY_SITL_RECEIPTS)
+		_landing_probe.epoch(v.armed_time);
+#endif
 		if (v.armed_time != _arm_time) {
 			stop(hrt_absolute_time());
 			clear();
@@ -1657,6 +1663,12 @@ private:
 
 		if (_trace.allocation_time == s.time_us) {
 			_candidate_start = entered;
+#if defined(KTY_SITL_RECEIPTS)
+			const bool descending = _guidance == Guidance::Land || _guidance == Guidance::RouteLand
+					       || _guidance == Guidance::Descend || _guidance == Guidance::InertialDescend
+					       || (_guidance == Guidance::Pilot && pilot.throttle < -.5);
+			_landing_probe.capture(s, sample, descending, uint8_t(_guidance), _h.attitude.quat_reset_counter, _h.local);
+#endif
 			if (_guidance == Guidance::Pilot && entered >= _next_pilot_record) {
 				auto &d = _pilot_record;
 				d.timestamp_sample = sample;
@@ -1727,6 +1739,8 @@ private:
 	uint64_t _pad_target{};
 	bool _finish_takeoff{};
 #if defined(KTY_SITL_RECEIPTS)
+	kty::SitlLandingProbe _landing_probe{};
+	uORB::Publication<kty_landing_probe_s> _probe_pub{ORB_ID(kty_landing_probe)};
 	uORB::Publication<kty_control_receipt_s> _receipts{ORB_ID(kty_control_receipt)};
 #endif
 	uORB::Subscription _control_mode{ORB_ID(vehicle_control_mode)};

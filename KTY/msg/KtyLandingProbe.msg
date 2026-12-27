@@ -1,0 +1,31 @@
+# Diagnostic SITL only. Neither landing authority nor an actuator receipt.
+uint64 timestamp
+uint64 timestamp_sample
+uint64 arm
+uint64 first_lift
+uint64 applied_sample
+uint64 applied_completed
+uint64 reference_time
+uint64 candidate_since
+uint32 sequence
+float32 applied
+float32 drive
+float32 hover
+float32 reference
+float32 support
+float32 up_cm
+float32 speed_cm
+float32 accel_cm
+float32 tilt_cos
+float32 rate
+float32 tau
+uint8 nav
+uint8 guidance
+bool airborne
+bool descent
+bool vertical
+bool valid_feedback
+bool candidate
+bool disputed
+bool reset
+uint8 ORB_QUEUE_LENGTH = 16
