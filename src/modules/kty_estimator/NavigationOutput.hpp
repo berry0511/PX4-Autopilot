@@ -26,6 +26,9 @@ struct NavigationOutput {
 	// withdrawal once, before starting another alignment, not on a local aid loss.
 	void withdrawAttitude(uint64_t now)
 	{
+		attitude_interrupted = true;
+		last_heading_aid = 0;
+
 		if (last_public && loss.publish(kty_attitude_loss_s{now, last_public})) {
 			last_public = 0;
 		}
@@ -53,7 +56,8 @@ struct NavigationOutput {
 	double reference_lat_rad{}, reference_lon_rad{};
 	uint64_t clip_gyro_start{}, clip_accel_start{};
 	bool heading_aided{};
-	bool had_xy{}, had_z{}, had_vxy{}, had_vz{}, interrupted{};
+	bool had_xy{}, had_z{}, had_vxy{}, had_vz{};
+	bool navigation_interrupted{}, attitude_interrupted{};
 
 	// Timestamp of the actual aiding measurement, not the scan that
 	// consumed it. A cached report cannot extend propagation indefinitely.
@@ -242,7 +246,16 @@ struct NavigationOutput {
 		    const InertialPrediction &state, const NavigationErrors &nav, uint64_t mag, float health,
 		    const vehicle_imu_s *paired = nullptr, bool historical = false, uint64_t accel_end = 0, double motion_enu = 0.)
 	{
-		if (interrupted || epoch != session || sample < last_heading_aid) {
+		// Prediction and attitude have distinct reset domains. Never extend
+		// the age of an aiding observation across a navigation outage.
+		const bool attitude_valid = q.isAllFinite() && fabs(q.norm_squared() - 1.) <= 1.e-6;
+
+		if (epoch != session || !attitude_valid) {
+			attitude_interrupted = true;
+		}
+
+		if (attitude_interrupted || sample < last_heading_aid
+		    || (navigation_interrupted && !horizontalReference(sample, last_heading_aid, health))) {
 			last_heading_aid = 0;
 		}
 
@@ -255,18 +268,19 @@ struct NavigationOutput {
 		const bool referenced = horizontalReference(sample, last_heading_aid, health);
 
 		if (!last_heading_aid || (!vehicle_enabled && !referenced)
-		    || !q.isAllFinite() || fabs(q.norm_squared() - 1.) > 1.e-6
+		    || !attitude_valid
 		    || !state.position.isAllFinite() || !state.velocity.isAllFinite()) {
-			interrupted = true;
+			navigation_interrupted = true;
 			return;
 		}
 
-		const bool restart = interrupted || epoch != session;
-		interrupted = false;
+		const bool attitude_restart = attitude_interrupted;
+		const bool restart = navigation_interrupted || attitude_restart;
+		attitude_interrupted = navigation_interrupted = false;
 		epoch = session;
 		bool reset = false;
 
-		if (restart && a.timestamp) {
+		if (attitude_restart && a.timestamp) {
 			const matrix::Quatd prior{a.q[0], a.q[1], a.q[2], a.q[3]};
 			const auto delta = q * prior.inversed();
 

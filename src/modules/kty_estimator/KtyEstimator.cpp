@@ -2001,8 +2001,7 @@ private:
 	{
 		_z_log = {};
 		if (_output) {
-			_output->interrupted = true;
-			_output->last_heading_aid = 0;
+			_output->navigation_interrupted = true;
 		}
 
 		_prediction = {};
