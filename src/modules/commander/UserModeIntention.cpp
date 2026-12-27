@@ -35,6 +35,7 @@
 #include "UserModeIntention.hpp"
 #if defined(CONFIG_MODULES_KTY_CONTROL)
 #include <px4_platform_common/events.h>
+#include <drivers/drv_hrt.h>
 #endif
 
 UserModeIntention::UserModeIntention(const vehicle_status_s &vehicle_status,
@@ -87,6 +88,10 @@ bool UserModeIntention::change(uint8_t user_intended_nav_state, ModeChangeSource
 
 	if (allow_change) {
 #if defined(CONFIG_MODULES_KTY_CONTROL)
+		// Evidence ordering only: never reject a mode on this basis. Untagged
+		// intentions (including automatic changes) supersede pending proof.
+		_previous_intent = _intent_stamp;
+		_intent_stamp = hrt_absolute_time();
 		_hold_request = 0;
 #endif
 		_had_mode_change = true;

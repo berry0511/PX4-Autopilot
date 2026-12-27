@@ -1812,15 +1812,7 @@ void Commander::handleCommandsFromModeExecutors()
 			// source_system is set to the mode executor
 			if (cmd.source_component == vehicle_command_s::COMPONENT_MODE_EXECUTOR_START + mode_executor_in_charge) {
 				cmd.source_system = _vehicle_status.system_id;
-#if defined(CONFIG_MODULES_KTY_CONTROL)
-				// Do not turn a queued maintenance request into a new one.
-				if (cmd.command != vehicle_command_s::VEHICLE_CMD_ACTUATOR_TEST
-				    && cmd.command != vehicle_command_s::VEHICLE_CMD_CONFIGURE_ACTUATOR)
-#endif
-				{
-					cmd.timestamp = hrt_absolute_time();
-				}
-
+				cmd.timestamp = hrt_absolute_time();
 				_vehicle_command_pub.publish(cmd);
 
 			} else {

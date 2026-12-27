@@ -87,6 +87,17 @@ public:
 	// successful intention (including an internal one) supersedes it.
 	void recordHold(uint8_t mode, uint64_t stamp, ModeChangeSource source)
 	{
+		// change() already accepted the mode. Use source time for queued
+		// requests; a duplicate or older intention cannot attest a new HOLD.
+		if (!stamp || stamp > _intent_stamp) { return; }
+
+		if (stamp <= _previous_intent) {
+			_intent_stamp = _previous_intent;
+			return;
+		}
+
+		_intent_stamp = stamp;
+
 		if (mode == vehicle_status_s::NAVIGATION_STATE_AUTO_LOITER && source == ModeChangeSource::User
 		    && isArmed() && !_vehicle_status.failsafe
 		    && (_vehicle_status.nav_state == vehicle_status_s::NAVIGATION_STATE_AUTO_TAKEOFF
@@ -143,6 +154,7 @@ private:
 
 #if defined(CONFIG_MODULES_KTY_CONTROL)
 	uint64_t _hold_request{};
+	uint64_t _previous_intent{}, _intent_stamp{};
 #endif
 	bool _had_mode_change{false}; ///< true if there was a mode change call since the last getHadModeChangeAndClear()
 };
