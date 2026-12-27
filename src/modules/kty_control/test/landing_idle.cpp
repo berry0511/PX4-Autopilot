@@ -2,6 +2,7 @@
 #include "../PilotModes.hpp"
 #include <cassert>
 #include <cstdio>
+#include <initializer_list>
 
 int main()
 {
@@ -107,56 +108,37 @@ int main()
 	}
 
 	manual_control_setpoint_s m{};
-	rc_channels_s rc{};
-	m.data_source = m.SOURCE_RC;
+	constexpr uint64_t timeout = 500000;
 	m.valid = true;
-	m.timestamp_sample = lift;
+	m.timestamp_sample = touchdown;
 	m.throttle = -.7f;
-	rc.channel_count = 4;
-	for (unsigned i = 0; i < 4; ++i) { rc.function[i] = i; }
-	rc.channels[0] = m.throttle;
-	rc.timestamp = touchdown;
-	assert(LandingIdle::lowStick(m, rc, touchdown));
-	assert(!LandingIdle::lowStick(m, rc, touchdown + 200000));
-	assert(!LandingIdle::lowStick(m, rc, touchdown - 1));
-
-	for (int i = 0; i < 4; ++i) {
-		auto other = rc;
-		other.channels[i] += .01f;
-		assert(!LandingIdle::lowStick(m, other, touchdown));
-		other = rc;
-		other.function[i] = -1;
-		assert(!LandingIdle::lowStick(m, other, touchdown));
+	for (const auto source : {m.SOURCE_RC, m.SOURCE_MAVLINK_0}) {
+		m.data_source = source;
+		assert(LandingIdle::lowStick(m, touchdown, timeout));
+		assert(LandingIdle::lowStick(m, touchdown + timeout - 1, timeout));
+		m.timestamp = touchdown + timeout;
+		assert(!LandingIdle::lowStick(m, m.timestamp, timeout));
+		assert(!LandingIdle::lowStick(m, touchdown - 1, timeout));
+		assert(!LandingIdle::lowStick(m, touchdown, 0));
+		auto invalid = m;
+		invalid.valid = false;
+		assert(!LandingIdle::lowStick(invalid, touchdown, timeout));
+		invalid = m;
+		invalid.timestamp_sample = 0;
+		assert(!LandingIdle::lowStick(invalid, touchdown, timeout));
+		for (float *axis : {&m.roll, &m.pitch, &m.yaw}) {
+			*axis = .0002f;
+			assert(LandingIdle::lowStick(m, touchdown, timeout));
+			*axis = .1f;
+			assert(!LandingIdle::lowStick(m, touchdown, timeout));
+			*axis = NAN;
+			assert(!LandingIdle::lowStick(m, touchdown, timeout));
+			*axis = 0.f;
+		}
 	}
-
-	rc.signal_lost = true;
-	assert(!LandingIdle::lowStick(m, rc, touchdown));
-	rc.signal_lost = false;
-	LandingIdle change{};
-	input_rc_s raw{};
-	raw.input_source = input_rc_s::RC_INPUT_SOURCE_MAVLINK;
-	raw.channel_count = 4;
-	raw.timestamp_last_signal = touchdown;
-	assert(!change.receiverReady(raw, rc, m, touchdown));
-	assert(!change.receiverReady(raw, rc, m, touchdown));
-	m.timestamp_sample = raw.timestamp_last_signal = rc.timestamp = touchdown + step;
-	assert(!change.receiverReady(raw, rc, m, rc.timestamp));
-	raw.input_source = input_rc_s::RC_INPUT_SOURCE_PX4FMU_SBUS;
-	assert(!change.receiverReady(raw, rc, m, rc.timestamp));
-	m.timestamp_sample = raw.timestamp_last_signal = rc.timestamp = touchdown + 2 * step;
-	assert(change.receiverReady(raw, rc, m, rc.timestamp));
-	raw.input_source = input_rc_s::RC_INPUT_SOURCE_PX4FMU_CRSF;
-	assert(!change.receiverReady(raw, rc, m, rc.timestamp));
-	assert(!change.receiverReady(raw, rc, m, rc.timestamp));
-	m.timestamp_sample = raw.timestamp_last_signal = rc.timestamp = touchdown + 3 * step;
-	assert(change.receiverReady(raw, rc, m, rc.timestamp));
-	raw.rc_failsafe = true;
-	assert(!change.receiverReady(raw, rc, m, rc.timestamp));
 	assert(!LandingIdle::authorized(true, 18, 18));
 	assert(!LandingIdle::authorized(false, 2, 18));
 	assert(LandingIdle::authorized(false, 18, 18));
-	m.data_source = m.SOURCE_MAVLINK_0;
-	assert(!LandingIdle::lowStick(m, rc, rc.timestamp));
 
 	for (unsigned fault = 0; fault <= 24; ++fault) {
 		LandingIdle hold{};
@@ -227,5 +209,5 @@ int main()
 	trace.flight.airborne = true;
 	modes.resolveLandingIdle(trace);
 	assert(trace.request.norm() == 0. && trace.throttle == 0. && trace.flight.airborne);
-	printf("PASS %u Hz: entry, 24 counterexamples, RC freshness/mapping, epoch and resolved output\n", Timing::observer_hz);
+	printf("PASS %u Hz: entry, 24 counterexamples, selected manual input freshness, epoch and resolved output\n", Timing::observer_hz);
 }

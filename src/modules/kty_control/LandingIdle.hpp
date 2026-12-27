@@ -3,8 +3,6 @@
 #include <cmath>
 #include <cstdint>
 #include <uORB/topics/manual_control_setpoint.h>
-#include <uORB/topics/rc_channels.h>
-#include <uORB/topics/input_rc.h>
 #include <uORB/topics/vehicle_land_detected.h>
 
 namespace kty
@@ -13,8 +11,8 @@ namespace kty
 // landing decision. A fresh takeoff demand can end idle within one arm.
 struct LandingIdle {
 	uint64_t epoch{}, airborne_stamp{}, last{}, since{}, captured_at{};
-	uint8_t mode{}, receiver{}, channels{};
-	uint64_t receiver_since{}, blind_not_landed{}, blind_entry{}, handover_commit{};
+	uint8_t mode{};
+	uint64_t blind_not_landed{}, blind_entry{}, handover_commit{};
 
 	// Called only after successful publication during a live inertial
 	// descent. At entry, the latest native report may already be
@@ -36,30 +34,6 @@ struct LandingIdle {
 	bool continuing(uint64_t arm, uint64_t lift, uint64_t entry, uint64_t sent) const
 	{
 		return arm && entry >= arm && entry == blind_entry && lift > arm && lift <= sent && !active(arm);
-	}
-
-	// rc_channels can update before rc_update accepts the new receiver.
-	// A matching old low stick is not evidence of post-change authority.
-	bool receiverReady(const input_rc_s &raw, const rc_channels_s &rc,
-			   const manual_control_setpoint_s &m, uint64_t now)
-	{
-		if (!raw.timestamp_last_signal || raw.timestamp_last_signal > now
-		    || now - raw.timestamp_last_signal >= 200000 || raw.rc_lost || raw.rc_failsafe
-		    || raw.channel_count < 4 || raw.input_source == input_rc_s::RC_INPUT_SOURCE_MAVLINK
-		    || raw.input_source == input_rc_s::RC_INPUT_SOURCE_UNKNOWN) {
-			receiver_since = 0;
-			return false;
-		}
-
-		if (!receiver_since || raw.input_source != receiver || raw.channel_count != channels) {
-			receiver = raw.input_source;
-			channels = raw.channel_count;
-			receiver_since = raw.timestamp_last_signal;
-			return false;
-		}
-
-		return rc.channel_count == channels && rc.timestamp <= raw.timestamp_last_signal
-		       && m.timestamp_sample > receiver_since && lowStick(m, rc, now);
 	}
 
 	static bool authorized(bool failsafe, uint8_t intended, uint8_t actual)
@@ -89,22 +63,13 @@ struct LandingIdle {
 
 	void interrupt() { last = since = 0; }
 
-	static bool lowStick(const manual_control_setpoint_s &m, const rc_channels_s &rc, uint64_t now)
+	static bool lowStick(const manual_control_setpoint_s &m, uint64_t now, uint64_t timeout)
 	{
-		// Unchanged sticks may be republished only after 300 ms. Require
-		// fresh corroboration from the decoded RC frame, not its heartbeat.
-		if (!m.valid || m.data_source != manual_control_setpoint_s::SOURCE_RC || !m.timestamp_sample
-		    || rc.signal_lost || rc.timestamp < m.timestamp_sample || rc.timestamp > now
-		    || now - rc.timestamp >= 200000 || !(m.throttle >= -1.f && m.throttle < -.5f)
-		    || !(fabsf(m.roll) < .1f && fabsf(m.pitch) < .1f && fabsf(m.yaw) < .1f)) { return false; }
-
-		const auto agrees = [&](int axis, float stick) {
-			const int n = rc.function[axis];
-			return n >= 0 && n < rc.channel_count && n < int(sizeof(rc.channels) / sizeof(rc.channels[0]))
-			       && fabsf(rc.channels[n] - stick) < .0001f;
-		};
-		return agrees(rc_channels_s::FUNCTION_THROTTLE, m.throttle) && agrees(rc_channels_s::FUNCTION_ROLL, m.roll)
-		       && agrees(rc_channels_s::FUNCTION_PITCH, m.pitch) && agrees(rc_channels_s::FUNCTION_YAW, m.yaw);
+		// PX4 owns source selection. Re-publication must not refresh the
+		// sample time or finish the descent dwell on a stale input.
+		return m.valid && m.timestamp_sample && m.timestamp_sample <= now && now - m.timestamp_sample < timeout
+		       && m.throttle >= -1.f && m.throttle < -.5f
+		       && fabsf(m.roll) < .1f && fabsf(m.pitch) < .1f && fabsf(m.yaw) < .1f;
 	}
 
 	// No VZ: PX4 can confirm landed via its minimum-thrust hysteresis
@@ -181,7 +146,7 @@ struct LandingIdle {
 		last = sample;
 		mode = nav;
 		// Outside a verified HOLD, require a new descent input at the deadline.
-		// A repeated, still-fresh last RC frame cannot complete the dwell.
+		// A repeated, still-fresh manual sample cannot complete the dwell.
 		if (sample - since < 150000 || (rechecked ? land.timestamp : descent_sample) < since + 150000) { return false; }
 		captured_at = sample;
 		return true;

@@ -436,12 +436,9 @@ private:
 		if (land.ground_contact && _h.local.v_z_valid && _h.local.z_valid && !_queued) {
 			if (_guidance == Guidance::Pilot && _mode != Modes::Mode::Stabilized) {
 				manual_control_setpoint_s m{};
-				rc_channels_s rc{};
-				input_rc_s raw{};
-				if (_manual.copy(&m) && _rc.copy(&rc) && _raw_rc.copy(&raw) && m.data_source == _source
-					  && m.timestamp_sample == _pilot_stamp && m.timestamp_sample >= _arm_time
-					  && candidate.receiverReady(raw, rc, m, hrt_absolute_time())) {
-					descent_sample = rc.timestamp;
+				if (_manual.copy(&m) && m.data_source == _source && m.timestamp_sample == _pilot_stamp
+				    && m.timestamp_sample >= _arm_time && kty::LandingIdle::lowStick(m, hrt_absolute_time(), _manual_timeout_us)) {
+					descent_sample = m.timestamp_sample;
 				}
 
 			} else if (route_land || (v.nav_state == Status::NAVIGATION_STATE_AUTO_LAND && _guidance == Guidance::Land)) {
@@ -657,6 +654,12 @@ private:
 		if (_params.update(&update) || !_checked) {
 			updateLandingLimits();
 			updateRouteLimits();
+
+			// Match ManualControlSelector's COM_RC_LOSS_T sample timeout.
+			float timeout{};
+			_manual_timeout_us = param_get(param_find("COM_RC_LOSS_T"), &timeout) == PX4_OK
+					     && timeout > 0.f && timeout * 1.e6f < float(UINT64_MAX)
+					     ? static_cast<uint64_t>(timeout * 1.e6f) : 0;
 
 			// Only the mixer inverse curve is live; report next-boot changes separately.
 			if (!_checked) {
@@ -1669,8 +1672,7 @@ private:
 	// Single writer on INS2. Keep the epoch restriction across in-process
 	// stop/start; never clear it on a mode change, kill or clock reset.
 	inline static kty::LandingIdle _landing{};
-	uORB::Subscription _raw_rc{ORB_ID(input_rc)};
-	uORB::Subscription _rc{ORB_ID(rc_channels)};
+	uint64_t _manual_timeout_us{};
 	uORB::Subscription _land{ORB_ID(vehicle_land_detected)};
 	uORB::Subscription _params{ORB_ID(parameter_update)};
 	bool _initialized{}, _configured{}, _checked{}, _pending_model{};
