@@ -1,0 +1,6 @@
+#!/bin/sh
+# Relative to the nominal X500 model: 20 g LW20 at -79 mm about Y,
+# plus a 1 g lidar link at -50 mm. Nominal values, not online estimates.
+param set-default KTY_JXX 0.024138
+param set-default KTY_JYY 0.024140
+param set-default KTY_JZZ 0.044014

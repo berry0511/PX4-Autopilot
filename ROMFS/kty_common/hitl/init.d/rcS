@@ -30,8 +30,15 @@ fi
 param set-default SYS_USB_AUTO 2
 param set-default USB_MAV_MODE 2
 param set-default MAV_PROTO_VER 2
-param set SYS_AUTOSTART 1001
-. ${R}etc/init.d/airframes/1001_rc_quad_x.hil
+param set-default SYS_AUTOSTART 1001
+# Dispatch only the compiled-in profiles via PX4's generated script.
+set VEHICLE_TYPE none
+. ${R}etc/init.d/rc.autostart
+if [ "$VEHICLE_TYPE" != mc ]
+then
+	echo "ERROR [kty] no matching simulation airframe"
+	set KTY_PLATFORM no
+fi
 param set IMU_GYRO_RATEMAX 250
 param set IMU_INTEG_RATE 250
 param set SENS_IMU_MODE 0
@@ -42,10 +49,6 @@ dataman start -r
 send_event start
 load_mon start
 if ! param compare SYS_HITL 1
-then
-	set KTY_PLATFORM no
-fi
-if ! param compare SYS_AUTOSTART 1001
 then
 	set KTY_PLATFORM no
 fi

@@ -31,7 +31,6 @@
 #if defined(KTY_SITL_RECEIPTS)
 #include <uORB/topics/kty_estimator_receipt.h>
 #endif
-#include <cstdlib>
 #include <drivers/drv_sensor.h>
 #include <uORB/topics/sensor_gps.h>
 #endif
@@ -79,14 +78,6 @@ public:
 	{
 #if defined(CONFIG_ARCH_BOARD_PX4_SITL)
 		const bool vehicle = argc == 2 && strcmp(argv[1], "-v") == 0;
-
-		if (vehicle) {
-			const char *model = std::getenv("PX4_SIM_MODEL");
-			if (!model || strcmp(model, "gz_x500") != 0) {
-				PX4_ERR("vehicle navigation requires gz_x500");
-				return PX4_ERROR;
-			}
-		}
 
 		const bool gazebo = vehicle || (argc == 2 && strcmp(argv[1], "-g") == 0);
 		const bool output = gazebo || (argc == 2 && strcmp(argv[1], "-n") == 0);

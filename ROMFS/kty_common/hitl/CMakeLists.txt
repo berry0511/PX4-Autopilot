@@ -1,4 +1,4 @@
-# Dedicated root keeps the PX4 airframe metadata scanner on 1001 only.
+# Dedicated root for adapted HITL airframes, independent of physical boards.
 if(NOT PX4_BOARD_LABEL STREQUAL "kty_hitl" OR NOT CONFIG_MODULES_KTY_ESTIMATOR
 	OR NOT CONFIG_MODULES_MAVLINK
 	OR NOT CONFIG_MODULES_KTY_CONTROL OR NOT CONFIG_MODULES_COMMANDER
@@ -44,17 +44,13 @@ set(quad airframes/1001_rc_quad_x.hil)
 hitl_file(init.d/${quad} ${quad})
 file(READ ${stage}/init.d/${quad} airframe)
 string(REPLACE "param set UAVCAN_ENABLE 0" "param set -s UAVCAN_ENABLE 0" airframe "${airframe}")
-# Use the same X500 design data as SITL. Dedicated HITL storage may
-# retain a previous geometry; apply the model as in the original HIL root.
-set(x500 ${CMAKE_CURRENT_SOURCE_DIR}/../init.d/rc.kty_x500)
-set_property(DIRECTORY APPEND PROPERTY CMAKE_CONFIGURE_DEPENDS ${x500})
-file(STRINGS ${x500} geometry REGEX "^param set ")
-list(APPEND geometry "param set MPC_THR_HOVER 0.6" "param set HIL_ACT_REV 0")
-string(REGEX REPLACE "param set-default CA_ROTOR[0-3]_[A-Z]+ [^\n]*\n" "" airframe "${airframe}")
-string(REPLACE ";" "\n" geometry "${geometry}")
-string(REPLACE "param set-default CA_" "param set CA_" airframe "${airframe}")
-string(REPLACE "param set-default HIL_ACT_" "param set HIL_ACT_" airframe "${airframe}")
-file(WRITE ${stage}/init.d/${quad} "${airframe}\n${geometry}\n")
+# Reuse native HIL defaults, then supply model defaults without overwriting
+# persisted geometry, drive parameters or channel mapping.
+hitl_file(../init.d/rc.kty_x500 rc.kty_x500)
+hitl_file(../init.d/rc.kty_lidar_down rc.kty_lidar_down)
+file(WRITE ${stage}/init.d/${quad}
+	"${airframe}\n. \${R}etc/init.d/rc.kty_x500\nparam set-default MPC_THR_HOVER 0.6\nparam set-default HIL_ACT_REV 0\n")
+hitl_file(init.d/airframes/1003_x500_lidar_down.hil airframes/1003_x500_lidar_down.hil)
 hitl_file(../init.d/rc.board_arch_defaults rc.board_arch_defaults)
 hitl_file(../init.d/rc.kty_apps rc.kty_apps)
 hitl_file(../init.d/rc.kty_defaults rc.mc_defaults)

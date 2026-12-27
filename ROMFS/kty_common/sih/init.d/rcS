@@ -27,8 +27,15 @@ then
 else
 	echo "WARN [kty] no SIH parameter persistence or logging"
 fi
-param set SYS_AUTOSTART 1100
-. ${R}etc/init.d/airframes/1100_rc_quad_x_sih.hil
+param set-default SYS_AUTOSTART 1100
+# Dispatch only the compiled-in profiles via PX4's generated script.
+set VEHICLE_TYPE none
+. ${R}etc/init.d/rc.autostart
+if [ "$VEHICLE_TYPE" != mc ]
+then
+	echo "ERROR [kty] no matching simulation airframe"
+	set KTY_PLATFORM no
+fi
 param set IMU_GYRO_RATEMAX 800
 param set IMU_INTEG_RATE 800
 param set SENS_IMU_MODE 0
@@ -39,10 +46,6 @@ dataman start -r
 send_event start
 load_mon start
 if ! param compare SYS_HITL 2
-then
-	set KTY_PLATFORM no
-fi
-if ! param compare SYS_AUTOSTART 1100
 then
 	set KTY_PLATFORM no
 fi

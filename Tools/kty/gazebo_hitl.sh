@@ -8,6 +8,11 @@ case "${1:-}" in
 esac
 [[ $# == 1 ]] || exit 2
 device=$1
+export PX4_SIM_MODEL=${PX4_SIM_MODEL:-gz_x500}
+if [[ ! $PX4_SIM_MODEL =~ ^gz_[[:alnum:]_]+$ ]]; then
+    echo "Invalid Gazebo model name" >&2; exit 2
+fi
+model=${PX4_SIM_MODEL#gz_}
 if [[ $device != --check ]]; then
     device=$(realpath -e "$device")
     [[ $device =~ ^/dev/(tty[^/]+|pts/[0-9]+)$ && -c $device && -r $device && -w $device ]] ||
@@ -35,19 +40,21 @@ export GZ_SIM_RESOURCE_PATH="$PX4_GZ_MODELS:$PX4_GZ_WORLDS:${GZ_SIM_RESOURCE_PAT
 export GZ_SIM_SERVER_CONFIG_PATH="$out/kty_server.config"
 cmake -Dgz_server_config="$GZ_SIM_SERVER_CONFIG_PATH" -P src/modules/simulation/gz_bridge/kty_server.cmake
 export GZ_SIM_SYSTEM_PLUGIN_PATH="$PWD/build/px4_sitl_kty/src/modules/simulation/gz_plugins:${GZ_SIM_SYSTEM_PLUGIN_PATH:-}"
-[[ -f $PX4_GZ_MODELS/x500/model.sdf && -f $PX4_GZ_WORLDS/default.sdf && -r $GZ_SIM_SERVER_CONFIG_PATH ]]
-# The bare X500 has no camera. Omit only the optional video plugin in this
+[[ -f $PX4_GZ_MODELS/$model/model.sdf && -f $PX4_GZ_WORLDS/default.sdf && -r $GZ_SIM_SERVER_CONFIG_PATH ]]
+# The supported profiles have no camera. Omit only the optional video plugin in this
 # launcher, without changing the stock server configuration or any SITL run.
 cfg=$(mktemp "$out/server.XXXXXX")
 sed '/filename="libGstCameraSystem.so"/d' "$GZ_SIM_SERVER_CONFIG_PATH" > "$cfg"
-export GZ_SIM_SERVER_CONFIG_PATH="$out/x500-server.config"
+export GZ_SIM_SERVER_CONFIG_PATH="$out/$model-server.config"
 mv "$cfg" "$GZ_SIM_SERVER_CONFIG_PATH"
+# Validate the bridge adapter before launching a world or opening a port.
+PYTHONPATH="$host:$PYTHONPATH" /usr/bin/python3 -c 'import bridge'
 if [[ $device == --check ]]; then
     exec /usr/bin/python3 "$host/test_hitl.py"
 fi
 # Never attach to another session or load a user model, world or speed override.
 export GZ_PARTITION="kty_hitl_${UID}_$$" GZ_IP=127.0.0.1
-export PX4_GZ_WORLD=default PX4_SIM_MODEL=gz_x500 px4_instance=0
+export PX4_GZ_WORLD=default px4_instance=0
 unset PX4_GZ_STANDALONE PX4_GZ_MODEL_NAME PX4_GZ_MODEL_POSE PX4_SIM_SPEED_FACTOR
 unset PX4_HOME_LAT PX4_HOME_LON PX4_HOME_ALT
 export PX4_GZ_NO_FOLLOW=1
@@ -65,10 +72,10 @@ cleanup() {
 }
 trap cleanup EXIT
 trap 'exit 130' INT TERM
-# Native rc launches gz sim and inserts X500. Consume its exact world/model
+# Native rc launches gz sim and inserts the selected model. Consume its exact world/model
 # arguments here instead of starting the PX4 POSIX uORB module.
 gz_bridge() {
-    [[ "$*" == "start -w default -n x500_0" ]] || exit 2
+    [[ "$*" == "start -w default -n ${PX4_SIM_MODEL#gz_}_0" ]] || exit 2
     /usr/bin/python3 -u "$host/bridge.py" "$device" "$3" "$5" &
     link_pid=$!
     rc=0

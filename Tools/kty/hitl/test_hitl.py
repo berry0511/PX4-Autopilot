@@ -139,6 +139,11 @@ def test():
         expect_error(lambda: tick(1.005))  # zero time cannot hide a failure
         expect_error(lambda: param("SYS_HITL", 2))
         assert read()[0].param_id == "SYS_HITL"
+        expect_error(lambda: param("SYS_AUTOSTART", 1003 if b.MODEL == "gz_x500" else 1001))
+        expect_error(lambda: param("HIL_ACT_FUNC2", 103))
+        expect_error(lambda: param("CA_ROTOR_COUNT", 6))
+        assert not link.confirmed
+        print("PASS rejects mismatched airframe, rotor count and motor mapping:", b.MODEL)
         for key, value in b.EXPECTED.items():
             param(key, value)
         assert not link.pending and link.confirmed and link.diag_missing and link.diag is None

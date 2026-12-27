@@ -1,4 +1,4 @@
-"""Gazebo Harmonic X500 measurements <-> PX4 HIL over a serial link."""
+"""Gazebo Harmonic measurements <-> PX4 HIL over a serial link."""
 import math
 import os
 from collections import deque
@@ -25,8 +25,14 @@ COMPONENT = int(os.environ.get("KTY_HITL_COMPID", mav.MAV_COMP_ID_PERIPHERAL))
 BAUD = int(os.environ.get("KTY_HITL_BAUD", "921600"))
 if not (1 <= SOURCE <= 255 and 1 <= COMPONENT <= 255 and BAUD > 0):
     raise ValueError("invalid MAVLink source identity or serial rate")
-EXPECTED = {"SYS_HITL": 1, "SYS_AUTOSTART": 1001, "IMU_INTEG_RATE": 250,
-            "IMU_GYRO_RATEMAX": 250, "HIL_ACT_REV": 0,
+# Profiles use the same four 1000 rad/s motors and native base_link sensors.
+# The optional LW20 is payload, not another estimator input.
+AIRFRAMES = {"gz_x500": 1001, "gz_x500_lidar_down": 1003}
+MODEL = os.environ.get("PX4_SIM_MODEL") or "gz_x500"
+if MODEL not in AIRFRAMES:
+    raise ValueError("No HITL adapter for " + MODEL)
+EXPECTED = {"SYS_HITL": 1, "SYS_AUTOSTART": AIRFRAMES[MODEL], "IMU_INTEG_RATE": 250,
+            "IMU_GYRO_RATEMAX": 250, "HIL_ACT_REV": 0, "CA_ROTOR_COUNT": 4,
             **{f"HIL_ACT_FUNC{i}": 100+i for i in range(1, 5)}}
 
 
@@ -192,7 +198,7 @@ class Link:
             self.last_kty, self.diag_stamp, self.diag = now, msg.time_usec, msg.data
         elif self.system and kind == "PARAM_VALUE" and msg.param_id in EXPECTED:
             if integer(msg) != EXPECTED[msg.param_id]:
-                raise RuntimeError("not X500 HITL: " + msg.param_id)
+                raise RuntimeError("HITL profile mismatch for " + MODEL + ": " + msg.param_id)
             self.pending.pop(msg.param_id, None)
         elif kind == "HIL_ACTUATOR_CONTROLS":
             self.ever_armed |= bool(msg.mode & ARMED)
@@ -325,6 +331,8 @@ class SensorInbox:
 
 
 def run(port, world, model):
+    if model != MODEL[3:] + "_0":
+        raise ValueError("Spawned model does not match the HITL adapter")
     node = gz.Node()
     pub = node.advertise(f"/{model}/command/motor_speed", Actuators)
     link = Link(port, lambda values: pub.publish(Actuators(velocity=values)))
@@ -354,7 +362,7 @@ def run(port, world, model):
                     raise RuntimeError(f"missing disarmed PX4 HIL heartbeat or parameters: {list(link.pending)}")
             elif not ready:
                 ready = now
-                print("HITL 1001 confirmed. Waiting for X500 measurements; controller readiness not established.")
+                print(f"HITL {AIRFRAMES[MODEL]} confirmed. Waiting for {MODEL} measurements; controller readiness not established.")
                 inbox.enable()
             inbox.pump(link, sensors)
             now = time.monotonic()
