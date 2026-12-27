@@ -198,7 +198,10 @@ Match device ID and session epoch. More than 2 s without a checksummed PVT or ma
 ends a reporting session (has_pvt=false). Repeated iTOW can keep the link alive, not the position. Consumers must still enforce
 freshness and session changes if the end marker is missed.
 
-KTY_PVT_STD_ID binds one N10 device; zero disables hardware input. The
+KTY_PVT_STD_ID binds one N10 device. KTY H743 defaults to -1, resolving
+the configured KTY_N10_CFG UART once at startup. Zero still disables
+hardware input. Positive IDs are explicit, with no automatic substitution.
+A missing or unassigned UART supplies no observations. The
 profile uses standard ground accuracy limits on every target (3500 mm).
 Flight-state sampling on SITL is diagnostic only. No simulator-only
 retention threshold, substitute control authority or landing decision.

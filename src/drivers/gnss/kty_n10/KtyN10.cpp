@@ -63,21 +63,9 @@ public:
 			return nullptr;
 		}
 
-		// Match the PX4 serial device identity on /dev/ttyS<n>.
-		const size_t len = strlen(port);
-		size_t start = len;
+		const int bus = n10SerialBus(port);
 
-		while (start && port[start - 1] >= '0' && port[start - 1] <= '9') { --start; }
-
-		if (start == len) { return nullptr; }
-
-		unsigned bus = 0;
-
-		for (size_t i = start; i < len; ++i) {
-			bus = bus * 10 + (port[i] - '0');
-
-			if (bus > 31) { return nullptr; }
-		}
+		if (bus < 0) { return nullptr; }
 
 		return new N10(port, static_cast<uint8_t>(bus), static_cast<uint32_t>(baud));
 	}

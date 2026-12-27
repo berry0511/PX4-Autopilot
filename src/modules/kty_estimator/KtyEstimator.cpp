@@ -748,6 +748,53 @@ private:
 		return fresh && state.airborne;
 	}
 
+	// Resolve once, before consuming any PVT. Never bind by arrival order or
+	// follow another receiver when the configured port goes silent.
+	static int32_t configuredN10()
+	{
+#if defined(CONFIG_ARCH_BOARD_MICOAIR_H743_V2) && defined(CONFIG_DRIVERS_GNSS_KTY_N10)
+		int32_t config{};
+
+		if (param_get(param_find("KTY_N10_CFG"), &config) != PX4_OK) { return 0; }
+
+		// H743 ports from px4_boardconfig.h; values are PX4 serial profile
+		// indices (Tools/serial/generate_config.py), not physical bus numbers.
+		const char *path = nullptr;
+
+		switch (config) {
+		case 6: path = CONFIG_BOARD_SERIAL_URT6; break;
+
+		case 101: path = CONFIG_BOARD_SERIAL_TEL1; break;
+
+		case 102: path = CONFIG_BOARD_SERIAL_TEL2; break;
+
+		case 103: path = CONFIG_BOARD_SERIAL_TEL3; break;
+
+		case 104: path = CONFIG_BOARD_SERIAL_TEL4; break;
+
+		case 201: path = CONFIG_BOARD_SERIAL_GPS1; break;
+
+		case 202: path = CONFIG_BOARD_SERIAL_GPS2; break;
+
+		case 300: path = CONFIG_BOARD_SERIAL_RC; break;
+
+		default: return 0;
+		}
+
+		const int bus = kty::n10SerialBus(path);
+
+		if (bus < 0) { return 0; }
+
+		device::Device::DeviceId id{};
+		id.devid_s.bus_type = device::Device::DeviceBusType_SERIAL;
+		id.devid_s.bus = static_cast<uint8_t>(bus);
+		id.devid_s.devtype = DRV_GPS_DEVTYPE_N10;
+		return static_cast<int32_t>(id.devid);
+#else
+		return 0;
+#endif
+	}
+
 	bool configurePvt()
 	{
 		auto &normal = _positions[0].device;
@@ -755,7 +802,9 @@ private:
 		       && param_get(param_find("KTY_PVT_STD_X"), &_arms[0].forward) == PX4_OK
 		       && param_get(param_find("KTY_PVT_STD_Y"), &_arms[0].left) == PX4_OK
 		       && param_get(param_find("KTY_PVT_STD_Z"), &_arms[0].up) == PX4_OK
-		       && normal >= 0;
+		       && normal >= -1;
+
+		if (ok && normal == -1) { normal = configuredN10(); }
 
 		for (const auto &arm : _arms) {
 			if (!PX4_ISFINITE(arm.forward) || !PX4_ISFINITE(arm.left) || !PX4_ISFINITE(arm.up)) {
