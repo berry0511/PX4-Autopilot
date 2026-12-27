@@ -673,7 +673,7 @@ private:
 		}
 
 		// Layout changes follow the native allocator, not parameter delivery.
-		_configured = _native.refreshGeometry() && _land_max > 0.f;
+		_configured = _native.refreshGeometry(update.timestamp) && _land_max > 0.f;
 
 		if (!_configured || !_native.readyAt(_ready_sample)) { _ready_sample = 0; }
 

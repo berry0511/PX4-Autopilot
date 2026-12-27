@@ -121,8 +121,31 @@ public:
 		return trimReady() && observation > _geometry_stamp && !_geometry.updated();
 	}
 
-	bool refreshGeometry()
+	static int32_t mixingMode()
 	{
+		int32_t mode{}, method{};
+		// Multirotor AUTO selects sequential desaturation. Plain
+		// pseudo-inverse clips directly regardless of MC_AIRMODE.
+		if (param_get(param_find("CA_METHOD"), &method) != PX4_OK) { return unknown_mode; }
+		if (method == 0) { return -1; }
+
+		const bool sequential = method == 1 || method == 2;
+		return sequential && param_get(param_find("MC_AIRMODE"), &mode) == PX4_OK
+			   && mode >= 0 && mode <= 2 ? mode : unknown_mode;
+	}
+
+	bool refreshGeometry(uint64_t notice = 0)
+	{
+		if (notice || _requested_mode == unknown_mode) {
+			const int32_t requested = mixingMode();
+
+			if (requested != _requested_mode) {
+				_requested_mode = requested;
+				_mode_notice = notice;
+				_airmode = unknown_mode;
+			}
+		}
+
 		const unsigned previous = _geometry.get_last_generation();
 		kty_allocation_geometry_s g{};
 
@@ -161,10 +184,11 @@ public:
 			}
 		}
 
-		// PX4 reloads the desaturation mode before rebuilding geometry.
-		// Do not spend a new rise budget on an early parameter notice.
-		int32_t mode{};
-		_airmode = param_get(param_find("MC_AIRMODE"), &mode) == PX4_OK ? mode : 0;
+		// A new parameter value is not a receipt for a queued matrix.
+		// Until epochs agree, budget for both mixing orders, with no
+		// rise or temporary yaw allowance. This never revokes readiness.
+		const int32_t current = mixingMode();
+		_airmode = current == _requested_mode && g.timestamp > _mode_notice ? current : unknown_mode;
 
 		if (!changed) { return true; }
 
@@ -291,6 +315,9 @@ public:
 		};
 
 		double scale = 1.;
+		// Plain inverse and full airmode mix all axes together. Yaw
+		// can itself make an otherwise saturated R/P request feasible.
+		bool fits = airmode == -1 || airmode == 2;
 
 		for (int i = 0; i < count; ++i) {
 			const double lift = -double(mix(i, THRUST_Z));
@@ -299,6 +326,11 @@ public:
 			const double upper = double(hi(i)) - double(trim(i));
 
 			if (!(lower <= 0. && upper >= 0.) || !std::isfinite(d) || !std::isfinite(lift)) { return {}; }
+
+			if (fits) {
+				const double full = d + lift * double(collective) + double(mix(i, YAW)) * double(turn);
+				fits = full >= lower && full <= upper;
+			}
 
 			// SequentialDesaturation::computeDesaturationGain skips
 			// |lift| < .2. Such a rotor cannot request a rise by itself.
@@ -323,6 +355,8 @@ public:
 			}
 		}
 
+		if (fits) { return {1.f, 1.f, collective}; }
+
 		scale = feasible(scale);
 
 		// Preserve the requested collective whenever it belongs to the
@@ -341,7 +375,13 @@ public:
 
 		// In full airmode PX4 mixes yaw *before* desaturating lift.
 		// Keep all of that available interval, including the original
-		// common point. Other modes add yaw after desaturating R/P.
+		// common point. In modes 0/1 mixYaw allows a temporary 15%
+		// overshoot, then reduces lift. Require final feasibility at
+		// a single reduced collective. No such margin for direct clip.
+		const bool separate_yaw = airmode == 0 || airmode == 1;
+
+		if (separate_yaw) { bounds[0].high = reference; }
+
 		for (int i = 0; i < count; ++i) {
 			const double differential = double(mix(i, ROLL)) * double(roll) + double(mix(i, PITCH)) * double(pitch);
 			const double neutral = double(trim(i)) + scale * differential;
@@ -350,13 +390,15 @@ public:
 			const double lower = double(lo(i)) - neutral;
 			const double upper = double(hi(i)) - neutral;
 
-			if (airmode == 2 && fabs(lift) > 0.) { add(lift, lower, upper, change); }
+			if ((separate_yaw || airmode == 2) && fabs(lift) > 0.) { add(lift, lower, upper, change); }
 
 			if (airmode != 2 || fabs(lift) < double(.2f)) {
 				const double fixed = lift * (airmode == 2 ? sent : reference);
 
 				if (change > 0.) {
-					yaw_limit = fmin(yaw_limit, (upper - fixed) / change);
+					const double extra = separate_yaw && lift >= double(.2f)
+							     ? double(.15f) * (double(hi(i)) - double(lo(i))) : 0.;
+					yaw_limit = fmin(yaw_limit, (upper + extra - fixed) / change);
 
 				} else if (change < 0.) {
 					yaw_limit = fmin(yaw_limit, (lower - fixed) / change);
@@ -610,7 +652,10 @@ private:
 	static constexpr double yaw = .5 / 90.;
 	uORB::Subscription _geometry{ORB_ID(kty_allocation_geometry)};
 	uint64_t _geometry_stamp{};
-	int32_t _airmode{};
+	static constexpr int32_t unknown_mode = -2;
+	uint64_t _mode_notice{};
+	int32_t _requested_mode{unknown_mode};
+	int32_t _airmode{unknown_mode};
 	bool _valid{}, _new_geometry{}, _trim_ok{}, _seen_geometry{};
 	matrix::Matrix<float, NUM_AXES, NUM_ACTUATORS> _matrix{};
 	QuadRateLoop::Applied _applied{};
