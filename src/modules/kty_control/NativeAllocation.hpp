@@ -789,11 +789,19 @@ public:
 			    && r.published == _applied.completed && r.returned >= r.published && r.returned <= now
 			    && count && count <= actuator_motors_s::NUM_CONTROLS && r.mask == (1u << count) - 1
 			    && !(r.mapping >> (4 * count)) && fabsf(r.factor - _parameters[6]) <= 0.f) {
-				if (_fit_owner != r.owner || _fit_mapping != r.mapping) {
-					_fit_owner = r.owner;
-					_fit_mapping = r.mapping;
+				// A failed cached call or a transient second provider can
+				// come and go entirely between feedback ticks.
+				const bool same = r.sequence == _fit_sequence && r.generation == _fit_generation;
+				const bool next = r.sequence == _fit_sequence + 1 && r.generation == _fit_generation + 1;
+
+				if (_fit_owner != r.owner || _fit_mapping != r.mapping || (!same && !next)) {
 					sample.environment_unsettled = true;
 				}
+
+				_fit_owner = r.owner;
+				_fit_mapping = r.mapping;
+				_fit_sequence = r.sequence;
+				_fit_generation = r.generation;
 
 				_fit = _applied;
 				_fit.completed = r.returned;
@@ -910,8 +918,8 @@ private:
 	uORB::Publication<kty_allocation_receipt_s> _receipt{ORB_ID(kty_allocation_receipt)};
 	bool _valid{}, _new_geometry{}, _trim_ok{}, _seen_geometry{};
 	matrix::Matrix<float, NUM_AXES, NUM_ACTUATORS> _matrix{};
-	unsigned _motor_generation{};
-	uint64_t _fit_owner{}, _fit_mapping{};
+	unsigned _motor_generation{}, _fit_generation{};
+	uint64_t _fit_owner{}, _fit_mapping{}, _fit_sequence{};
 	QuadRateLoop::Applied _applied{}, _fit{};
 	FeedbackWindow _window{};
 	Request<vehicle_torque_setpoint_s> _torque{ORB_ID(vehicle_torque_setpoint)};

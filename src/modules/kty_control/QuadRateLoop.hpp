@@ -249,6 +249,7 @@ public:
 		_operating_point = .5;
 		_fit_sample = _fit_gyro = 0;
 #ifdef KTY_PX4_ALLOCATION
+		_last_learned = 0;
 		_pending_fit = {};
 #endif
 		for (auto &fit : _response) { fit = {}; }
@@ -495,7 +496,7 @@ private:
 			// A real reply can precede the first gyro measurement reflecting it.
 			// Retain one bounded learning pair only. This is NOT a drive prediction.
 			if (_pending_fit.sample && s.time_us - _pending_fit.sample > 2 * control_period) { freezeFit(); }
-			if (!_pending_fit.sample && receipt && reply.sample != _fit_sample) { _pending_fit = reply; }
+			if (!_pending_fit.sample && receipt && reply.sample > _last_learned) { _pending_fit = reply; }
 			if (_pending_fit.sample && gyro_time > _fit_gyro
 			    && (!s.measurement || _pending_fit.completed < gyro_time)) {
 				const Applied data = _pending_fit;
@@ -507,6 +508,7 @@ private:
 				if (!adjacent || data.sample <= _fit_sample ||
 				    (_fit_gyro && gyro_time - _fit_gyro > 3 * control_period)) { freezeFit(); }
 				const double dt = _fit_gyro ? double(gyro_time - _fit_gyro) * 1.e-6 : Timing::control_dt;
+				_last_learned = data.sample;
 				_fit_sample = data.sample;
 				_fit_gyro = gyro_time;
 				if (_model.physical) {
@@ -523,7 +525,7 @@ private:
 					_response[i].observe(s.gyro(i), data.realized(i) * _model.gain(i) * slope, alpha, dt);
 				}
 			}
-			if (receipt && reply.sample > _fit_sample && !_pending_fit.sample) { _pending_fit = reply; }
+			if (receipt && reply.sample > _last_learned && !_pending_fit.sample) { _pending_fit = reply; }
 			if (!receipt && missing && _fit_sample && s.time_us - _fit_sample >= 3 * control_period + Timing::period_us) {
 				freezeFit();
 			}
@@ -715,6 +717,8 @@ private:
 	RateObserver _axes[3]{};
 	VerticalObserver _vertical{};
 #ifdef KTY_PX4_ALLOCATION
+	// A short fit freeze discards history, not the consumed watermark.
+	uint64_t _last_learned{};
 	Applied _held{}, _pending_fit{};
 #else
 	QuadAllocation _held{};

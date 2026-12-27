@@ -15,7 +15,7 @@ class CurveReceipt
 {
 public:
 	struct Record {
-		uint64_t sample{}, published{}, returned{}, owner{}, mapping{};
+		uint64_t sample{}, published{}, returned{}, owner{}, mapping{}, sequence{};
 		unsigned generation{}, mask{};
 		float factor{};
 		bool success{}, usable{};
@@ -27,6 +27,7 @@ public:
 		auto &s = state();
 		_owner = ++s.epoch;
 		++s.users;
+		++s.sequence;
 		s.latest = {};
 	}
 
@@ -36,6 +37,7 @@ public:
 		auto &s = state();
 		++s.epoch;
 		--s.users;
+		++s.sequence;
 		s.latest = {};
 	}
 
@@ -53,6 +55,7 @@ public:
 		Guard lock;
 		auto &s = state();
 		s.latest = {};
+		_input.sequence = ++s.sequence;
 		_epoch = s.users == 1 ? s.epoch : 0;
 	}
 
@@ -65,7 +68,10 @@ public:
 
 		if (!fresh) {
 			// A cached callback cannot certify a failed or missed conversion.
-			if (!usable || mapping != s.latest.mapping || !success) { s.latest = {}; }
+			if (!usable || mapping != s.latest.mapping || !success) {
+				++s.sequence;
+				s.latest = {};
+			}
 
 			return;
 		}
@@ -104,7 +110,7 @@ private:
 
 	struct Shared {
 		Record latest;
-		uint64_t epoch;
+		uint64_t epoch, sequence;
 		unsigned users;
 	};
 
