@@ -83,7 +83,11 @@ public:
 		// THR_MDL_FAC is live in FunctionMotors. Do not fit a command from
 		// the previous curve to a measurement on the new one. This also
 		// drops pending fits for the reference (unit slope) profile.
-		if (p[6] != _parameters[6]) {
+		if (fabsf(p[6] - _parameters[6]) > 0.f) {
+			// Output drivers poll parameter_update at 1 s intervals. Exclude
+			// the poll interval plus one normal 50 ms backup from fitting.
+			// This is not an acknowledgement from the output driver.
+			_curve_transition_end = hrt_absolute_time() + 1050000;
 			_parameters[6] = p[6];
 			_model.inverse = p[6] > FLT_EPSILON && p[6] <= 1.f ? p[6] : 0.f;
 			_window.reset();
@@ -262,6 +266,9 @@ public:
 	void feedback(QuadRateLoop::Sample &sample, uint64_t now)
 	{
 		sample.dynamics = _model;
+		if (_curve_transition_end && sample.time_us <= _curve_transition_end + 2 * Timing::period_us * Timing::control_divisor) {
+			sample.environment_unsettled = true;
+		}
 		sample.geometry_changed = _new_geometry;
 		_new_geometry = false;
 		sample.learning = nullptr;
@@ -347,7 +354,7 @@ public:
 	}
 
 private:
-	uint64_t _first_read{};
+	uint64_t _first_read{}, _curve_transition_end{};
 	static constexpr unsigned model_count = 11;
 	using ModelParameters = float[model_count];
 
