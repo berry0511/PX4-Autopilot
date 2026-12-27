@@ -1,0 +1,50 @@
+#pragma once
+
+#include <stdint.h>
+#include <stddef.h>
+
+namespace uORB
+{
+
+// Latest diagnostic state of a primary torque poll. Not proof of calculation,
+// acceptance, freshness or delivery. A reader can skip intermediate events.
+struct KtyAllocationIO {
+	struct Stamp {
+		uint64_t timestamp;
+		uint64_t sample;
+		unsigned generation;
+	};
+
+	uint64_t sequence; // per slot, across owner lifetimes
+	uint64_t instance; // pair with slot
+	uint64_t cycle;
+	Stamp torque;
+	Stamp thrust_input;
+	Stamp output;
+	bool active;
+	bool torque_read;
+	bool thrust_attempted;
+	bool thrust_read;
+	bool thrust_advanced;
+	bool output_attempted;
+	bool api_success;
+	bool generation_known;
+
+	static constexpr unsigned capacity = 2;
+	static bool readAfter(unsigned slot, uint64_t previous, KtyAllocationIO &out);
+	static unsigned untracked();
+
+private:
+	friend class SubscriptionCallbackWorkItem;
+	template<bool> friend class SubscriptionIntervalBase;
+	friend class Subscription;
+	friend class PublicationBase;
+	static void bind(const void *owner, size_t size, const void *callback);
+	static void unbind(const void *callback);
+	static void poll(const void *callback, const void *data, unsigned generation);
+	static void thrust(const void *endpoint, const void *data, unsigned generation, bool advanced);
+	static bool owns(const void *endpoint);
+	static void motors(const void *endpoint, const void *data, bool ok, unsigned before, unsigned after);
+};
+
+} // namespace uORB

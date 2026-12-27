@@ -43,8 +43,18 @@
 #include <px4_platform_common/px4_work_queue/WorkItem.hpp>
 #include <drivers/drv_hrt.h>
 
+#if defined(CONFIG_MODULES_KTY_CONTROL)
+#include "KtyAllocationIO.hpp"
+class ControlAllocator;
+#endif
+
 namespace uORB
 {
+
+#if defined(CONFIG_MODULES_KTY_CONTROL)
+template<class T> struct KtyAllocatorOwner {};
+template<> struct KtyAllocatorOwner<::ControlAllocator> { using type = int; };
+#endif
 
 // Subscription wrapper class with callbacks on new publications
 //
@@ -140,8 +150,25 @@ public:
 	{
 	}
 
+#if defined(CONFIG_MODULES_KTY_CONTROL)
+	// Only the actual allocator's primary torque callback enrolls its owner.
+	template<class T, typename KtyAllocatorOwner<T>::type = 0>
+	SubscriptionCallbackWorkItem(T *owner, const orb_metadata *meta, uint8_t instance = 0) :
+		SubscriptionCallbackWorkItem(static_cast<px4::WorkItem *>(owner), meta, instance)
+	{
+		if (instance == 0 && _subscription.orb_id() == ORB_ID::vehicle_torque_setpoint) {
+			KtyAllocationIO::bind(owner, sizeof(T), &_subscription);
+		}
+	}
+#endif
+
 	virtual ~SubscriptionCallbackWorkItem()
 	{
+#if defined(CONFIG_MODULES_KTY_CONTROL)
+		if (_subscription.orb_id() == ORB_ID::vehicle_torque_setpoint) {
+			KtyAllocationIO::unbind(&_subscription);
+		}
+#endif
 		unregisterCallback();
 	}
 
