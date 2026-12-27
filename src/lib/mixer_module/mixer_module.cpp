@@ -527,6 +527,7 @@ MixingOutput::limitAndUpdateOutputs(float outputs[MAX_ACTUATORS], bool has_updat
 	// All motor channels in this mixer share one FunctionMotors provider.
 	// Make one group decision after native output selection so neither
 	// ramping nor a termination failsafe can undo a flight stop.
+	_motor_fault = false;
 	bool checked = false;
 	bool stop = false;
 
@@ -538,7 +539,9 @@ MixingOutput::limitAndUpdateOutputs(float outputs[MAX_ACTUATORS], bool has_updat
 		if (!checked && _functions[i]) {
 			hrt_abstime sample{};
 			_functions[i]->getLatestSampleTimestamp(sample);
-			stop = kty::MotorDeadline::stop(_armed, _functions[i]->completeMotorSample(), sample, hrt_absolute_time());
+			const auto edge = _armed.armed_time > _armed.authorization_timestamp ? _armed.armed_time : _armed.authorization_timestamp;
+			stop = kty::MotorDeadline::stop(_armed, _functions[i]->completeMotorSample(edge), sample, hrt_absolute_time(),
+						       &_motor_fault);
 			checked = true;
 		}
 

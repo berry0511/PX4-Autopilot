@@ -25,6 +25,20 @@ inline bool validMotorGroup(const Motors &motors, int count)
 }
 
 #if defined(CONFIG_MODULES_KTY_CONTROL)
+inline bool oneStopped(unsigned mask, int count)
+{
+	return count > 1 && count <= 16 && mask && !(mask & (mask - 1u)) && mask < (1u << count);
+}
+
+// A stop cannot authorize the first flight allocation. The anchor
+// must be a complete command from the current authorization interval.
+template<typename Proof>
+inline bool anchoredStop(const Proof &proof, uint64_t edge)
+{
+	return oneStopped(proof.stop_mask, proof.motor_count) && proof.full_sample > edge
+	       && proof.full_sample < proof.timestamp_sample;
+}
+
 // Single controller writer, output providers read only. Do not let an
 // uncommitted CA_ROTOR_COUNT change authorize a partial first frame.
 inline px4::atomic<int> &confirmedMotorCount()

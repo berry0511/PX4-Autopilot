@@ -146,8 +146,18 @@ bool PWMOut::updateOutputs(float outputs[MAX_ACTUATORS], unsigned num_outputs, u
 	/* Trigger all timer's channels in Oneshot mode to fire
 	 * the oneshots with updated values.
 	 */
+#if defined(CONFIG_MODULES_KTY_CONTROL)
+	const uint32_t stop = _pwm_initialized ? _mixing_output.motorStopEdge(outputs, num_outputs, _pwm_mask,
+			      num_control_groups_updated > 0) : 0;
+#endif
+
 	if (num_control_groups_updated > 0) {
 		up_pwm_update(_pwm_mask);
+
+#if defined(CONFIG_MODULES_KTY_CONTROL)
+	} else if (stop) {
+		up_pwm_update(stop);
+#endif
 	}
 
 	return true;

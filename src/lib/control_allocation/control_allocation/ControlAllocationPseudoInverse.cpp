@@ -52,6 +52,9 @@ px4::atomic<int> published{};
 px4::atomic<int> recorded_columns{0};
 px4::atomic<uint32_t> missed_writes{};
 KtyAllocationSnapshot snapshots[2]{};
+// Independent of pinned readers. Never mutate a published matrix.
+px4::atomic<uint32_t> stopped[2]{};
+px4::atomic_bool observed[2]{};
 uint64_t last_sequence{};
 uint64_t last_instance{};
 }
@@ -67,7 +70,11 @@ bool KtyAllocationSnapshot::readAfter(uint64_t previous, KtyAllocationSnapshot &
 	// before we can read. Subsequent writers will avoid this slot.
 	const bool newer = !writing.load() && published.load() == index && snapshots[index].sequence > previous;
 
-	if (newer) { out = snapshots[index]; }
+	if (newer) {
+		out = snapshots[index];
+		out.stop_observed = observed[index].load();
+		out.stop_mask = out.stop_observed ? stopped[index].load() : 0;
+	}
 
 	pinned.store(0);
 	return newer;
@@ -83,8 +90,27 @@ uint32_t KtyAllocationSnapshot::missedWrites()
 	return missed_writes.load();
 }
 
+void ControlAllocation::recordMotorStop(ActuatorBitmask mask)
+{
+	const auto ticket = _stop_ticket.sequence;
+	_stop_ticket.sequence = 0;
+	bool expected = false;
+
+	if (!ticket || !writing.compare_exchange(&expected, true)) { return; }
+
+	const int index = published.load();
+
+	if (snapshots[index].sequence == ticket) {
+		stopped[index].store(mask);
+		observed[index].store(true);
+	}
+
+	writing.store(false);
+}
+
 void ControlAllocationPseudoInverse::recordCalculation(bool sequential, int32_t airmode)
 {
+	_stop_ticket.sequence = 0;
 	++_trace.calculation;
 	bool expected = false;
 
@@ -116,6 +142,8 @@ void ControlAllocationPseudoInverse::recordCalculation(bool sequential, int32_t 
 	_actuator_min.copyTo(latest.minimum);
 	_actuator_max.copyTo(latest.maximum);
 	_actuator_sp.copyTo(latest.raw);
+	observed[index].store(false);
+	_stop_ticket.sequence = latest.sequence;
 	published.store(index);
 	recorded_columns.store(latest.count);
 	writing.store(false);

@@ -67,7 +67,7 @@ public:
 	virtual uORB::SubscriptionCallbackWorkItem *subscriptionCallback() { return nullptr; }
 
 #if defined(CONFIG_MODULES_KTY_CONTROL)
-	virtual hrt_abstime completeMotorSample() const { return 0; }
+	virtual hrt_abstime completeMotorSample(hrt_abstime) const { return 0; }
 #endif
 
 	virtual bool getLatestSampleTimestamp(hrt_abstime &t) const { return false; }

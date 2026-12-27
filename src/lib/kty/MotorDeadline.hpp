@@ -42,15 +42,25 @@ public:
 
 	// Shared across output modules. Check the original motor sample,
 	// never the backup publisher's timestamp or the reader's wake time.
-	static bool stop(const actuator_armed_s &armed, uint64_t complete, uint64_t sample, uint64_t now)
+	static bool stop(const actuator_armed_s &armed, uint64_t complete, uint64_t sample, uint64_t now, bool *fault = nullptr)
 	{
+		if (fault) { *fault = false; }
+
 		if (!armed.armed && !armed.termination) { return false; }
-		if (armed.force_motor_stop) { return true; }
+		if (armed.force_motor_stop) {
+			if (fault) { *fault = true; }
+
+			return true;
+		}
 
 		Guard guard;
 		auto &s = state();
 
-		if (s.trip.arm) { return true; }
+		if (s.trip.arm) {
+			if (fault) { *fault = true; }
+
+			return true;
+		}
 
 		// Native tests, calibration, manual kill and termination retain
 		// their own policies unless a flight fault already requires stop.
@@ -65,6 +75,8 @@ public:
 		const bool late_sample = sample > s.edge && expired(sample, now);
 
 		if (expired(complete, now) || late_sample) {
+			if (fault) { *fault = true; }
+
 			s.trip = {s.arm, s.edge, late_sample ? sample : complete, now};
 			return true;
 		}

@@ -62,6 +62,8 @@ struct KtyAllocationSnapshot {
 	int count;               // allocation columns, not necessarily motors
 	int32_t airmode;
 	bool sequential;
+	bool stop_observed;
+	uint32_t stop_mask;
 	float effectiveness[axes * slots];
 	float mix[slots * axes];
 	float scale[axes];

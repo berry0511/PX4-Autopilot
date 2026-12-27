@@ -39,6 +39,7 @@
 #if defined(CONFIG_MODULES_KTY_CONTROL)
 #include <lib/kty/MotorCurve.hpp>
 #include <lib/kty/MotorDeadline.hpp>
+#include <uORB/topics/kty_allocation_receipt.h>
 #endif
 
 /**
@@ -65,6 +66,12 @@ public:
 
 	void update() override
 	{
+#if defined(CONFIG_MODULES_KTY_CONTROL)
+		// Collection may trail the output callback. Check the prior
+		// generation before replacing it, as well as the incoming one.
+		collectStop();
+#endif
+
 		if (_topic.update(&_data)) {
 #if defined(CONFIG_MODULES_KTY_CONTROL)
 			// An isolated stopped motor after authorization is not a
@@ -73,8 +80,21 @@ public:
 			const auto now = hrt_absolute_time();
 			_source = _data.timestamp_sample <= _data.timestamp && _data.timestamp <= now ? _data.timestamp_sample : 0;
 
+			_pending_stop = 0;
+
 			if (_source > _complete && !kty::MotorDeadline::expired(_source, now) && kty::validMotorGroup(_data)) {
 				_complete = _source;
+
+			} else if (_source > _complete && _complete && !kty::MotorDeadline::expired(_source, now)) {
+				const int count = kty::confirmedMotorCount().load();
+
+				if (count > 1 && count <= actuator_motors_s::NUM_CONTROLS && KtyAllocationSnapshot::latestColumns() == count) {
+					for (int i = 0; i < count; ++i) {
+						if (std::isnan(_data.control[i])) { _pending_stop |= 1u << i; }
+					}
+
+					collectStop();
+				}
 			}
 
 #endif
@@ -83,7 +103,10 @@ public:
 	}
 
 #if defined(CONFIG_MODULES_KTY_CONTROL)
-	hrt_abstime completeMotorSample() const override { return _complete; }
+	hrt_abstime completeMotorSample(hrt_abstime edge) const override
+	{
+		return _complete > edge && _anchor > edge && _stopped > _complete ? _stopped : _complete;
+	}
 #endif
 
 	float value(OutputFunction func) override { return _data.control[(int)func - (int)OutputFunction::Motor1]; }
@@ -154,6 +177,23 @@ private:
 	actuator_motors_s _data{};
 	const float &_thrust_factor;
 #if defined(CONFIG_MODULES_KTY_CONTROL)
-	hrt_abstime _complete{}, _source{};
+	void collectStop()
+	{
+		if (!_pending_stop) { return; }
+
+		kty_allocation_receipt_s proof{};
+
+		if (_receipt.copy(&proof) && proof.motor_generation && proof.motor_generation == _topic.get_last_generation()
+		    && proof.timestamp == _data.timestamp && proof.timestamp_sample == _source && _source > _stopped
+		    && proof.stop_mask == _pending_stop && kty::anchoredStop(proof, 0)) {
+			_stopped = _source;
+			_anchor = proof.full_sample;
+			_pending_stop = 0;
+		}
+	}
+
+	uORB::Subscription _receipt{ORB_ID(kty_allocation_receipt)};
+	hrt_abstime _complete{}, _source{}, _anchor{}, _stopped{};
+	unsigned _pending_stop{};
 #endif
 };

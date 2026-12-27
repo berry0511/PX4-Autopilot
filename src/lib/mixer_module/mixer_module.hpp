@@ -164,6 +164,38 @@ public:
 	void setMaxTopicUpdateRate(unsigned max_topic_update_interval_us);
 
 	const actuator_armed_s &armed() const { return _armed; }
+
+#if defined(CONFIG_MODULES_KTY_CONTROL)
+	// Only PWMOut and PWMSim opt in. Track the last normal handoff,
+	// not a register write during an idle callback. Never alter has_updates.
+	uint32_t motorStopEdge(const float *outputs, unsigned count, uint32_t enabled, bool updated)
+	{
+		uint32_t powered = 0;
+		uint32_t stopped = 0;
+
+		for (unsigned i = 0; i < count; ++i) {
+			if (!(enabled & (1u << i)) || !isMotor(i)) { continue; }
+
+			if (fabsf(outputs[i] - _disarmed_value[i]) < 0.5f) {
+				stopped |= 1u << i;
+
+			} else if (_armed.armed && !_armed.in_esc_calibration_mode) {
+				powered |= 1u << i;
+			}
+		}
+
+		const uint32_t trigger = _motor_fault && !updated ? _sent_motors & stopped : 0;
+
+		if (updated) {
+			_sent_motors = powered;
+
+		} else {
+			_sent_motors &= ~trigger;
+		}
+
+		return trigger;
+	}
+#endif
 	bool isActuatorTestRunning() const { return _actuator_test.inTestMode(); }
 
 	void setAllFailsafeValues(uint16_t value);
@@ -265,6 +297,10 @@ private:
 	uORB::PublicationMulti<actuator_outputs_s> _outputs_pub{ORB_ID(actuator_outputs)};
 
 	actuator_armed_s _armed{};
+#if defined(CONFIG_MODULES_KTY_CONTROL)
+	bool _motor_fault{};
+	uint32_t _sent_motors{};
+#endif
 
 	unsigned _max_topic_update_interval_us{0}; ///< max topic update interval (0=unlimited)
 

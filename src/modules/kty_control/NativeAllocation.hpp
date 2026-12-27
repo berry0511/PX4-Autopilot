@@ -11,6 +11,7 @@
 #include <uORB/Publication.hpp>
 #include <uORB/Subscription.hpp>
 #include <uORB/topics/actuator_motors.h>
+#include <uORB/topics/actuator_armed.h>
 #include <uORB/topics/vehicle_thrust_setpoint.h>
 #include <uORB/topics/vehicle_torque_setpoint.h>
 
@@ -246,7 +247,35 @@ private:
 
 		// PX4 fills all unused motor slots with NaN. Matrix columns
 		// alone can include servos; finite outputs alone can omit a stop.
-		if (!validMotorGroup(motors, g.count)) { return; }
+		uint16_t stopped_mask = 0;
+
+		if (!validMotorGroup(motors, g.count)) {
+			actuator_armed_s auth{};
+
+			if (!g.stop_observed || !oneStopped(g.stop_mask, g.count) || g.count > actuator_motors_s::NUM_CONTROLS
+			    || !_valid || g.instance != _library || g.revision != _revision || io.instance != _module
+			    || _num_actuators != g.count || !_flight_auth.copy(&auth) || !auth.armed || !auth.armed_time
+			    || auth.kill || auth.lockdown || auth.termination || auth.force_motor_stop || auth.in_esc_calibration_mode
+			    || _full_sample <= math::max(auth.armed_time, auth.authorization_timestamp)
+			    || ticket.sample <= _full_sample) {
+				return;
+			}
+
+			// Only normalize the private projection copy. The native wire
+			// value must be NaN at exactly the commanded index. A finite
+			// replacement (e.g. de-icing) is not evidence of a stopped rotor.
+			stopped_mask = static_cast<uint16_t>(g.stop_mask);
+
+			for (int i = 0; i < g.count; ++i) {
+				if (stopped_mask & (1u << i)) {
+					if (!std::isnan(motors.control[i])) { return; }
+
+					motors.control[i] = 0.f;
+				}
+			}
+
+			if (!validMotorGroup(motors, g.count)) { return; }
+		}
 
 		// A reversible ESC setting is not a reverse-thrust MAX model.
 		for (int i = 0; i < g.count; ++i) {
@@ -266,6 +295,7 @@ private:
 			_applied = {};
 			_applied.missing = true;
 			_completed = {};
+			_full_sample = 0;
 			_new_geometry = true;
 			_geometry_stamp = motors.timestamp;
 			_library = g.instance;
@@ -283,8 +313,12 @@ private:
 		_reversible = (motors.reversible_flags & used) != 0;
 		_airmode = !g.sequential ? -1 : _reversible ? -2 : g.airmode;
 		confirmedMotorCount().store(g.count);
+		if (!stopped_mask) { _full_sample = ticket.sample; }
+
 		_completed = motors;
 		kty_allocation_receipt_s proof{};
+		proof.full_sample = _full_sample;
+		proof.stop_mask = stopped_mask;
 		proof.timestamp = motors.timestamp;
 		proof.timestamp_sample = ticket.sample;
 		proof.request = ticket.stamp;
@@ -814,6 +848,8 @@ private:
 	uint64_t _geometry_stamp{}, _library{}, _revision{}, _module{};
 	int32_t _airmode{-2};
 	bool _reversible{};
+	uORB::Subscription _flight_auth{ORB_ID(actuator_armed)};
+	uint64_t _full_sample{};
 	actuator_motors_s _completed{};
 	uORB::Publication<kty_allocation_receipt_s> _receipt{ORB_ID(kty_allocation_receipt)};
 	bool _valid{}, _new_geometry{}, _trim_ok{}, _seen_geometry{};
