@@ -1511,8 +1511,9 @@ private:
 		_climb = _takeoff_stick && _mode != Modes::Mode::Stabilized;
 		// The selector may expire and reacquire the same source in one
 		// update. Do not join descent evidence across a lost sample stream.
-		if (_source != m.data_source || (_pilot_stamp && m.timestamp_sample
-		    && (m.timestamp_sample < _pilot_stamp || m.timestamp_sample - _pilot_stamp >= _manual_timeout_us))) {
+		if (_source != m.data_source || (_pilot_stamp && m.timestamp_sample && m.timestamp_sample != _pilot_stamp
+		    && (m.timestamp_sample < _pilot_stamp || m.timestamp_sample - _pilot_stamp >= _manual_timeout_us
+			|| (m.timestamp >= _pilot_stamp && m.timestamp - _pilot_stamp >= _manual_timeout_us)))) {
 			_landing.interrupt();
 		}
 
