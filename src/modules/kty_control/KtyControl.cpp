@@ -1113,12 +1113,12 @@ private:
 		_setpoints.update(&_triplet);
 		const auto &sp = _triplet.current;
 
-		// Navigator::reset_triplets publishes a new envelope on entry
-		// to RTL. A cached LAND and the previous RTL status can otherwise
-		// resume descent before Navigator sees the mode change. Loiter
-		// can retain an older triplet; the status still belongs to this entry.
+		// Navigator can retain a Loiter target across a mode change.
+		// RTL instead resets the triplet on activation. A new envelope
+		// alone is insufficient: PrecLand can republish a prior LAND
+		// without refreshing the target's own timestamp.
 		if (!v.nav_state_timestamp || _navigator_status.timestamp < v.nav_state_timestamp
-		    || (v.nav_state != Status::NAVIGATION_STATE_AUTO_LOITER && _triplet.timestamp < v.nav_state_timestamp)) {
+		    || (v.nav_state == Status::NAVIGATION_STATE_AUTO_RTL && sp.timestamp < v.nav_state_timestamp)) {
 			return false;
 		}
 
