@@ -310,6 +310,19 @@ private:
 		publishVerticalIntent(now, NAN);
 	}
 
+	// The zero-output timer may not be due, and a rejected observation
+	// can invalidate a previously published standby receipt mid-cycle.
+	void withdrawStandby()
+	{
+		if (!_standby_stamp) { return; }
+
+		kty_flight_state_s revoked{};
+		revoked.timestamp = hrt_absolute_time();
+		_withdraw_pending = !_flight_state.publish(revoked);
+
+		if (!_withdraw_pending) { _standby_stamp = 0; }
+	}
+
 	// Keep the native torque -> allocator -> mixer callbacks alive even
 	// before navigation or RC is available. This does not create a flight sample.
 	void zeroOutput(uint64_t now)
@@ -347,7 +360,10 @@ private:
 				kty_flight_state_s state{};
 				state.timestamp = now;
 				state.observer_sample = _configured && _native.readyAt(_ready_sample) ? _ready_sample : 0;
-				if (_flight_state.publish(state)) { _standby_stamp = state.observer_sample; }
+				if (_flight_state.publish(state)) {
+					_standby_stamp = state.observer_sample;
+					_withdraw_pending = false;
+				}
 			}
 		} else {
 			_zero_errors.fetch_add(1);
@@ -683,13 +699,9 @@ private:
 
 		if (!_configured || !_native.readyAt(_ready_sample)) { _ready_sample = 0; }
 
-		// Withdraw only our own published standby evidence. Do not wait
-		// for the next zero pair, and retry a failed withdrawal.
-		if (_standby_stamp && (!_configured || !_native.readyAt(_standby_stamp))) {
-			kty_flight_state_s revoked{};
-			revoked.timestamp = hrt_absolute_time();
-
-			if (_flight_state.publish(revoked)) { _standby_stamp = 0; }
+		// A recovered profile does not cancel an outstanding withdrawal.
+		if (_standby_stamp && (_withdraw_pending || !_configured || !_native.readyAt(_standby_stamp))) {
+			withdrawStandby();
 		}
 
 		// An arming-state callback can arrive without a new IMU sample.
@@ -743,6 +755,7 @@ private:
 
 			if (code) {
 				_ready_sample = 0;
+				withdrawStandby();
 				if (_running) { recordFailure(code, gap); }
 
 				// Do not integrate across missing measurements. Preserve flight
@@ -1655,6 +1668,7 @@ private:
 	bool _driving{};
 	kty::ObserverClock _clock{};
 	uint64_t _ready_sample{}, _standby_stamp{};
+	bool _withdraw_pending{};
 	uint64_t _last_step{}, _epoch{}, _attempt{};
 	bool _advanced{}, _hole_pending{}, _stall_reported{}, _resume_retried{};
 	uint32_t _holds{}, _missed{}, _aged{};
