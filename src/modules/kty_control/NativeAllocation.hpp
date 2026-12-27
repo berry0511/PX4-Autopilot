@@ -254,8 +254,10 @@ private:
 			actuator_armed_s auth{};
 
 			if (!g.stop_observed || !g.stop_clean || !oneStopped(g.stop_mask, g.count) || g.count > actuator_motors_s::NUM_CONTROLS
-			    || !_valid || g.instance != _library || g.revision != _revision || io.instance != _module
-			    || _num_actuators != g.count || !_flight_auth.copy(&auth) || !auth.armed || !auth.armed_time
+			    || !_valid || g.instance != _library || io.instance != _module
+			    || _num_actuators != g.count || motors.reversible_flags != _completed.reversible_flags
+			    || (g.revision != _revision && !unchangedReload(g))
+			    || !_flight_auth.copy(&auth) || !auth.armed || !auth.armed_time
 			    || auth.kill || auth.lockdown || auth.termination || auth.force_motor_stop || auth.in_esc_calibration_mode
 			    || _full_sample <= math::max(auth.armed_time, auth.authorization_timestamp)
 			    || ticket.sample <= _full_sample) {
@@ -286,6 +288,10 @@ private:
 		for (int i = g.count; i < actuator_motors_s::NUM_CONTROLS; ++i) {
 			if (!std::isnan(motors.control[i])) { return; }
 		}
+
+		// An unrelated parameter update can reinstall an identical matrix.
+		// Only the validated stopped path can advance this anchor in place.
+		if (stopped_mask) { _revision = g.revision; }
 
 		_seen_geometry = true;
 
@@ -334,6 +340,26 @@ private:
 		}
 	}
 
+	bool unchangedReload(const KtyAllocationSnapshot &g) const
+	{
+		if (g.revision != _revision + 1 || g.count != _num_actuators) { return false; }
+
+		for (int i = 0; i < g.count; ++i) {
+			if (!(fabsf(g.minimum[i] - _native_minimum[i]) <= 0.f)
+			    || !(fabsf(g.maximum[i] - _actuator_max(i)) <= 0.f)
+			    || !(fabsf(g.actuator_trim[i]) <= 0.f)) { return false; }
+
+			for (int j = 0; j < NUM_AXES; ++j) {
+				if (!(fabsf(g.effectiveness[j * NUM_ACTUATORS + i] - _matrix(j, i)) <= 0.f)
+				    || !(fabsf(g.mix[i * NUM_AXES + j] - _mix(i, j)) <= 0.f)
+				    || !(fabsf(g.scale[j] - _control_allocation_scale(j)) <= 0.f)
+				    || !(fabsf(g.control_trim[j]) <= 0.f)) { return false; }
+			}
+		}
+
+		return true;
+	}
+
 	bool install(const KtyAllocationSnapshot &g)
 	{
 		// Adopt the actual mix and scale, including normalization retained
@@ -348,6 +374,7 @@ private:
 
 			// Keep the existing forward-only model even on reversible
 			// channels. Do not alter the native actuator range or flags.
+			_native_minimum[i] = g.minimum[i];
 			_actuator_min(i) = 0.f;
 			_actuator_max(i) = g.maximum[i];
 			_actuator_trim(i) = g.actuator_trim[i];
@@ -853,6 +880,7 @@ private:
 	bool _reversible{};
 	uORB::Subscription _flight_auth{ORB_ID(actuator_armed)};
 	uint64_t _full_sample{};
+	float _native_minimum[NUM_ACTUATORS]{};
 	actuator_motors_s _completed{};
 	uORB::Publication<kty_allocation_receipt_s> _receipt{ORB_ID(kty_allocation_receipt)};
 	bool _valid{}, _new_geometry{}, _trim_ok{}, _seen_geometry{};
