@@ -138,7 +138,7 @@ public:
 			}
 
 			instance->_mag_count = mode == 1 ? 1 : 4;
-			instance->checkBindings(true);
+			instance->startBindings();
 
 			if (history) {
 				// The simulation adapter owns its binding and geometry. Do not
@@ -354,11 +354,57 @@ private:
 		int32_t id{}, rotation{-1};
 		float angles[3]{}, level[3]{};
 		uint64_t after{};
-		bool external{}, valid{}, pending{}, drain{};
+		bool external{}, valid{}, pending{}, drain{}, discard{};
 	} _bindings[4]{}, _synthetic{};
 
 	bool _mode_matches{}, _sim_cal_seen{};
 	uint64_t _disarmed_since{}, _first_cycle{}, _ground_cycle{};
+
+	// A deliberate module stop does not stop VehicleMagnetometer. Keep
+	// only configuration provenance across the singleton's lifecycle,
+	// never measurements, heading, scores or evidence of being grounded.
+	struct MountSnapshot {
+		Calibration records[4]{}, sim{};
+		bool saved{}, sim_cal_seen{};
+		int count{};
+	};
+
+	static MountSnapshot &lastMount()
+	{
+		static MountSnapshot snapshot{};
+		return snapshot;
+	}
+
+	void saveBindings()
+	{
+		auto &saved = lastMount();
+
+		for (int n = 0; n < 4; ++n) { saved.records[n] = _bindings[n]; }
+
+		saved.sim = _synthetic;
+		saved.sim_cal_seen = _sim_cal_seen;
+		saved.count = _mag_count;
+		saved.saved = true;
+	}
+
+	void startBindings()
+	{
+		const auto &saved = lastMount();
+
+		if (saved.saved) {
+			const auto restore = [&](Calibration &c, const Calibration &old) {
+				c = old;
+				c.pending |= c.drain || saved.count != _mag_count;
+			};
+
+			for (int n = 0; n < 4; ++n) { restore(_bindings[n], saved.records[n]); }
+
+			restore(_synthetic, saved.sim);
+			_sim_cal_seen = saved.sim_cal_seen;
+		}
+
+		checkBindings(!saved.saved);
+	}
 
 	// VehicleMagnetometer loads parameters BEFORE refreshing flag_armed.
 	// Require two distinct completed native runs following disarm before
@@ -514,8 +560,7 @@ private:
 			if (report) {
 				// Discard the first full publication boundary after the interval.
 				// Its native accumulation may straddle a rotation change.
-				match->after = stamp;
-				match->drain = false;
+				match->discard = true;
 				match->pending = !_ground_cycle;
 			}
 
@@ -564,6 +609,19 @@ private:
 				}
 			}
 		}
+
+		// Complete the drain only after examining every instance. Otherwise
+		// a duplicate ID at a slightly later timestamp can escape this pass.
+		const auto finish = [now](Calibration &c) {
+			if (c.discard) {
+				c.after = now;
+				c.discard = c.drain = false;
+			}
+		};
+
+		for (auto &c : _bindings) { finish(c); }
+
+		finish(_synthetic);
 	}
 
 	uORB::Subscription _north_arm{ORB_ID(actuator_armed)};
@@ -1253,6 +1311,7 @@ private:
 			_secondary.unregisterCallback();
 #endif
 			_imu.unregisterCallback();
+			saveBindings();
 			ScheduleClear();
 			exit_and_cleanup(desc);
 			return;

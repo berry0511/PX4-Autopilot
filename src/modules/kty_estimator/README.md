@@ -173,7 +173,11 @@ after two native status cycles following observed disarm. If the change
 raced disarm or ground evidence was lost, another grounded notification
 is necessary. Allow the native one-second parameter subscription interval
 and discard the first subsequent publication (possible mixed average).
+Drain all instances together. An orderly estimator-only stop preserves
+configuration and pending rechecks, not observations or ground authority.
 This is a sequencing precaution, not an applied-rotation acknowledgement.
+Merged notifications can conceal a transient mount change; do not commission
+with concurrent or rapidly reversing changes. Verify actual orientation.
 Changes to configured role IDs or SENS_MAG_MODE still require reboot;
 a live mode mismatch invalidates consumption until restored. PX4
 applies field calibration and mounting. Calibration counters and changed
