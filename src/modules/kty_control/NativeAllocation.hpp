@@ -6,6 +6,7 @@
 #include <lib/ringbuffer/TimestampedRingBuffer.hpp>
 #include <ControlAllocationPseudoInverse.hpp>
 #include <lib/kty/MotorCurve.hpp>
+#include <lib/kty/MotorDeadline.hpp>
 #include <uORB/KtyAllocationIO.hpp>
 #include <uORB/topics/kty_allocation_receipt.h>
 #include <uORB/Publication.hpp>
@@ -252,7 +253,7 @@ private:
 		if (!validMotorGroup(motors, g.count)) {
 			actuator_armed_s auth{};
 
-			if (!g.stop_observed || !oneStopped(g.stop_mask, g.count) || g.count > actuator_motors_s::NUM_CONTROLS
+			if (!g.stop_observed || !g.stop_clean || !oneStopped(g.stop_mask, g.count) || g.count > actuator_motors_s::NUM_CONTROLS
 			    || !_valid || g.instance != _library || g.revision != _revision || io.instance != _module
 			    || _num_actuators != g.count || !_flight_auth.copy(&auth) || !auth.armed || !auth.armed_time
 			    || auth.kill || auth.lockdown || auth.termination || auth.force_motor_stop || auth.in_esc_calibration_mode
@@ -328,7 +329,9 @@ private:
 		proof.at_rest = !ticket.sample && stationarySetpoint(motors, g.count);
 		proof.motor_generation = io.output.generation;
 		proof.motor_count = static_cast<uint8_t>(g.count);
-		_receipt.publish(proof);
+		if (_receipt.publish(proof) && stopped_mask) {
+			MotorDeadline::remember(proof);
+		}
 	}
 
 	bool install(const KtyAllocationSnapshot &g)

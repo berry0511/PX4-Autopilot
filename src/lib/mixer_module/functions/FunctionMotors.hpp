@@ -39,7 +39,6 @@
 #if defined(CONFIG_MODULES_KTY_CONTROL)
 #include <lib/kty/MotorCurve.hpp>
 #include <lib/kty/MotorDeadline.hpp>
-#include <uORB/topics/kty_allocation_receipt.h>
 #endif
 
 /**
@@ -181,18 +180,15 @@ private:
 	{
 		if (!_pending_stop) { return; }
 
-		kty_allocation_receipt_s proof{};
+		const auto anchor = kty::MotorDeadline::anchor(_topic.get_last_generation(), _data.timestamp, _source, _pending_stop);
 
-		if (_receipt.copy(&proof) && proof.motor_generation && proof.motor_generation == _topic.get_last_generation()
-		    && proof.timestamp == _data.timestamp && proof.timestamp_sample == _source && _source > _stopped
-		    && proof.stop_mask == _pending_stop && kty::anchoredStop(proof, 0)) {
+		if (anchor && _source > _stopped) {
 			_stopped = _source;
-			_anchor = proof.full_sample;
+			_anchor = anchor;
 			_pending_stop = 0;
 		}
 	}
 
-	uORB::Subscription _receipt{ORB_ID(kty_allocation_receipt)};
 	hrt_abstime _complete{}, _source{}, _anchor{}, _stopped{};
 	unsigned _pending_stop{};
 #endif

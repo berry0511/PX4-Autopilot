@@ -22,6 +22,25 @@ public:
 		return sample && now > sample && now - sample > limit_us;
 	}
 
+	// A decimated output can perpetually straddle two different latest
+	// messages. Keep only already verified, published stop receipts. Never
+	// use a neighbouring generation, even on collision or timer replay.
+	template<typename Proof>
+	static void remember(const Proof &proof)
+	{
+		Guard guard;
+		state().history[proof.motor_generation % depth] = {proof.timestamp, proof.timestamp_sample,
+				proof.full_sample, proof.motor_generation, proof.stop_mask};
+	}
+
+	static uint64_t anchor(unsigned generation, uint64_t published, uint64_t sample, unsigned mask)
+	{
+		Guard guard;
+		const auto &r = state().history[generation % depth];
+		return generation && r.generation == generation && r.published == published && r.sample == sample
+		       && mask && r.mask == mask && r.full < sample ? r.full : 0;
+	}
+
 	// Commander owns the authorization epoch. A trip which won the
 	// race against a kill/disarm edge must survive that transition;
 	// only a new successful arming can retire it.
@@ -89,10 +108,19 @@ private:
 		uint64_t arm, edge, sample, detected;
 	};
 
+	// 100 ms at 800 Hz plus margin. Overwrite loses evidence, never
+	// extends its lifetime. No uORB subscriber queue changes.
+	static constexpr unsigned depth = 128;
+	struct Receipt {
+		uint64_t published, sample, full;
+		unsigned generation, mask;
+	};
+
 	struct State {
 		uint64_t arm, edge;
 		bool enabled;
 		Trip trip;
+		Receipt history[depth];
 	};
 
 	static State &state()

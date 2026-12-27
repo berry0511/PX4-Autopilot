@@ -63,6 +63,7 @@ struct KtyAllocationSnapshot {
 	int32_t airmode;
 	bool sequential;
 	bool stop_observed;
+	bool stop_clean;
 	uint32_t stop_mask;
 	float effectiveness[axes * slots];
 	float mix[slots * axes];

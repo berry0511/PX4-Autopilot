@@ -240,15 +240,14 @@ public:
 	 */
 	void applyNanToActuators(ActuatorBitmask nan_actuators_mask)
 	{
+#if defined(CONFIG_MODULES_KTY_CONTROL)
+		recordMotorStop(nan_actuators_mask);
+#endif
 		for (int i = 0; i < _num_actuators; i++) {
 			if (nan_actuators_mask & (1u << i)) {
 				_actuator_sp(i) = NAN;
 			}
 		}
-
-#if defined(CONFIG_MODULES_KTY_CONTROL)
-		recordMotorStop(nan_actuators_mask);
-#endif
 	}
 
 	virtual void updateParameters() {}
