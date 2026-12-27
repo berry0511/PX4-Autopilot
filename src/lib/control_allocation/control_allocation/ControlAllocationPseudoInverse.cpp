@@ -50,6 +50,11 @@ px4::atomic_bool writing{};
 px4::atomic<int> pinned{}; // 0 = free, otherwise slot + 1
 px4::atomic<int> published{};
 px4::atomic<int> recorded_columns{0};
+// Single writer under writing. Only actual layout changes advance this
+// sequence. Use lock-free words on H743, including both halves of each ID.
+px4::atomic<uint32_t> layout_sequence{0};
+px4::atomic<uint32_t> owner_lo{0}, owner_hi{0};
+px4::atomic<uint32_t> epoch_lo{0}, epoch_hi{0};
 px4::atomic<uint32_t> missed_writes{};
 KtyAllocationSnapshot snapshots[2]{};
 // Independent of pinned readers. Never mutate a published matrix.
@@ -85,6 +90,18 @@ bool KtyAllocationSnapshot::readAfter(uint64_t previous, KtyAllocationSnapshot &
 int KtyAllocationSnapshot::latestColumns()
 {
 	return recorded_columns.load();
+}
+
+bool KtyAllocationSnapshot::matchesLayout(int columns, uint64_t owner, uint64_t epoch)
+{
+	const uint32_t start = layout_sequence.load();
+
+	// Never wait for a writer or reuse an old identity across a change.
+	// A single check must span fewer than 2^31 layout changes.
+	return !(start & 1u) && columns > 0 && recorded_columns.load() == columns
+	       && owner_lo.load() == static_cast<uint32_t>(owner) && owner_hi.load() == static_cast<uint32_t>(owner >> 32)
+	       && epoch_lo.load() == static_cast<uint32_t>(epoch) && epoch_hi.load() == static_cast<uint32_t>(epoch >> 32)
+	       && layout_sequence.load() == start;
 }
 
 uint32_t KtyAllocationSnapshot::missedWrites()
@@ -132,6 +149,14 @@ void ControlAllocationPseudoInverse::recordCalculation(bool sequential, int32_t 
 
 	if (!_trace.instance) { _trace.instance = ++last_instance; }
 
+	const auto &previous = snapshots[published.load()];
+	const bool changed = previous.instance != _trace.instance || previous.revision != _trace.revision
+			     || previous.count != _num_actuators;
+
+	if (changed) {
+		layout_sequence.fetch_add(1);
+	}
+
 	// One reader cannot cause a missed write. Multiple writers may
 	// contend, so the per-instance calculation count includes losses.
 	const int index = pinned.load() == 1 ? 1 : 0;
@@ -156,6 +181,15 @@ void ControlAllocationPseudoInverse::recordCalculation(bool sequential, int32_t 
 	_stop_ticket.sequence = latest.sequence;
 	published.store(index);
 	recorded_columns.store(latest.count);
+
+	if (changed) {
+		owner_lo.store(static_cast<uint32_t>(latest.instance));
+		owner_hi.store(static_cast<uint32_t>(latest.instance >> 32));
+		epoch_lo.store(static_cast<uint32_t>(latest.revision));
+		epoch_hi.store(static_cast<uint32_t>(latest.revision >> 32));
+		layout_sequence.fetch_add(1);
+	}
+
 	writing.store(false);
 }
 #endif

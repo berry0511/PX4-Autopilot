@@ -82,6 +82,9 @@ struct KtyAllocationSnapshot {
 	// Same last-record column count, not a receipt or a layout identity.
 	// Output providers must not contend for the full matrix reader slot.
 	static int latestColumns();
+
+	// Match the last recorded layout without pinning a full matrix.
+	static bool matchesLayout(int columns, uint64_t owner, uint64_t epoch);
 };
 #endif
 

@@ -54,17 +54,23 @@ int main()
 	assert(Record::readAfter(0, r));
 	check(r);
 	const auto first = r.instance;
+	assert(Record::matchesLayout(4, first, 1));
+	assert(!Record::matchesLayout(4, first + (1ULL << 32), 1));
+	assert(!Record::matchesLayout(4, first, 1 + (1ULL << 32)));
 	assert(r.revision == 1 && r.calculation == 1);
 	configure(*a, 8);
 	configure(*a, 4);
 	assert(!Record::readAfter(r.sequence, r) && r.instance == first && r.revision == 1);
 	a->allocate();
+	assert(!Record::matchesLayout(4, first, 1));
+	assert(Record::matchesLayout(4, first, 3));
 	assert(Record::readAfter(r.sequence, r) && r.instance == first && r.revision == 3 && r.calculation == 2);
 	check(r);
 	Allocator copy(*a);
 	copy.allocate();
 	assert(Record::readAfter(r.sequence, r) && r.instance != first && r.calculation == 1);
 	const auto second = r.instance;
+	assert(!Record::matchesLayout(4, first, 3));
 	a->~Allocator();
 	a = new(storage) Allocator;
 	configure(*a, 6);
@@ -96,6 +102,7 @@ int main()
 	});
 
 	while (!complete.load()) {
+		assert(Record::matchesLayout(4, destination, 2));
 		if (Record::readAfter(r.sequence, r)) { check(r); }
 	}
 

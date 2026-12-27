@@ -47,21 +47,11 @@ inline px4::atomic<int> &confirmedMotorCount()
 	return count;
 }
 
-// Recheck A before trusting the last complete group's size. In
-// particular the output task may run before KTY collects a changed
-// layout. Do not put the full matrix on an output driver's stack.
-inline bool activeMotorLayout(int count, uint64_t instance = 0, uint64_t revision = 0)
+// Commander checks the exact recorded identity, not just the column count.
+// A same-layout calculation or another full-matrix reader is not a change.
+inline bool activeMotorLayout(int count, uint64_t instance, uint64_t revision)
 {
-	static KtyAllocationSnapshot active{};
-	static px4::atomic_bool busy{};
-	bool expected = false;
-
-	if (!busy.compare_exchange(&expected, true)) { return false; }
-
-	const bool matches = KtyAllocationSnapshot::readAfter(0, active) && active.count == count
-			     && (!instance || (instance == active.instance && revision == active.revision));
-	busy.store(false);
-	return matches;
+	return KtyAllocationSnapshot::matchesLayout(count, instance, revision);
 }
 
 template<typename Motors>
