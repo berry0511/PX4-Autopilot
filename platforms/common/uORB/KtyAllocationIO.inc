@@ -6,15 +6,21 @@ struct AllocationSlot {
 	px4::atomic<uintptr_t> base{};
 	px4::atomic<uintptr_t> extent{};
 	px4::atomic<uintptr_t> callback{};
+	px4::atomic<unsigned> token{};
 	px4::atomic_bool writing{};
 	px4::atomic<int> pinned{};
 	px4::atomic<int> published{};
 	KtyAllocationIO pending{};
 	KtyAllocationIO copies[2]{};
 
+	bool begin()
+	{
+		bool idle = false;
+		return writing.compare_exchange(&idle, true);
+	}
+
 	void commit()
 	{
-		writing.store(true);
 		const int index = pinned.load() == 1 ? 1 : 0;
 		++pending.sequence;
 		copies[index] = pending;
@@ -26,18 +32,17 @@ struct AllocationSlot {
 AllocationSlot observers[KtyAllocationIO::capacity]{};
 px4::atomic<unsigned> untracked_owners{};
 
-AllocationSlot *ownerOf(const void *endpoint)
+AllocationSlot *claim(unsigned token)
 {
-	const auto address = reinterpret_cast<uintptr_t>(endpoint);
+	if (!token) { return nullptr; }
 
-	for (auto &slot : observers) {
-		const auto begin = slot.base.load();
+	auto &slot = observers[token % KtyAllocationIO::capacity];
 
-		if (begin && address >= begin && address - begin < slot.extent.load() && slot.base.load() == begin) {
-			return &slot;
-		}
-	}
+	if (!slot.begin()) { return nullptr; }
 
+	if (slot.token.load() == token) { return &slot; }
+
+	slot.writing.store(false);
 	return nullptr;
 }
 
@@ -58,10 +63,24 @@ void KtyAllocationIO::bind(const void *owner, size_t size, const void *callback)
 
 	if (!address || key < address || key - address >= size) { return; }
 
-	for (auto &slot : observers) {
+	for (unsigned i = 0; i < capacity; ++i) {
+		auto &slot = observers[i];
 		uintptr_t empty = 0;
 
 		if (slot.callback.compare_exchange(&empty, key)) {
+			// An old diagnostic write can outlive retirement. Do not
+			// wait for it or recycle its token, even at wraparound.
+			if (!slot.begin()) {
+				slot.callback.store(0);
+				continue;
+			}
+
+			if (slot.pending.instance >= UINT32_MAX / capacity) {
+				slot.writing.store(false);
+				slot.callback.store(0);
+				continue;
+			}
+
 			const auto seq = slot.pending.sequence;
 			const auto id = slot.pending.instance + 1;
 			slot.pending = {};
@@ -70,6 +89,7 @@ void KtyAllocationIO::bind(const void *owner, size_t size, const void *callback)
 			slot.pending.active = true;
 			slot.extent.store(size);
 			slot.base.store(address);
+			slot.token.store(static_cast<unsigned>(id) * capacity + i);
 			slot.commit();
 			return;
 		}
@@ -82,9 +102,14 @@ void KtyAllocationIO::unbind(const void *callback)
 {
 	for (auto &slot : observers) {
 		if (slot.callback.load() == reinterpret_cast<uintptr_t>(callback)) {
+			slot.token.store(0);
 			slot.base.store(0);
-			slot.pending.active = false;
-			slot.commit();
+
+			if (slot.begin()) {
+				slot.pending.active = false;
+				slot.commit();
+			}
+
 			slot.callback.store(0);
 			return;
 		}
@@ -108,36 +133,55 @@ bool KtyAllocationIO::readAfter(unsigned index, uint64_t previous, KtyAllocation
 
 	const bool newer = !slot.writing.load() && slot.published.load() == current && slot.copies[current].sequence > previous;
 
-	if (newer) { out = slot.copies[current]; }
+	if (newer) {
+		out = slot.copies[current];
+		out.active = out.active && slot.token.load() == out.instance * capacity + index;
+	}
 
 	slot.pinned.store(0);
 	return newer;
 }
 
-void KtyAllocationIO::poll(const void *callback, const void *data, unsigned generation)
+// Capture before entering uORB, not on return: another allocator
+// can be constructed at precisely the same address in the meantime.
+unsigned KtyAllocationIO::ticket(const void *endpoint, bool callback)
 {
+	const auto address = reinterpret_cast<uintptr_t>(endpoint);
+
 	for (auto &slot : observers) {
-		if (slot.callback.load() == reinterpret_cast<uintptr_t>(callback)) {
-			auto &r = slot.pending;
-			const auto seq = r.sequence;
-			const auto id = r.instance;
-			const auto cycle = r.cycle + 1;
-			r = {};
-			r.sequence = seq;
-			r.instance = id;
-			r.active = true;
-			r.cycle = cycle;
-			r.torque_read = data != nullptr;
-			r.torque = stamp<vehicle_torque_setpoint_s>(data, generation);
-			slot.commit();
-			return;
+		const unsigned token = slot.token.load();
+		const auto base = slot.base.load();
+
+		if (token && base && address >= base && address - base < slot.extent.load()
+		    && (!callback || slot.callback.load() == address) && slot.token.load() == token) {
+			return token;
 		}
+	}
+
+	return 0;
+}
+
+void KtyAllocationIO::poll(unsigned token, const void *data, unsigned generation)
+{
+	if (auto *slot = claim(token)) {
+		auto &r = slot->pending;
+		const auto seq = r.sequence;
+		const auto id = r.instance;
+		const auto cycle = r.cycle + 1;
+		r = {};
+		r.sequence = seq;
+		r.instance = id;
+		r.active = true;
+		r.cycle = cycle;
+		r.torque_read = data != nullptr;
+		r.torque = stamp<vehicle_torque_setpoint_s>(data, generation);
+		slot->commit();
 	}
 }
 
-void KtyAllocationIO::thrust(const void *endpoint, const void *data, unsigned generation, bool advanced)
+void KtyAllocationIO::thrust(unsigned token, const void *data, unsigned generation, bool advanced)
 {
-	if (auto *slot = ownerOf(endpoint)) {
+	if (auto *slot = claim(token)) {
 		auto &r = slot->pending;
 		r.thrust_attempted = true;
 		r.thrust_read = data != nullptr;
@@ -147,14 +191,9 @@ void KtyAllocationIO::thrust(const void *endpoint, const void *data, unsigned ge
 	}
 }
 
-bool KtyAllocationIO::owns(const void *endpoint)
+void KtyAllocationIO::motors(unsigned token, const void *data, bool ok, unsigned before, unsigned after)
 {
-	return ownerOf(endpoint) != nullptr;
-}
-
-void KtyAllocationIO::motors(const void *endpoint, const void *data, bool ok, unsigned before, unsigned after)
-{
-	if (auto *slot = ownerOf(endpoint)) {
+	if (auto *slot = claim(token)) {
 		auto &r = slot->pending;
 		r.output_attempted = true;
 		r.api_success = ok;

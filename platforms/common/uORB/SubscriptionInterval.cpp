@@ -63,8 +63,9 @@ bool SubscriptionIntervalBase<ATOMIC>::update(void *dst)
 {
 #if defined(CONFIG_MODULES_KTY_CONTROL)
 	if (ATOMIC && _subscription.orb_id() == ORB_ID::vehicle_torque_setpoint && !get_instance()) {
+		const unsigned token = KtyAllocationIO::ticket(&_subscription, true);
 		const bool read = updated() && copy(dst);
-		KtyAllocationIO::poll(&_subscription, read ? dst : nullptr, get_last_generation());
+		KtyAllocationIO::poll(token, read ? dst : nullptr, get_last_generation());
 		return read;
 	}
 #endif

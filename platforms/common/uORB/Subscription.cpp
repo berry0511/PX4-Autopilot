@@ -79,13 +79,16 @@ void Subscription::unsubscribe()
 
 bool Subscription::update(void *dst)
 {
+#if defined(CONFIG_MODULES_KTY_CONTROL)
+	const unsigned token = _orb_id == ORB_ID::vehicle_thrust_setpoint && !_instance ? KtyAllocationIO::ticket(this) : 0;
+#endif
 	if (subscribe()) {
 		unsigned gen = _last_generation;
 		bool ret = Manager::orb_data_copy(_node, dst, gen, true);
 
 #if defined(CONFIG_MODULES_KTY_CONTROL)
-		if (_orb_id == ORB_ID::vehicle_thrust_setpoint && !_instance) {
-			KtyAllocationIO::thrust(this, ret ? dst : nullptr, gen, gen != _last_generation);
+		if (token) {
+			KtyAllocationIO::thrust(token, ret ? dst : nullptr, gen, gen != _last_generation);
 		}
 
 #endif
@@ -94,8 +97,8 @@ bool Subscription::update(void *dst)
 	}
 
 #if defined(CONFIG_MODULES_KTY_CONTROL)
-	if (_orb_id == ORB_ID::vehicle_thrust_setpoint && !_instance) {
-		KtyAllocationIO::thrust(this, nullptr, 0, false);
+	if (token) {
+		KtyAllocationIO::thrust(token, nullptr, 0, false);
 	}
 
 #endif
@@ -104,13 +107,16 @@ bool Subscription::update(void *dst)
 
 bool Subscription::copy(void *dst)
 {
+#if defined(CONFIG_MODULES_KTY_CONTROL)
+	const unsigned token = _orb_id == ORB_ID::vehicle_thrust_setpoint && !_instance ? KtyAllocationIO::ticket(this) : 0;
+#endif
 	if (subscribe()) {
 		unsigned gen = _last_generation;
 		bool ret = Manager::orb_data_copy(_node, dst, gen, false);
 
 #if defined(CONFIG_MODULES_KTY_CONTROL)
-		if (_orb_id == ORB_ID::vehicle_thrust_setpoint && !_instance) {
-			KtyAllocationIO::thrust(this, ret ? dst : nullptr, gen, gen != _last_generation);
+		if (token) {
+			KtyAllocationIO::thrust(token, ret ? dst : nullptr, gen, gen != _last_generation);
 		}
 
 #endif
@@ -119,8 +125,8 @@ bool Subscription::copy(void *dst)
 	}
 
 #if defined(CONFIG_MODULES_KTY_CONTROL)
-	if (_orb_id == ORB_ID::vehicle_thrust_setpoint && !_instance) {
-		KtyAllocationIO::thrust(this, nullptr, 0, false);
+	if (token) {
+		KtyAllocationIO::thrust(token, nullptr, 0, false);
 	}
 
 #endif

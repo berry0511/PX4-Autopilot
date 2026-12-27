@@ -66,18 +66,22 @@ bool PublicationBase::advertise()
 
 bool PublicationBase::publish(const void *data)
 {
+#if defined(CONFIG_MODULES_KTY_CONTROL)
+	const unsigned token = _orb_id == ORB_ID::actuator_motors ? KtyAllocationIO::ticket(this) : 0;
+#endif
 	if (!advertised()) {
 		advertise();
 	}
 
 #if defined(CONFIG_MODULES_KTY_CONTROL)
-	if (_orb_id == ORB_ID::actuator_motors && KtyAllocationIO::owns(this)) {
+	if (token) {
+		const auto handle = _handle;
 		// Publisher rules can return a manager sentinel instead of a node.
-		const bool node = _handle && _handle != Manager::get_instance();
-		const unsigned before = node ? Manager::updates_available(_handle, 0) : 0;
-		const bool ok = Manager::orb_publish(get_topic(), _handle, data) == PX4_OK;
-		const unsigned after = node && ok ? Manager::updates_available(_handle, 0) : before;
-		KtyAllocationIO::motors(this, data, ok, before, after);
+		const bool node = handle && handle != Manager::get_instance();
+		const unsigned before = node ? Manager::updates_available(handle, 0) : 0;
+		const bool ok = Manager::orb_publish(get_topic(), handle, data) == PX4_OK;
+		const unsigned after = node && ok ? Manager::updates_available(handle, 0) : before;
+		KtyAllocationIO::motors(token, data, ok, before, after);
 		return ok;
 	}
 #endif

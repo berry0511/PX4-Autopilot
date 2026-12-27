@@ -41,10 +41,10 @@ private:
 	friend class PublicationBase;
 	static void bind(const void *owner, size_t size, const void *callback);
 	static void unbind(const void *callback);
-	static void poll(const void *callback, const void *data, unsigned generation);
-	static void thrust(const void *endpoint, const void *data, unsigned generation, bool advanced);
-	static bool owns(const void *endpoint);
-	static void motors(const void *endpoint, const void *data, bool ok, unsigned before, unsigned after);
+	static void poll(unsigned token, const void *data, unsigned generation);
+	static void thrust(unsigned token, const void *data, unsigned generation, bool advanced);
+	static unsigned ticket(const void *endpoint, bool callback = false);
+	static void motors(unsigned token, const void *data, bool ok, unsigned before, unsigned after);
 };
 
 } // namespace uORB
