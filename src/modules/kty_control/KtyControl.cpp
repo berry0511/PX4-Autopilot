@@ -1022,35 +1022,39 @@ private:
 
 	void updateLandingLimits()
 	{
-		// DESCEND depends on this pair even without an automatic landing
-		// profile. Keep the last coherent pair on a failed update.
-		float speed{}, limit{};
+		// Both speeds are used by the native land detector, even before
+		// an automatic landing. Only the heights can be missing at startup.
+		float speed{}, limit{}, crawl{};
 
-		if (param_get(param_find("MPC_LAND_SPEED"), &speed) == PX4_OK
-		    && param_get(param_find("MPC_Z_VEL_MAX_DN"), &limit) == PX4_OK
-		    && PX4_ISFINITE(speed) && speed > 0.f && kty::bounds::valid_MPC_Z_VEL_MAX_DN(limit)) {
-			_land_max = limit;
-			_land_speed = math::min(speed, limit);
-
-		} else {
-			PX4_WARN("invalid descent speeds, retaining previous limits");
+		if (param_get(param_find("MPC_LAND_SPEED"), &speed) != PX4_OK
+		    || param_get(param_find("MPC_Z_VEL_MAX_DN"), &limit) != PX4_OK
+		    || param_get(param_find("MPC_LAND_CRWL"), &crawl) != PX4_OK
+		    || !PX4_ISFINITE(speed) || speed <= 0.f || !PX4_ISFINITE(crawl) || crawl <= 0.f
+		    || !kty::bounds::valid_MPC_Z_VEL_MAX_DN(limit)) {
+			PX4_WARN("invalid descent speeds, retaining previous profile");
+			return;
 		}
 
-		float high{}, low{}, near_ground{}, crawl{};
+		float high{}, low{}, near_ground{};
+		const bool heights = param_get(param_find("MPC_LAND_ALT1"), &high) == PX4_OK
+				     && param_get(param_find("MPC_LAND_ALT2"), &low) == PX4_OK
+				     && param_get(param_find("MPC_LAND_ALT3"), &near_ground) == PX4_OK
+				     && kty::bounds::valid_MPC_LAND_ALT1(high) && kty::bounds::valid_MPC_LAND_ALT2(low)
+				     && kty::bounds::valid_MPC_LAND_ALT3(near_ground);
 
-		if (param_get(param_find("MPC_LAND_ALT1"), &high) == PX4_OK
-		    && param_get(param_find("MPC_LAND_ALT2"), &low) == PX4_OK
-		    && param_get(param_find("MPC_LAND_ALT3"), &near_ground) == PX4_OK
-		    && param_get(param_find("MPC_LAND_CRWL"), &crawl) == PX4_OK
-		    && kty::bounds::valid_MPC_LAND_ALT1(high) && kty::bounds::valid_MPC_LAND_ALT2(low)
-		    && kty::bounds::valid_MPC_LAND_ALT3(near_ground) && PX4_ISFINITE(crawl) && crawl > 0.f) {
+		if (!heights) {
+			PX4_WARN("invalid landing heights, retaining previous profile");
+			if (_land_max > 0.f) { return; }
+		}
+
+		_land_max = limit;
+		_land_speed = math::min(speed, limit);
+
+		if (heights) {
 			_land_high = math::max(high, low);
 			_land_low = low;
 			_land_near = near_ground;
-			_land_crawl = crawl;
-
-		} else {
-			PX4_WARN("invalid landing profile, retaining previous heights and crawl speed");
+			_land_crawl = math::min(crawl, limit);
 		}
 	}
 
@@ -1461,8 +1465,11 @@ private:
 				const bool valid_home = _home.copy(&home) && home.valid_alt && PX4_ISFINITE(home.z);
 				const float bottom = l.dist_bottom_valid && PX4_ISFINITE(l.dist_bottom) ? l.dist_bottom : NAN;
 				const float height = flight_task::distanceToGround(bottom, l.z, valid_home, home.z);
-				nav.down_speed = flight_task::landingSpeed(height, bottom, _land_high, _land_low,
-						 _land_near, _land_speed, _land_max, math::min(_land_crawl, _land_max));
+				const float planned = flight_task::landingSpeed(height, bottom, _land_high, _land_low,
+						      _land_near, _land_speed, _land_max, _land_crawl);
+				// Single-precision interpolation at the upper endpoint may
+				// overshoot the valid maximum and invalidate DirectLand.
+				nav.down_speed = math::constrain(planned, math::min(_land_speed, _land_crawl), _land_max);
 			}
 		}
 

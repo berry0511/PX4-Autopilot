@@ -1,6 +1,7 @@
 #pragma once
 
 #include "QuadRateLoop.hpp"
+#include "LandingBounds.hpp"
 
 namespace kty
 {
@@ -101,7 +102,7 @@ public:
 			d.result = Result::WaitPosition;
 			return d;
 		}
-		if (!in.xy.isAllFinite() || !(in.down_speed > 0. && in.down_speed <= 4.)) {
+		if (!in.xy.isAllFinite() || !(in.down_speed > 0. && in.down_speed <= double(bounds::max_MPC_Z_VEL_MAX_DN))) {
 			_active = false;
 			return d;
 		}

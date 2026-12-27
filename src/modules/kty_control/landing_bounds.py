@@ -23,6 +23,8 @@ def generate(sources):
     lines = ['#pragma once', 'namespace kty { namespace bounds {']
     for name in names:
         low, high = limits[name]
+        if name == 'MPC_Z_VEL_MAX_DN':
+            lines.append(f'constexpr float max_{name} = {high}f;')
         lines.append(f'inline bool valid_{name}(float x) {{ return x >= {low}f && x <= {high}f; }}')
     return '\n'.join(lines + ['} }', ''])
 
