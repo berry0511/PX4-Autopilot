@@ -44,17 +44,6 @@ UserModeIntention::UserModeIntention(const vehicle_status_s &vehicle_status,
 {
 }
 
-#if defined(CONFIG_MODULES_KTY_CONTROL)
-bool UserModeIntention::ktyDirectReturn()
-{
-	// Navigator owns destination selection, Home and temporary fallback.
-	// A mission path or precision landing is not the direct RTL adapter.
-	int32_t type{}, precision{};
-	return param_get(param_handle(px4::params::RTL_TYPE), &type) == PX4_OK && type == 0
-	       && param_get(param_handle(px4::params::RTL_PLD_MD), &precision) == PX4_OK && precision == 0;
-}
-#endif
-
 bool UserModeIntention::change(uint8_t user_intended_nav_state, ModeChangeSource source, bool allow_fallback,
 			       bool force)
 {
@@ -63,8 +52,7 @@ bool UserModeIntention::change(uint8_t user_intended_nav_state, ModeChangeSource
 	// remain available regardless of the ordinary user mode list.
 	if (!force && user_intended_nav_state != vehicle_status_s::NAVIGATION_STATE_TERMINATION
 	    && (user_intended_nav_state >= vehicle_status_s::NAVIGATION_STATE_MAX
-		|| !(kty_modes & (1u << user_intended_nav_state))
-		|| (user_intended_nav_state == vehicle_status_s::NAVIGATION_STATE_AUTO_RTL && !ktyDirectReturn()))) {
+		|| !(kty_modes & (1u << user_intended_nav_state)))) {
 		events::send(events::ID("commander_kty_unsupported_mode"), events::Log::Warning,
 			     "Mode not supported by the installed controller");
 		return false;

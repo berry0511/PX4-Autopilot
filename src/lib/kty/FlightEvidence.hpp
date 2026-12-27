@@ -7,13 +7,20 @@
 
 namespace kty
 {
+// Existing flight-state evidence window. Use the source observation, not
+// the age of a republished message. This never extends a motor command.
+inline bool currentControlState(uint64_t sample, uint64_t published, uint64_t edge, uint64_t now)
+{
+	return sample > edge && sample <= published && published <= now && now - sample <= 50000;
+}
+
 // Reporting and accounting only. Absence of a lift report never grants disarm.
 inline bool confirmedLift(uint64_t now, uint64_t arm, uint64_t last_land, uint64_t takeoff,
 			  const kty_flight_state_s &s)
 {
 	return arm && takeoff <= last_land && s.airborne && s.lift_confirmed && !s.landing_idle
 	       && s.lift_time > arm && s.lift_time > last_land && s.lift_time <= s.timestamp_sample
-	       && s.timestamp_sample <= s.timestamp && s.timestamp <= now && now - s.timestamp_sample <= 50000;
+	       && currentControlState(s.timestamp_sample, s.timestamp, arm, now);
 }
 
 // Consume each MAX lift stamp once, including when several flights

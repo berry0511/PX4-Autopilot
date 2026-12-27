@@ -41,6 +41,7 @@
 #include "Commander.hpp"
 #if defined(CONFIG_MODULES_KTY_CONTROL)
 #include <lib/kty/MotorCurve.hpp>
+#include <lib/kty/FlightEvidence.hpp>
 #endif
 
 /* commander module headers */
@@ -704,13 +705,6 @@ transition_result_t Commander::arm(arm_disarm_reason_t calling_reason, bool run_
 		return TRANSITION_DENIED;
 	}
 
-	if (!ktyLossActionReady()) {
-		events::send(events::ID("commander_kty_arm_no_loss_action"), events::Log::Critical,
-			     "Arming denied: Loss action or Navigator unavailable");
-		tune_negative(true);
-		return TRANSITION_DENIED;
-	}
-
 	_kty_arm_sample = attitude.timestamp_sample;
 #endif
 
@@ -790,18 +784,8 @@ transition_result_t Commander::disarm(arm_disarm_reason_t calling_reason, bool f
 	}
 
 	if (!forced) {
-		bool landed = (_vehicle_land_detected.landed || _vehicle_land_detected.maybe_landed
+		const bool landed = (_vehicle_land_detected.landed || _vehicle_land_detected.maybe_landed
 				     || is_ground_vehicle(_vehicle_status));
-#if defined(CONFIG_MODULES_KTY_CONTROL)
-		// A queued DISARM may run before the detector sees LAND -> HOLD.
-		// Do not consume the preceding mode's provisional contact.
-		if (_vehicle_status.nav_state == vehicle_status_s::NAVIGATION_STATE_AUTO_LOITER
-		    && _kty_land_hold == _vehicle_status.nav_state_timestamp && _kty_land_hold > _vehicle_status.armed_time) {
-			landed = landed && _vehicle_land_detected.landed && _kty_first_report
-				 && _vehicle_land_detected.timestamp > _kty_first_report
-				 && hrt_elapsed_time(&_vehicle_land_detected.timestamp) < 100_ms;
-		}
-#endif
 		const bool mc_manual_thrust_mode = _vehicle_status.vehicle_type == vehicle_status_s::VEHICLE_TYPE_ROTARY_WING
 						   && _vehicle_control_mode.flag_control_manual_enabled
 						   && !_vehicle_control_mode.flag_control_climb_rate_enabled;
@@ -2136,7 +2120,7 @@ void Commander::run()
 
 			if (!isArmed()) {
 				vehicle_attitude_s attitude{};
-				pre_flight_checks_pass = pre_flight_checks_pass && ktyAttitudeReady(attitude) && ktyControlReady() && ktyLossActionReady();
+				pre_flight_checks_pass = pre_flight_checks_pass && ktyAttitudeReady(attitude) && ktyControlReady();
 			}
 
 #endif
@@ -2248,19 +2232,10 @@ void Commander::run()
 			_mode_management.getModeStatus(_vehicle_status.valid_nav_states_mask, _vehicle_status.can_set_nav_states_mask);
 #if defined(CONFIG_MODULES_KTY_CONTROL)
 			_vehicle_status.can_set_nav_states_mask &= UserModeIntention::kty_modes;
-
-			if (!UserModeIntention::ktyDirectReturn()) {
-				_vehicle_status.can_set_nav_states_mask &= ~(1u << vehicle_status_s::NAVIGATION_STATE_AUTO_RTL);
-			}
 #endif
 			_vehicle_status.accepts_offboard_setpoints = _mode_management.currentModeAcceptsOffboardSetpoints(_vehicle_status.nav_state);
 			_vehicle_status.timestamp = hrt_absolute_time();
 			_vehicle_status_pub.publish(_vehicle_status);
-#if defined(CONFIG_MODULES_KTY_CONTROL)
-			if (_kty_land_hold && !_kty_hold_published) {
-				_kty_hold_published = hrt_absolute_time();
-			}
-#endif
 
 			_failure_detector.publishStatus(_health_and_arming_checks.getEscArmStatus(), _health_and_arming_checks.getMotorFailureMask());
 		}
@@ -2425,14 +2400,6 @@ void Commander::landDetectorUpdate()
 		const bool was_landed = _vehicle_land_detected.landed;
 		_vehicle_land_detected_sub.copy(&_vehicle_land_detected);
 
-#if defined(CONFIG_MODULES_KTY_CONTROL)
-		// One detector run may already be in progress at mode publication.
-		// A second distinct report cannot come from that same invocation.
-		if (_kty_hold_published && !_kty_first_report && _vehicle_land_detected.timestamp > _kty_hold_published) {
-			_kty_first_report = _vehicle_land_detected.timestamp;
-		}
-#endif
-
 		// Only take actions if armed
 		if (isArmed()) {
 			if (!was_landed && _vehicle_land_detected.landed) {
@@ -2473,8 +2440,7 @@ void Commander::landDetectorUpdate()
 		if (_kty_flight_state_sub.update(&state) && state.airborne) {
 			const hrt_abstime now = hrt_absolute_time();
 
-			if (state.timestamp_sample > _vehicle_status.armed_time && state.timestamp_sample <= state.timestamp
-			    && state.timestamp <= now && now - state.timestamp_sample <= 50_ms) {
+			if (kty::currentControlState(state.timestamp_sample, state.timestamp, _vehicle_status.armed_time, now)) {
 				reportTakeoff(state.timestamp_sample);
 				_status_changed = true;
 			}
@@ -2492,7 +2458,7 @@ bool Commander::ktyAttitudeReady(vehicle_attitude_s &attitude)
 	const hrt_abstime now = hrt_absolute_time();
 
 	return available && !withdrawn && attitude.timestamp_sample && attitude.timestamp_sample <= attitude.timestamp
-	       && attitude.timestamp <= now && now - attitude.timestamp_sample <= 100_ms
+	       && attitude.timestamp <= now && now - attitude.timestamp_sample <= kty::Timing::pair_age_us
 	       && fabsf(matrix::Quatf{attitude.q}.norm() - 1.f) <= 1.e-5f;
 }
 
@@ -2501,33 +2467,6 @@ bool Commander::ktyAttitudeReady(vehicle_attitude_s &attitude)
 static bool validKtyMotors(const actuator_motors_s &motors)
 {
 	return kty::validMotorGroup(motors);
-}
-
-bool Commander::ktyLossActionReady()
-{
-	int32_t rc{}, link{};
-
-	if (param_get(param_handle(px4::params::NAV_RCL_ACT), &rc) != PX4_OK
-	    || param_get(param_handle(px4::params::NAV_DLL_ACT), &link) != PX4_OK) {
-		return false;
-	}
-
-	// Only data-link loss allows Disabled; only RC allows regular Hold.
-	const auto supported = [](int32_t action) {
-		return action == 1 || action == 2 || action == 3 || action == 5 || action == 6;
-	};
-
-	if ((!supported(rc) && rc != 7) || (!supported(link) && link != 0)) { return false; }
-
-	if (rc != 2 && link != 2) { return true; }
-
-	// Return requires execution capability, not a current Home fix.
-	navigator_status_s nav{};
-
-	if (!UserModeIntention::ktyDirectReturn() || !_kty_navigator_sub.copy(&nav)) { return false; }
-
-	const auto now = hrt_absolute_time();
-	return nav.timestamp && nav.timestamp <= now && now - nav.timestamp <= 1500_ms;
 }
 
 bool Commander::ktyControlReady()
@@ -2541,11 +2480,12 @@ bool Commander::ktyControlReady()
 	const hrt_abstime edge = _actuator_armed.authorization_timestamp;
 
 	// The disarmed zero pair has no flight sample. A recent independent
-	// observer receipt and completion by the native allocator are both needed.
-	return !state.timestamp_sample && state.observer_sample > edge && state.observer_sample <= state.timestamp
-	       && state.timestamp <= now && now - state.observer_sample <= 50_ms
-	       && validKtyMotors(motors) && !motors.timestamp_sample && motors.timestamp > edge
-	       && motors.timestamp <= now && now - motors.timestamp <= 50_ms;
+	// observer receipt and completion by the allocator are both needed.
+	// Here only a new allocation publishes. A timer republish cannot serve
+	// as this receipt if the allocator is replaced by stock PX4.
+	return !state.timestamp_sample && kty::currentControlState(state.observer_sample, state.timestamp, edge, now)
+	       && validKtyMotors(motors) && !motors.timestamp_sample
+	       && kty::currentControlState(motors.timestamp, motors.timestamp, edge, now);
 }
 
 void Commander::checkKtyMotorSafety()
@@ -2878,16 +2818,13 @@ bool Commander::handleModeIntentionAndFailsafe()
 #if defined(CONFIG_MODULES_KTY_CONTROL)
 		const auto request = _user_mode_intention.holdRequest();
 		const auto transition = _vehicle_status.nav_state_timestamp;
-		_kty_hold_published = _kty_first_report = 0;
-		_kty_land_hold = prev_nav_state == vehicle_status_s::NAVIGATION_STATE_AUTO_LAND
-				 && _vehicle_status.nav_state == vehicle_status_s::NAVIGATION_STATE_AUTO_LOITER ? transition : 0;
 
 		if (mode_change_requested
 		    && (prev_nav_state == vehicle_status_s::NAVIGATION_STATE_AUTO_TAKEOFF
 			|| prev_nav_state == vehicle_status_s::NAVIGATION_STATE_AUTO_LAND)
 		    && _vehicle_status.nav_state == vehicle_status_s::NAVIGATION_STATE_AUTO_LOITER
 		    && _vehicle_status.nav_state_user_intention == _vehicle_status.nav_state && !_vehicle_status.failsafe
-		    && request > previous && request <= transition && transition - request < 100_ms) {
+		    && isArmed() && request > _vehicle_status.armed_time && request > previous && request <= transition) {
 			_kty_hold_pub.publish({transition, _vehicle_status.armed_time, previous});
 		}
 #endif

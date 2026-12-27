@@ -39,7 +39,7 @@
 #include <uORB/topics/vehicle_status.h>
 #include <uORB/topics/vehicle_land_detected.h>
 #if defined(CONFIG_MODULES_KTY_CONTROL)
-# include <uORB/topics/kty_flight_state.h>
+# include <lib/kty/FlightEvidence.hpp>
 #endif
 
 class MavlinkStreamExtendedSysState : public MavlinkStream
@@ -108,9 +108,8 @@ private:
 		const bool armed = status.arming_state == vehicle_status_s::ARMING_STATE_ARMED;
 		const bool received = armed && status.armed_time && _flight_sub.copy(&state);
 		const hrt_abstime now = hrt_absolute_time();
-		const bool current = received && state.timestamp_sample > status.armed_time
-				     && state.timestamp_sample <= state.timestamp && state.timestamp <= now
-				     && now - state.timestamp_sample <= 50000;
+		const bool current = received && kty::currentControlState(state.timestamp_sample, state.timestamp,
+				     status.armed_time, now);
 #endif
 
 		if (_landed_sub.copy(&land_detected)) {

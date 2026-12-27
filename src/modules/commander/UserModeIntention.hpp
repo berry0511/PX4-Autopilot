@@ -83,8 +83,6 @@ public:
 	UserModeIntention &operator=(const UserModeIntention &) = delete;
 
 #if defined(CONFIG_MODULES_KTY_CONTROL)
-	static bool ktyDirectReturn();
-
 	// Set only after accepting a direct user mode request. The next
 	// successful intention (including an internal one) supersedes it.
 	void recordHold(uint8_t mode, uint64_t stamp, ModeChangeSource source)
@@ -107,6 +105,7 @@ public:
 		(1u << vehicle_status_s::NAVIGATION_STATE_AUTO_TAKEOFF) |
 		(1u << vehicle_status_s::NAVIGATION_STATE_AUTO_LOITER) |
 		(1u << vehicle_status_s::NAVIGATION_STATE_AUTO_LAND) |
+		(1u << vehicle_status_s::NAVIGATION_STATE_AUTO_MISSION) |
 		(1u << vehicle_status_s::NAVIGATION_STATE_AUTO_RTL) |
 		(1u << vehicle_status_s::NAVIGATION_STATE_DESCEND);
 #endif
