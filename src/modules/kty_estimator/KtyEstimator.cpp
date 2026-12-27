@@ -558,7 +558,7 @@ private:
 		}
 	}
 
-	bool coldStart() const { return _output && _output->vehicle_enabled && !_output->a.timestamp; }
+	bool coldStart() const { return _output && _output->vehicle_enabled && !_output->published_epoch; }
 
 	bool groundedForHeading()
 	{
@@ -2196,8 +2196,9 @@ private:
 		// a poor score does not stop heading or inertial propagation.
 		const bool seed_force = ratio > 0.9 && ratio < 1.1;
 
-		const bool first_scan = _output && _output->vehicle_enabled && !_frames.initial_scan_done;
-		if ((coldStart() || first_scan) && !readyForScan(integral, seed_force)) {
+		const bool first_scan = _output && _output->vehicle_enabled
+					&& (!_frames.initial_scan_done || _output->published_epoch != _epoch);
+		if (first_scan && !readyForScan(integral, seed_force)) {
 			return;
 		}
 

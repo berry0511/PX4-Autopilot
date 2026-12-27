@@ -202,7 +202,9 @@ struct MagneticInputs {
 			}
 
 			if (!first) {
-				first = stamp;
+				// A cached pre-interruption sample may not backdate the
+				// start of uninterrupted authority. Only new samples advance it.
+				first = waiting ? now : stamp;
 				device = s.device_id;
 				calibration = s.calibration_count;
 				index = i;
@@ -220,7 +222,7 @@ struct MagneticInputs {
 			}
 
 			last = stamp;
-			return waiting && stamp - first < 1000000 ? Settling : Ready;
+			return waiting && (stamp < first || stamp - first < 1000000) ? Settling : Ready;
 		}
 	};
 

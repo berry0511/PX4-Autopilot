@@ -46,6 +46,7 @@ struct NavigationOutput {
 
 	const bool vehicle_enabled;
 	uint64_t last_public{};
+	uint64_t published_epoch{}; // Only the public attitude sink confirms a completed start.
 	uORB::Publication<kty_attitude_loss_s> loss{ORB_ID(kty_attitude_loss)};
 	uORB::Publication<kty_control_history_s> history{ORB_ID(kty_control_history)};
 	uORB::Publication<vehicle_attitude_s> vehicle_attitude{ORB_ID(vehicle_attitude)};
@@ -524,7 +525,11 @@ struct NavigationOutput {
 		// Mirror the exact epoch, timestamps, reset counters and uncertainty semantics.
 		// Commander still evaluates the actual navigation report.
 		if (vehicle_enabled) {
-			if (vehicle_attitude.publish(a)) { last_public = sample; }
+			if (vehicle_attitude.publish(a)) {
+				last_public = sample;
+				published_epoch = session;
+			}
+
 			auto current = l;
 			const bool publish_global = prepareVehiclePosition(current, g);
 
