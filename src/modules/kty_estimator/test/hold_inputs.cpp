@@ -80,6 +80,7 @@ int main()
 	assert(!align.magneticRotation(5000, mid));
 
 	MagneticInputs m{};
+	m.ids[0] = 1;
 	auto &field = m.reports[0];
 	field.device_id = 1;
 	field.magnetometer_ga[0] = .5f;

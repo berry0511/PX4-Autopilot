@@ -226,7 +226,8 @@ struct MagneticInputs {
 		}
 	};
 
-	int32_t ids[3]{};
+	int32_t ids[3]{}; // Explicit roles, never overwritten by automatic selection.
+	uint32_t automatic[3]{};
 	// Bit i blocks an explicitly bound but uncalibrated/disabled role.
 	unsigned blocked{};
 	Slot slots[3]{};
@@ -254,7 +255,7 @@ struct MagneticInputs {
 			}
 		}
 
-		return primary_only ? count <= 1 : count > 0;
+		return !primary_only || count <= 1;
 	}
 
 	void reset()
@@ -284,9 +285,11 @@ struct MagneticInputs {
 				continue;
 			}
 
-			if (ids[i]) {
+			const uint32_t id = configured() ? static_cast<uint32_t>(ids[i]) : automatic[i];
+
+			if (id) {
 				for (auto &r : reports) {
-					if (r.device_id == static_cast<uint32_t>(ids[i])) {
+					if (r.device_id == id) {
 						if (match) {
 							match = nullptr; // Ambiguous ownership during instance changes.
 							break;
@@ -296,8 +299,6 @@ struct MagneticInputs {
 					}
 				}
 
-			} else if (i == 0 && !configured() && reports[0].device_id) {
-				match = &reports[0];
 			}
 
 			const auto &old = slots[i].sample;

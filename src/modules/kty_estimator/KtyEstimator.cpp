@@ -1,4 +1,5 @@
 #include <lib/kty/N10DeviceTypes.hpp>
+#include <lib/sensor_calibration/Utilities.hpp>
 #include <lib/kty/Timing.hpp>
 #include "AidedTilt.hpp"
 #include "MagneticInputs.hpp"
@@ -342,63 +343,145 @@ private:
 	int _reported_slot{-2};
 	bool _reported_aid{};
 
+	// Cache CAL metadata, not sensor values. PX4 owns correction, rotation
+	// and primary voting. A CAL index is not a MAX role or a uORB instance.
 	struct Calibration {
-		int32_t index{-1}, rotation{-1};
+		int32_t id{}, rotation{-1};
 		float angles[3]{};
-	} _bindings[3]{};
+		uint64_t after{};
+		bool external{}, valid{}, pending{};
+	} _bindings[4]{};
 
-	// PX4 performs calibration and rotation. Only accept explicitly bound
-	// multi-mode roles with an enabled matching CAL record at startup.
-	// A changed mounting or removed calibration requires restart, never
-	// replace a source underneath an existing heading solution.
+	static bool simulatedMag(uint32_t id)
+	{
+#if defined(CONFIG_ARCH_BOARD_PX4_SITL) || defined(KTY_H743_SIH) || defined(KTY_H743_HITL)
+		device::Device::DeviceId dev{};
+		dev.devid = id;
+		return dev.devid_s.bus_type == device::Device::DeviceBusType_SIMULATION
+		       && dev.devid_s.devtype == DRV_MAG_DEVTYPE_MAGSIM;
+#else
+		(void)id;
+		return false;
+#endif
+	}
+
 	void checkBindings(bool boot)
 	{
-		if (_mag_count == 1) { return; }
+		const auto read = [](int slot, const char *key, auto *out) {
+			char name[20]{};
+			snprintf(name, sizeof(name), "CAL_MAG%c_%s", '0' + slot, key);
+			const param_t h = param_find(name);
+			return h != PARAM_INVALID && param_get(h, out) == PX4_OK;
+		};
 
-		for (int i = 0; i < 3; ++i) {
-			const int32_t id = _fields.ids[i];
+		const bool ground = !boot && groundedForHeading();
+		const auto now = hrt_absolute_time();
 
-			if (!id || (_fields.blocked & (1u << i))) { continue; }
+		int32_t ids[4]{};
+		bool complete = true;
 
-			Calibration current{};
-			const auto read = [](int slot, const char *key, auto *out) {
-				char name[20]{};
-				snprintf(name, sizeof(name), "CAL_MAG%d_%s", slot, key);
-				const param_t h = param_find(name);
-				return h != PARAM_INVALID && param_get(h, out) == PX4_OK;
-			};
+		for (int n = 0; n < 4; ++n) {
+			complete &= read(n, "ID", &ids[n]);
+		}
 
-			int matches = 0;
+		for (int n = 0; n < 4; ++n) {
+			Calibration c{};
+			int32_t priority{};
+			c.id = ids[n];
+			bool saved = complete && c.id > 0;
 
 			for (int j = 0; j < 4; ++j) {
-				int32_t saved{};
+				if (j != n && ids[j] == c.id) { saved = false; }
+			}
 
-				if (read(j, "ID", &saved) && saved == id) {
-					++matches;
-					current.index = j;
+			device::Device::DeviceId dev{};
+			dev.devid = static_cast<uint32_t>(c.id);
+			const auto type = dev.devid_s.bus_type;
+			c.external = saved && calibration::DeviceExternal(dev.devid);
+			c.valid = saved && type != device::Device::DeviceBusType_UNKNOWN
+				  && (type != device::Device::DeviceBusType_SIMULATION || simulatedMag(dev.devid))
+				  && read(n, "PRIO", &priority) && priority != 0 && read(n, "ROT", &c.rotation);
+
+			if (c.valid && c.external) {
+				c.valid = c.rotation >= 0 && (c.rotation < ROTATION_MAX || c.rotation == ROTATION_CUSTOM)
+					  && read(n, "ROLL", &c.angles[0]) && read(n, "PITCH", &c.angles[1])
+					  && read(n, "YAW", &c.angles[2]) && PX4_ISFINITE(c.angles[0])
+					  && PX4_ISFINITE(c.angles[1]) && PX4_ISFINITE(c.angles[2]);
+			}
+
+			auto &prev = _bindings[n];
+			const bool changed = c.id != prev.id || c.valid != prev.valid || c.rotation != prev.rotation
+					     || memcmp(c.angles, prev.angles, sizeof(c.angles));
+
+			if (boot || changed || (prev.pending && ground)) {
+				// Native calibration updates are only applied while disarmed.
+				// After an in-flight change require another grounded parameter
+				// update, then a new sample. A cached report cannot re-enable it.
+				c.pending = !boot && !ground;
+				c.after = boot ? 0 : now;
+				prev = c;
+			}
+		}
+	}
+
+	// Return only unambiguous, enabled device records. Simulators may
+	// publish their native synthetic device without a physical CAL slot.
+	bool magRole(uint32_t id, uint64_t stamp, int &role) const
+	{
+		const Calibration *match = nullptr;
+
+		for (const auto &c : _bindings) {
+			if (id == static_cast<uint32_t>(c.id)) {
+				if (match) { return false; }
+
+				match = &c;
+			}
+		}
+
+		if (match ? (!match->valid || match->pending || stamp <= match->after) : !simulatedMag(id)) {
+			return false;
+		}
+
+		// In primary mode slot zero is the legacy single-stream diagnostic.
+		// Never infer the physical INS role from a bus or a priority.
+		role = _mag_count == 1 ? 0 : (match && match->external ? 1 : 2);
+		return true;
+	}
+
+	void routeMag(uint64_t now)
+	{
+		_fields.blocked = 0;
+
+		if (_fields.configured()) {
+			for (int i = 0; i < 3; ++i) {
+				const uint32_t id = _fields.ids[i];
+				int unused{};
+
+				if (id && !magRole(id, now, unused)) { _fields.blocked |= 1u << i; }
+			}
+		}
+
+		for (auto &id : _fields.automatic) { id = 0; }
+
+		for (int n = 0; n < 4; ++n) {
+			auto &r = _fields.reports[n];
+			int role{};
+
+			if (n >= _mag_count || !r.device_id || !r.timestamp_sample || r.timestamp_sample > now
+			    || now - r.timestamp_sample > 2000000 || !magRole(r.device_id, r.timestamp_sample, role)) {
+				r = {};
+				continue;
+			}
+
+			if (!_fields.configured()) {
+				auto &id = _fields.automatic[role];
+
+				if (id) {
+					_fields.blocked |= 1u << role;
+
+				} else {
+					id = r.device_id;
 				}
-			}
-
-			int32_t priority{};
-			const int n = current.index;
-			const bool external_n10 = ((id >> 16) & 255) == DRV_MAG_DEVTYPE_KTY_N10;
-			bool ok = matches == 1 && read(n, "PRIO", &priority) && priority != 0
-						&& read(n, "ROT", &current.rotation);
-
-			if (ok && external_n10) {
-				ok = current.rotation >= 0 && (current.rotation < ROTATION_MAX || current.rotation == ROTATION_CUSTOM)
-							&& read(n, "ROLL", &current.angles[0]) && read(n, "PITCH", &current.angles[1])
-							&& read(n, "YAW", &current.angles[2]);
-			}
-
-			if (boot) { _bindings[i] = current; }
-
-			const auto &prior = _bindings[i];
-
-			if (!ok || n != prior.index || current.rotation != prior.rotation
-							|| memcmp(current.angles, prior.angles, sizeof(current.angles))) {
-				_fields.blocked |= 1u << i;
-				PX4_WARN("mag role %d not ready; check CAL_MAG and restart", i);
 			}
 		}
 	}
@@ -1097,10 +1180,11 @@ private:
 
 		ScheduleDelayed(50000);
 
-		if (_mag_count != 1 && _mag_params.updated()) {
+		if (_mag_params.updated()) {
 			parameter_update_s change{};
 			_mag_params.copy(&change);
 			checkBindings(false);
+			routeMag(hrt_absolute_time());
 		}
 
 		reportHeading(hrt_absolute_time());
@@ -1747,6 +1831,7 @@ private:
 #endif
 		}
 
+		routeMag(now);
 		_fields.update(relative, now, dt, _mag_gain, _history);
 	}
 

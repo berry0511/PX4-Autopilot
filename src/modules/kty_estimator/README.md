@@ -153,18 +153,32 @@ cannot be inferred from publication order or the PX4 primary vote.
 Bind ordinary magnetic devices only. The MAX SLAM flag is set by a distinct
 registration API, not implied by slot 0. No SLAM provider is connected.
 
-Default primary-only mode (1) with all IDs zero keeps the single-field
-diagnostic on slot 0, not a claim that its sensor is an INS. Primary-only
-mode accepts at most one explicit ID. All-instance mode requires at least
-one binding. Duplicate configured IDs fail startup. No fallback for a
-missing binding. Ambiguous simultaneous reports for a bound ID invalidate
-that slot until unique. A calibration change resets only the affected TD4
-and score. The first scan uses slot order. Re-acquisition never assumes on-ground
-state for boot-window realignment. No navigation outputs.
+In primary-only mode (1), KTY only sees PX4's primary publication. All
+zero IDs preserve the single-field diagnostic slot 0 (not an INS claim).
+At most one explicit binding is allowed in this mode. In multi mode (0)
+all zero IDs request automatic assignment: one PX4 external device to
+slot 1 and one internal device to slot 2. Classification uses the native
+bus metadata, not CAL index, publication order or message priority. A
+second matching device makes that role ambiguous. No INS role is guessed.
+Nonzero bindings take precedence as a set: zero slots remain unused and
+a missing device is never silently replaced. Duplicate IDs fail startup.
 
-The heading scan ends on the first eligible tilt update. A missing field
-leaves initial ID -1 and does not block relative tracking. A later magnetic
-source may score and be selected, but cannot directly seed absolute yaw.
+Physical sources require a unique enabled CAL_MAG record. A simulated
+MAGSIM device on a simulation target may have no physical calibration.
+An invalid, disabled or changed mapping is not reusable via cached data.
+A change while not verified disarmed and at rest requires another
+parameter update on verified ground and a fresh magnetic sample. Changes
+to the configured role IDs or SENS_MAG_MODE still require reboot. PX4
+applies field calibration and mounting. Calibration counters and changed
+device identities reset the per-device tracker; check physical orientation
+independently. No parameter notification is proof of the physical mounting.
+
+During vehicle initialization, a bad first candidate may be replaced on
+verified ground only. A replacement cannot inherit the previous stable
+interval. The selected initial field need not be the later aid winner.
+After prior arming or an IMU restart the system must confirm disarmed rest
+until the first successful public attitude publication of that epoch.
+Diagnostics without the vehicle gate still use MAX's one-time scan.
 Withhold heading attitude logs until magnetic seed.
 This is distinct from MAX early ground realignment, which still needs its
 own controller flight state. An IMU epoch reset reopens the scan.
@@ -446,7 +460,7 @@ frames do not extend the 250 ms positioning freshness window.
 
 On an isolated disarmed bench, use SENS_MAG_MODE=0 and bind KTY_MAG0_ID
 to the calibrated onboard device and KTY_MAG1_ID to the N10 magnetic device.
-Leave an unused role at zero. Multi mode needs explicit nonduplicate IDs.
+Leave unused roles at zero. With all IDs zero, see automatic mapping above.
 Reboot between commissioning stages. PX4 sensor_mag and CAL_MAG handle
 calibration and body mounting; confirm the external ROT physically, do not
 apply another board rotation. Native calibration can disable internal mags
