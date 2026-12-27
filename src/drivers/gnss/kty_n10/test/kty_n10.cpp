@@ -68,13 +68,33 @@ int main()
 	parser.beginBatch(100);
 	for (int i = 0; i < 50; ++i) { assert(!parser.push(frame[i], p)); }
 	parser.beginBatch(450000);
-	assert(!parser.timedOut(500099) && parser.timedOut(500100));
+	assert(!parser.timedOut(2000100) && parser.timedOut(2000101));
 	parser = {};
-	parser.beginBatch(500100);
+	parser.beginBatch(2000101);
 	for (int i = 50; i < 100; ++i) { assert(!parser.push(frame[i], p)); }
 	for (int i = 0; i < 100; ++i) { assert(parser.push(frame[i], p) == (i == 99)); }
-	assert(parser.report(p, 500300, g));
-	assert(!parser.timedOut(1000299) && parser.timedOut(1000300));
+	assert(parser.report(p, 2000300, g));
+	assert(!parser.timedOut(4000101) && parser.timedOut(4000102));
+	// A rejected time of week still distinguishes a live link from silence.
+	parser.beginBatch(3500000);
+	for (auto byte : frame) { parser.push(byte, p); }
+	assert(!parser.report(p, 3500000, g) && g.timestamp == 2000300);
+	assert(!parser.timedOut(5500000) && parser.timedOut(5500001));
+
+	uint8_t mag[15] = {0xac, 0x62, 1, 0x50, 7, 0, 16, 1};
+
+	for (unsigned i = 2; i < 13; ++i) {
+		mag[13] += mag[i];
+		mag[14] += mag[13];
+	}
+
+	parser.beginBatch(5000000);
+	for (auto byte : mag) { assert(!parser.push(byte, p)); }
+	mag[14] ^= 1;
+	parser.beginBatch(6500000);
+	for (auto byte : mag) { assert(!parser.push(byte, p)); }
+	assert(!parser.timedOut(7000000) && parser.timedOut(7000001));
+	assert(g.timestamp == 2000300);
 	frame[0] = 0xb5;
 	for (auto byte : frame) { assert(!parser.push(byte, p)); }
 	puts("PASS partial timeout, N10-only framing, standard/KTY validity, 800 bit flips, 100 truncated prefixes, week rollover, duplicate, reversed, invalid time, sentinel");

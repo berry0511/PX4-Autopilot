@@ -27,25 +27,15 @@ struct N10Field {
 	int16_t xyz[3]{};
 	bool valid{}, delayed{};
 	float gauss(unsigned i) const { return -.003f * float(xyz[i]); }
-
-	bool changed(const N10Field &old) const { return memcmp(xyz, old.xyz, sizeof(xyz)) != 0; }
 };
 
+// Only one current vector per UART read; sensor health belongs to PX4.
 struct N10Freshness {
-	N10Field last{};
-	uint64_t changed{}, emitted{};
+	uint64_t emitted{};
 
 	bool accept(const N10Field &sample, uint64_t now)
 	{
 		if (!sample.valid || sample.delayed || now <= emitted) { return false; }
-
-		if (!last.valid || sample.changed(last)) {
-			changed = now;
-			last = sample;
-		}
-
-		// One per read batch. An exactly frozen vector must not renew yaw indefinitely.
-		if (now - changed > 1000000) { return false; }
 
 		emitted = now;
 		return true;
@@ -55,10 +45,15 @@ struct N10Freshness {
 class N10Parser
 {
 public:
-	// Start the deadline on first bytes, including a partial first frame.
-	// Noise and rejected timestamps must not extend the session.
-	void beginBatch(uint64_t now) { if (!_since) { _since = now; } }
-	bool timedOut(uint64_t now) const { return _since && now - _since >= 500000; }
+	// The first bytes arm the deadline even if the first packet is truncated.
+	void beginBatch(uint64_t now)
+	{
+		_batch = now;
+
+		if (!_since) { _since = now; }
+	}
+
+	bool timedOut(uint64_t now) const { return _since && now - _since > 2000000; }
 
 	bool push(uint8_t byte, N10Pvt &p, N10Field *mag = nullptr)
 	{
@@ -85,6 +80,10 @@ public:
 				}
 
 				if (a == _buf[size - 2] && b == _buf[size - 1]) {
+					// A checksummed PVT or magnetic packet proves communication,
+					// not a fresh fix. Do not renew on buffered, delayed frames.
+					if (_n == size) { _since = _batch; }
+
 					if (!field) {
 						memcpy(&p, _buf + 6, sizeof(p));
 						_n = 0;
@@ -123,7 +122,6 @@ public:
 			if (!delta || delta >= week / 2) { return false; }
 		}
 
-		_since = now;
 		_seen = true;
 		_tow = p.iTOW;
 		g = {};
@@ -183,7 +181,7 @@ private:
 	uint8_t _buf[100]{};
 	unsigned _n{};
 	uint32_t _tow{};
-	uint64_t _since{};
+	uint64_t _since{}, _batch{};
 	bool _seen{};
 };
 }

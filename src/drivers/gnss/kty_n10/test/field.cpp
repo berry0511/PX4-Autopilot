@@ -30,7 +30,7 @@ int main()
 				assert(field.valid == (n == 0 && bit < 0 && i == 14));
 			}
 
-			assert(parser.timedOut(500001));
+			assert(!parser.timedOut(2000001) && parser.timedOut(2000002));
 
 			if (field.valid) {
 				assert(fabsf(field.gauss(0) - .12f) < 1.e-6f && field.xyz[1] == 89 && field.xyz[2] == 129);
@@ -40,12 +40,12 @@ int main()
 				field.delayed = false;
 				assert(gate.accept(field, 100));
 				assert(!gate.accept(field, 100) && !gate.accept(field, 99));
-				assert(gate.accept(field, 1000100) && !gate.accept(field, 1000101));
+				assert(gate.accept(field, 1000100) && gate.accept(field, 1000101));
 				++field.xyz[1];
 				assert(gate.accept(field, 1000200));
 			}
 		}
 	}
 
-	puts("PASS magnetic framing, checksum, zero vector, polarity, freshness, independent PVT deadline");
+	puts("PASS magnetic framing, checksum, zero vector, polarity, constant vectors, one per read");
 }

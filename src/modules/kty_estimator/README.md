@@ -194,8 +194,8 @@ belong to the caller. No new runtime parameter until the aided path is wired.
 Only the standalone kty_n10 driver publishes kty_gnss_pvt. It provides the
 native integer observations, time of week, flags and a session ID missing
 from sensor_gps. Invalid fixes are marked with zero fix_type and flags.
-Match device ID and session epoch. Timeout, serial error or driver exit
-ends a reporting session (has_pvt=false). Consumers must still enforce
+Match device ID and session epoch. More than 2 s without a checksummed PVT or magnetic frame, a reported serial error or driver exit
+ends a reporting session (has_pvt=false). Repeated iTOW can keep the link alive, not the position. Consumers must still enforce
 freshness and session changes if the end marker is missed.
 
 KTY_PVT_STD_ID binds one N10 device; zero disables hardware input. The
@@ -430,14 +430,16 @@ not an invented arming condition. Startup, resets and invalid attitude never
 synthesize an estimate. Magnetic tracker cache is distinct from current aid.
 
 ### N10 and magnetic roles (bench commissioning, not flight clearance)
-In single-source mode the UART magnetic publisher is intentionally inactive:
-PX4 voting must never promote an uncommissioned external device. The N10
+The UART publishes sensor_mag in both modes. Check priority and calibration
+before use: an enabled external device can win single-source voting. The N10
 status command prints the UART-specific magnetic ID, not the GPS ID. The AC62
 01/50 wire conversion is the MAX convention (negative axes, .003 G/count);
 verify polarity, axes and strength against a known field before use. The
-timestamp is receiver read time, not an on-wire acquisition time. A frozen
-vector over 1 s stops refreshing, and a buffered short frame uncovered late
-inside a broken PVT packet is not used. No magnetic frame renews the PVT lease.
+timestamp is receiver read time, not an on-wire acquisition time. Equal vectors
+continue to publish, at most once per read. Single-source voting checks health;
+multi-mode publication does not require a healthy voter result. A buffered
+short frame uncovered late inside a broken PVT packet is not used. Magnetic
+frames do not extend the 250 ms positioning freshness window.
 
 On an isolated disarmed bench, use SENS_MAG_MODE=0 and bind KTY_MAG0_ID
 to the calibrated onboard device and KTY_MAG1_ID to the N10 magnetic device.
