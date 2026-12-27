@@ -573,6 +573,13 @@ private:
 		return true;
 	}
 
+	// A discarded observation cannot be used as a vector, but its
+	// instance still owns that identity for the ordinary history window.
+	struct Owner {
+		uint64_t stamp{};
+		uint32_t id{};
+	} _mag_owners[4]{};
+
 	void routeMag(uint64_t now)
 	{
 		_fields.blocked = 0;
@@ -592,22 +599,42 @@ private:
 			auto &r = _fields.reports[n];
 			int role{};
 
+			auto &owner = _mag_owners[n];
+
 			if (n >= _mag_count || !r.device_id || !r.timestamp_sample || r.timestamp_sample > now
-			    || now - r.timestamp_sample > 2000000 || !magRole(r.device_id, r.timestamp_sample, role, true)) {
+			    || now - r.timestamp_sample > 2000000) {
 				r = {};
 				continue;
 			}
 
-			if (!_fields.configured()) {
-				auto &id = _fields.automatic[role];
+			owner = {r.timestamp_sample, r.device_id};
 
-				if (id) {
-					_fields.blocked |= 1u << role;
-
-				} else {
-					id = r.device_id;
-				}
+			if (!magRole(r.device_id, r.timestamp_sample, role, true)) {
+				r = {};
+				continue;
 			}
+
+			if (!_fields.configured()) { _fields.automatic[role] = r.device_id; }
+		}
+
+		unsigned occupied = 0;
+
+		for (const auto &owner : _mag_owners) {
+			int role{};
+
+			if (!owner.id || owner.stamp > now || now - owner.stamp > 2000000 || !magRole(owner.id, now, role)) {
+				continue;
+			}
+
+			if (_fields.configured()) {
+				for (role = 0; role < 3 && static_cast<uint32_t>(_fields.ids[role]) != owner.id; ++role) {}
+
+				if (role == 3) { continue; }
+			}
+
+			const unsigned bit = 1u << role;
+			_fields.blocked |= occupied & bit;
+			occupied |= bit;
 		}
 
 		// Complete the drain only after examining every instance. Otherwise
