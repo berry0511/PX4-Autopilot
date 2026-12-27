@@ -230,6 +230,7 @@ struct MagneticInputs {
 	uint32_t automatic[3]{};
 	// Bit i blocks an explicitly bound but uncalibrated/disabled role.
 	unsigned blocked{};
+	uint64_t rejected_through[3]{};
 	Slot slots[3]{};
 	vehicle_magnetometer_s reports[4]{};
 
@@ -281,6 +282,7 @@ struct MagneticInputs {
 			vehicle_magnetometer_s *match = nullptr;
 
 			if (blocked & (1u << i)) {
+				rejected_through[i] = now;
 				slots[i] = {};
 				continue;
 			}
@@ -291,6 +293,7 @@ struct MagneticInputs {
 				for (auto &r : reports) {
 					if (r.device_id == id) {
 						if (match) {
+							rejected_through[i] = now;
 							match = nullptr; // Ambiguous ownership during instance changes.
 							break;
 						}
@@ -300,6 +303,9 @@ struct MagneticInputs {
 				}
 
 			}
+
+			// A disappearing contender cannot rehabilitate a held observation.
+			if (match && match->timestamp_sample <= rejected_through[i]) { match = nullptr; }
 
 			const auto &old = slots[i].sample;
 

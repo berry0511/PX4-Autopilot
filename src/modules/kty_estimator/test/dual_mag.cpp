@@ -46,8 +46,13 @@ int main()
 	m.update({}, 1300001, .00125, .5);
 	assert(!m.slots[1].sample.timestamp_sample);
 	m.reports[2] = {};
-	e.timestamp_sample = 1400000;
 	m.update({}, 1300002, .00125, .5);
+	assert(!m.slots[1].sample.timestamp_sample); // Duplicate cleared but no new observation.
+	e.timestamp_sample = 1300003;
+	m.update({}, 1300003, .00125, .5);
+	assert(m.slots[1].sample.timestamp_sample == 1300003);
+	e.timestamp_sample = 1400000;
+	m.update({}, 1300004, .00125, .5);
 	assert(!m.slots[1].sample.timestamp_sample);
 	using H = kty::HeadingNotice;
 	using V = vehicle_status_s;

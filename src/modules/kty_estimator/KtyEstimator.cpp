@@ -9,6 +9,8 @@
 #include <uORB/topics/vehicle_land_detected.h>
 #include <uORB/topics/kty_vertical_status.h>
 #include <uORB/topics/parameter_update.h>
+#include <uORB/topics/vehicle_control_mode.h>
+#include <uORB/topics/sensors_status.h>
 #include <lib/conversion/rotation.h>
 #include <drivers/drv_sensor.h>
 #include <lib/drivers/device/Device.hpp>
@@ -345,12 +347,48 @@ private:
 
 	// Cache CAL metadata, not sensor values. PX4 owns correction, rotation
 	// and primary voting. A CAL index is not a MAX role or a uORB instance.
+	uORB::Subscription _mag_control{ORB_ID(vehicle_control_mode)};
+	uORB::Subscription _mag_status{ORB_ID(sensors_status_mag)};
+
 	struct Calibration {
 		int32_t id{}, rotation{-1};
-		float angles[3]{};
+		float angles[3]{}, level[3]{};
 		uint64_t after{};
-		bool external{}, valid{}, pending{};
-	} _bindings[4]{};
+		bool external{}, valid{}, pending{}, drain{};
+	} _bindings[4]{}, _synthetic{};
+
+	bool _mode_matches{}, _sim_cal_seen{};
+	uint64_t _disarmed_since{}, _first_cycle{}, _ground_cycle{};
+
+	// VehicleMagnetometer loads parameters BEFORE refreshing flag_armed.
+	// Require two distinct completed native runs following disarm before
+	// trusting a notification. Status is not a rotation acknowledgement.
+	void observeMagGround(uint64_t now, uint64_t mode_stamp, bool armed, uint64_t cycle)
+	{
+		if (armed || !mode_stamp || mode_stamp > now || now - mode_stamp > 1000000 || !groundedForHeading()) {
+			_disarmed_since = _first_cycle = _ground_cycle = 0;
+
+			for (auto &c : _bindings) {
+				if (c.drain) { c.pending = true; }
+			}
+
+			if (_synthetic.drain) { _synthetic.pending = true; }
+
+
+			return;
+		}
+
+		if (!_disarmed_since) { _disarmed_since = now; }
+
+		if (cycle > _disarmed_since && cycle <= now) {
+			if (!_first_cycle) {
+				_first_cycle = cycle;
+
+			} else if (cycle > _first_cycle && !_ground_cycle) {
+				_ground_cycle = cycle;
+			}
+		}
+	}
 
 	static bool simulatedMag(uint32_t id)
 	{
@@ -365,7 +403,7 @@ private:
 #endif
 	}
 
-	void checkBindings(bool boot)
+	void checkBindings(bool boot, uint64_t notification = 0)
 	{
 		const auto read = [](int slot, const char *key, auto *out) {
 			char name[20]{};
@@ -374,8 +412,42 @@ private:
 			return h != PARAM_INVALID && param_get(h, out) == PX4_OK;
 		};
 
-		const bool ground = !boot && groundedForHeading();
+		const auto get = [](const char *name, auto *out) {
+			const param_t h = param_find(name);
+			return h != PARAM_INVALID && param_get(h, out) == PX4_OK;
+		};
 		const auto now = hrt_absolute_time();
+		const bool ground = _ground_cycle && _ground_cycle < notification && notification <= now;
+		int32_t mode{}, board{};
+		const bool mode_ok = get("SENS_MAG_MODE", &mode) && mode == (_mag_count == 1 ? 1 : 0);
+		const bool board_ok = get("SENS_BOARD_ROT", &board) && board >= 0 && board < ROTATION_MAX;
+		float level[3]{};
+		const bool level_ok = get("SENS_BOARD_X_OFF", &level[0]) && get("SENS_BOARD_Y_OFF", &level[1])
+				      && get("SENS_BOARD_Z_OFF", &level[2]) && PX4_ISFINITE(level[0])
+				      && PX4_ISFINITE(level[1]) && PX4_ISFINITE(level[2]);
+
+		const auto refresh = [&](Calibration &prev, Calibration &c) {
+			memcpy(c.level, level, sizeof(level));
+			c.valid &= level_ok && mode_ok;
+			const bool changed = c.id != prev.id || c.valid != prev.valid || c.rotation != prev.rotation
+					     || memcmp(c.angles, prev.angles, sizeof(c.angles))
+					     || memcmp(c.level, prev.level, sizeof(c.level));
+
+			if (boot || changed || (prev.pending && ground)) {
+				c.pending = !boot && !ground;
+				// Mirror the native parameter subscription interval. Rotation
+				// alone neither increments calibration_count nor clears sums.
+				c.after = boot ? 0 : now + 1000000;
+				c.drain = !boot;
+				prev = c;
+			}
+		};
+
+		_mode_matches = mode_ok;
+		Calibration sim{};
+		sim.rotation = board;
+		sim.valid = board_ok;
+		refresh(_synthetic, sim);
 
 		int32_t ids[4]{};
 		bool complete = true;
@@ -398,7 +470,8 @@ private:
 			dev.devid = static_cast<uint32_t>(c.id);
 			const auto type = dev.devid_s.bus_type;
 			c.external = saved && calibration::DeviceExternal(dev.devid);
-			c.valid = saved && type != device::Device::DeviceBusType_UNKNOWN
+			_sim_cal_seen |= simulatedMag(dev.devid);
+			c.valid = saved && type > device::Device::DeviceBusType_UNKNOWN && type <= device::Device::DeviceBusType_MAVLINK
 				  && (type != device::Device::DeviceBusType_SIMULATION || simulatedMag(dev.devid))
 				  && read(n, "PRIO", &priority) && priority != 0 && read(n, "ROT", &c.rotation);
 
@@ -407,30 +480,23 @@ private:
 					  && read(n, "ROLL", &c.angles[0]) && read(n, "PITCH", &c.angles[1])
 					  && read(n, "YAW", &c.angles[2]) && PX4_ISFINITE(c.angles[0])
 					  && PX4_ISFINITE(c.angles[1]) && PX4_ISFINITE(c.angles[2]);
+
+			} else if (c.valid) {
+				c.rotation = board;
+				c.valid = board_ok;
 			}
 
-			auto &prev = _bindings[n];
-			const bool changed = c.id != prev.id || c.valid != prev.valid || c.rotation != prev.rotation
-					     || memcmp(c.angles, prev.angles, sizeof(c.angles));
-
-			if (boot || changed || (prev.pending && ground)) {
-				// Native calibration updates are only applied while disarmed.
-				// After an in-flight change require another grounded parameter
-				// update, then a new sample. A cached report cannot re-enable it.
-				c.pending = !boot && !ground;
-				c.after = boot ? 0 : now;
-				prev = c;
-			}
+			refresh(_bindings[n], c);
 		}
 	}
 
 	// Return only unambiguous, enabled device records. Simulators may
 	// publish their native synthetic device without a physical CAL slot.
-	bool magRole(uint32_t id, uint64_t stamp, int &role) const
+	bool magRole(uint32_t id, uint64_t stamp, int &role, bool report = false)
 	{
-		const Calibration *match = nullptr;
+		Calibration *match = nullptr;
 
-		for (const auto &c : _bindings) {
+		for (auto &c : _bindings) {
 			if (id == static_cast<uint32_t>(c.id)) {
 				if (match) { return false; }
 
@@ -438,13 +504,27 @@ private:
 			}
 		}
 
-		if (match ? (!match->valid || match->pending || stamp <= match->after) : !simulatedMag(id)) {
+		if (!match && !_sim_cal_seen && simulatedMag(id)) { match = &_synthetic; }
+
+		if (!_mode_matches || !match || !match->valid || match->pending || stamp <= match->after) {
+			return false;
+		}
+
+		if (match->drain) {
+			if (report) {
+				// Discard the first full publication boundary after the interval.
+				// Its native accumulation may straddle a rotation change.
+				match->after = stamp;
+				match->drain = false;
+				match->pending = !_ground_cycle;
+			}
+
 			return false;
 		}
 
 		// In primary mode slot zero is the legacy single-stream diagnostic.
 		// Never infer the physical INS role from a bus or a priority.
-		role = _mag_count == 1 ? 0 : (match && match->external ? 1 : 2);
+		role = _mag_count == 1 ? 0 : (match->external ? 1 : 2);
 		return true;
 	}
 
@@ -468,7 +548,7 @@ private:
 			int role{};
 
 			if (n >= _mag_count || !r.device_id || !r.timestamp_sample || r.timestamp_sample > now
-			    || now - r.timestamp_sample > 2000000 || !magRole(r.device_id, r.timestamp_sample, role)) {
+			    || now - r.timestamp_sample > 2000000 || !magRole(r.device_id, r.timestamp_sample, role, true)) {
 				r = {};
 				continue;
 			}
@@ -1180,10 +1260,20 @@ private:
 
 		ScheduleDelayed(50000);
 
-		if (_mag_params.updated()) {
+		const bool parameters_changed = _mag_params.updated();
+
+		if (_mag_status.updated() || _mag_control.updated() || parameters_changed) {
+			vehicle_control_mode_s mode{};
+			sensors_status_s status{};
+			_mag_control.copy(&mode);
+			_mag_status.copy(&status);
+			observeMagGround(hrt_absolute_time(), mode.timestamp, mode.flag_armed, status.timestamp);
+		}
+
+		if (parameters_changed) {
 			parameter_update_s change{};
 			_mag_params.copy(&change);
-			checkBindings(false);
+			checkBindings(false, change.timestamp);
 			routeMag(hrt_absolute_time());
 		}
 

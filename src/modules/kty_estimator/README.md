@@ -166,9 +166,16 @@ a missing device is never silently replaced. Duplicate IDs fail startup.
 Physical sources require a unique enabled CAL_MAG record. A simulated
 MAGSIM device on a simulation target may have no physical calibration.
 An invalid, disabled or changed mapping is not reusable via cached data.
-A change while not verified disarmed and at rest requires another
-parameter update on verified ground and a fresh magnetic sample. Changes
-to the configured role IDs or SENS_MAG_MODE still require reboot. PX4
+The simulated exemption cannot replace a removed CAL in the same run.
+After contention, require a new observation. After a mount, level, ID or
+enable-state change, require notification on verified disarmed ground
+after two native status cycles following observed disarm. If the change
+raced disarm or ground evidence was lost, another grounded notification
+is necessary. Allow the native one-second parameter subscription interval
+and discard the first subsequent publication (possible mixed average).
+This is a sequencing precaution, not an applied-rotation acknowledgement.
+Changes to configured role IDs or SENS_MAG_MODE still require reboot;
+a live mode mismatch invalidates consumption until restored. PX4
 applies field calibration and mounting. Calibration counters and changed
 device identities reset the per-device tracker; check physical orientation
 independently. No parameter notification is proof of the physical mounting.
