@@ -28,7 +28,7 @@ public:
 		PRINT_MODULE_USAGE_NAME("kty_n10", "driver");
 		PRINT_MODULE_USAGE_COMMAND("start");
 		PRINT_MODULE_USAGE_PARAM_STRING('d', nullptr, nullptr, "kty_n10 serial port", false);
-		PRINT_MODULE_USAGE_PARAM_INT('b', 460800, 10, INT32_MAX, "Port baud rate (passive)", true);
+		PRINT_MODULE_USAGE_PARAM_INT('b', 460800, 0, INT32_MAX, "Port baud rate (0: passive default)", true);
 		PRINT_MODULE_USAGE_DEFAULT_COMMANDS();
 		return PX4_ERROR;
 	}
@@ -53,6 +53,9 @@ public:
 			default: return nullptr;
 			}
 		}
+
+		// PX4 serial profiles use zero for Auto. N10 is passive: no probing.
+		if (baud == 0) { baud = 460800; }
 
 		// NuttX SerialImpl::readAtLeast divides by (baud / 10).
 		if (!port || !device::Serial::validatePort(port) || baud < 10) {
