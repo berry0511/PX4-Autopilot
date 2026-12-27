@@ -398,31 +398,20 @@ MavlinkReceiver::handle_message(mavlink_message_t *msg)
 	 * Accept HIL GPS messages if use_hil_gps flag is true.
 	 * This allows to provide fake gps measurements to the system.
 	 */
-#if defined(KTY_H743_HITL)
-	// The USB HITL adapter sends measurements only. Never accept simulator
-	// truth as a second writer of attitude, position or inertial data.
-	if (_mavlink.get_hil_enabled() && _mavlink.is_usb_uart()
-	    && msg->sysid == 242 && msg->compid == MAV_COMP_ID_PERIPHERAL) {
-		if (msg->msgid == MAVLINK_MSG_ID_HIL_SENSOR) {
-			handle_message_hil_sensor(msg);
-
-		} else if (msg->msgid == MAVLINK_MSG_ID_HIL_GPS) {
-			handle_message_hil_gps(msg);
-		}
-	}
-
-#elif !defined(KTY_H743_SIH)
-	// SIH owns simulated measurements on board. Do not admit external
-	// HIL sensor, GPS or ground-truth state publishers alongside it.
+#if !defined(KTY_H743_SIH)
+	// SIH owns all simulated measurements on board.
 	if (_mavlink.get_hil_enabled()) {
 		switch (msg->msgid) {
 		case MAVLINK_MSG_ID_HIL_SENSOR:
 			handle_message_hil_sensor(msg);
 			break;
 
+#if !defined(KTY_H743_HITL)
+		// H743 HITL admits measurements, never simulator state as an input.
 		case MAVLINK_MSG_ID_HIL_STATE_QUATERNION:
 			handle_message_hil_state_quaternion(msg);
 			break;
+#endif
 
 		case MAVLINK_MSG_ID_HIL_OPTICAL_FLOW:
 			handle_message_hil_optical_flow(msg);
@@ -2520,14 +2509,6 @@ MavlinkReceiver::handle_message_heartbeat(mavlink_message_t *msg)
 int
 MavlinkReceiver::set_message_interval(int msgId, float interval, float param3, float param4, float param7)
 {
-#if defined(KTY_H743_HITL)
-	// Do not acknowledge interval requests that the sender will reject.
-	if (!_mavlink.is_usb_uart() && (msgId == MAVLINK_MSG_ID_HIL_ACTUATOR_CONTROLS
-				       || msgId == MAVLINK_MSG_ID_HIL_STATE_QUATERNION)) {
-		return PX4_ERROR;
-	}
-
-#endif
 	if (msgId == MAVLINK_MSG_ID_HEARTBEAT) {
 		return PX4_ERROR;
 	}
@@ -2607,23 +2588,6 @@ MavlinkReceiver::handle_message_hil_sensor(mavlink_message_t *msg)
 		temperature = hil_sensor.temperature;
 	}
 
-	// Publish same-frame acceleration before waking the gyro-driven integrator.
-	// accelerometer
-	if ((hil_sensor.fields_updated & SensorSource::ACCEL) == SensorSource::ACCEL) {
-		if (_px4_accel == nullptr) {
-			// 1310988: DRV_IMU_DEVTYPE_SIM, BUS: 1, ADDR: 1, TYPE: SIMULATION
-			_px4_accel = new PX4Accelerometer(1310988);
-		}
-
-		if (_px4_accel != nullptr) {
-			if (PX4_ISFINITE(temperature)) {
-				_px4_accel->set_temperature(temperature);
-			}
-
-			_px4_accel->update(timestamp, hil_sensor.xacc, hil_sensor.yacc, hil_sensor.zacc);
-		}
-	}
-
 	// gyro
 	if ((hil_sensor.fields_updated & SensorSource::GYRO) == SensorSource::GYRO) {
 		if (_px4_gyro == nullptr) {
@@ -2637,6 +2601,22 @@ MavlinkReceiver::handle_message_hil_sensor(mavlink_message_t *msg)
 			}
 
 			_px4_gyro->update(timestamp, hil_sensor.xgyro, hil_sensor.ygyro, hil_sensor.zgyro);
+		}
+	}
+
+	// accelerometer
+	if ((hil_sensor.fields_updated & SensorSource::ACCEL) == SensorSource::ACCEL) {
+		if (_px4_accel == nullptr) {
+			// 1310988: DRV_IMU_DEVTYPE_SIM, BUS: 1, ADDR: 1, TYPE: SIMULATION
+			_px4_accel = new PX4Accelerometer(1310988);
+		}
+
+		if (_px4_accel != nullptr) {
+			if (PX4_ISFINITE(temperature)) {
+				_px4_accel->set_temperature(temperature);
+			}
+
+			_px4_accel->update(timestamp, hil_sensor.xacc, hil_sensor.yacc, hil_sensor.zacc);
 		}
 	}
 
@@ -2720,12 +2700,7 @@ MavlinkReceiver::handle_message_hil_gps(mavlink_message_t *msg)
 
 	device::Device::DeviceId device_id;
 	device_id.devid_s.bus_type = device::Device::DeviceBusType::DeviceBusType_MAVLINK;
-#if defined(KTY_H743_HITL)
-	// One USB-only HIL GPS, stable logical device across reconnects.
-	device_id.devid_s.bus = 0;
-#else
 	device_id.devid_s.bus = _mavlink.get_instance_id();
-#endif
 	device_id.devid_s.address = msg->sysid;
 	device_id.devid_s.devtype = DRV_GPS_DEVTYPE_SIM;
 

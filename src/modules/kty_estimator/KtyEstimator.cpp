@@ -165,21 +165,7 @@ public:
 						return PX4_ERROR;
 					}
 
-					device::Device::DeviceId id{};
-#if defined(KTY_H743_HITL)
-					// USB HIL GPS has logical bus 0, independent of MAVLink start order.
-					id.devid_s.bus_type = device::Device::DeviceBusType_MAVLINK;
-					id.devid_s.address = 242;
-#else
-					id.devid_s.bus_type = device::Device::DeviceBusType_SIMULATION;
-#endif
-					id.devid_s.devtype = DRV_GPS_DEVTYPE_SIM;
-					// sensor_gps_sim uses the zero bus/address, unlike GZBridge.
-#if defined(CONFIG_ARCH_BOARD_PX4_SITL)
-					id.devid_s.bus = 1;
-					id.devid_s.address = 1;
-#endif
-					instance->_positions[0].device = id.devid;
+					// Bind the actual simulated sensor_gps device on its first valid report.
 					instance->_simulated_gps = true;
 
 #if defined(KTY_SITL_RECEIPTS)
@@ -191,6 +177,9 @@ public:
 
 #endif
 				if (instance->_positions[0].device
+#if defined(CONFIG_ARCH_BOARD_PX4_SITL)
+				    || instance->_simulated_gps
+#endif
 #if defined(CONFIG_ARCH_BOARD_MICOAIR_H743_V2)
 				    || output
 #endif
@@ -807,24 +796,42 @@ private:
 #endif
 	uORB::Subscription _sim_gps{ORB_ID(sensor_gps)};
 
-	// Native simulated measurements only. SIH publishes asynchronously.
-	bool validSimStamp(const sensor_gps_s &g) const
-	{
-#if defined(KTY_H743_HITL)
-		// PX4 HIL_GPS supplies only a board receipt stamp (not a sample clock).
-		return !g.timestamp_sample && g.timestamp > _last_sim_sample
-		       && g.s_variance_m_s >= 0.f && PX4_ISFINITE(g.s_variance_m_s);
-#elif defined(KTY_H743_SIH)
-		return g.timestamp_sample && g.timestamp_sample >= _epoch && g.timestamp_sample <= g.timestamp
-		       && g.timestamp - g.timestamp_sample <= 250000 && g.timestamp_sample > _last_sim_sample
-		       && g.s_variance_m_s >= 0.f && PX4_ISFINITE(g.s_variance_m_s);
-#else
-		return g.timestamp_sample == g.timestamp && g.s_variance_m_s >= 0.f && PX4_ISFINITE(g.s_variance_m_s);
-#endif
-	}
-#if defined(KTY_H743_SIH) || defined(KTY_H743_HITL)
+	// Only board-local sample/receipt clocks are comparable. In particular,
+	// HIL_GPS.time_usec is not a board clock, even if it is numerically close.
 	uint64_t _last_sim_sample{};
+
+	bool validSimStamp(const sensor_gps_s &g, uint64_t now) const
+	{
+		const uint64_t sample = g.timestamp_sample ? g.timestamp_sample : g.timestamp;
+		return sample && sample >= _epoch && sample > _last_sim_sample && sample <= g.timestamp
+		       && g.timestamp <= now && now - sample <= 250000;
+	}
+
+	static bool simulatedDevice(uint32_t device_id)
+	{
+		device::Device::DeviceId id{};
+		id.devid = device_id;
+#if defined(KTY_H743_HITL)
+		constexpr auto bus = device::Device::DeviceBusType_MAVLINK;
+#else
+		constexpr auto bus = device::Device::DeviceBusType_SIMULATION;
 #endif
+		return id.devid_s.bus_type == bus && id.devid_s.devtype == DRV_GPS_DEVTYPE_SIM;
+	}
+
+	// PX4 reports the solution class; the receiver model consumes UBX
+	// fixType=3, gnssFixOK, diffSoln and carrSoln, not the PX4 enum.
+	static uint8_t simFixFlags(uint8_t fix)
+	{
+		switch (fix) {
+		case sensor_gps_s::FIX_TYPE_3D: return 1;
+		case sensor_gps_s::FIX_TYPE_RTCM_CODE_DIFFERENTIAL: return 3;
+		case sensor_gps_s::FIX_TYPE_RTK_FLOAT: return 3 | (1 << 6);
+		case sensor_gps_s::FIX_TYPE_RTK_FIXED: return 3 | (2 << 6);
+		default: return 0;
+		}
+	}
+
 	void updateSimGps()
 	{
 		auto &slot = _positions[0];
@@ -845,9 +852,11 @@ private:
 			}
 #endif
 
-			if (g.device_id != static_cast<uint32_t>(slot.device) || !validSimStamp(g) ||
-			    g.timestamp < _epoch || g.timestamp > now || now - (g.timestamp_sample ? g.timestamp_sample : g.timestamp) > 250000 ||
-			    g.timestamp <= slot.receipt || g.fix_type != 3 || !g.vel_ned_valid ||
+			const uint8_t flags = simFixFlags(g.fix_type);
+
+			if (!simulatedDevice(g.device_id) || !validSimStamp(g, now) ||
+			    g.timestamp <= slot.receipt || !flags || !g.vel_ned_valid ||
+			    !(g.s_variance_m_s >= 0.f && PX4_ISFINITE(g.s_variance_m_s)) ||
 			    !(fabs(g.latitude_deg) <= 90. && fabs(g.longitude_deg) <= 180. &&
 			      fabsf(g.altitude_msl_m) <= 2.e6f && fabsf(g.vel_n_m_s) <= 2.e6f &&
 			      fabsf(g.vel_e_m_s) <= 2.e6f && fabsf(g.vel_d_m_s) <= 2.e6f &&
@@ -855,13 +864,26 @@ private:
 				slot.resetTracking();
 
 			} else {
+				// One simulated receiver, no cross-device history. Identity changes
+				// start a new qualification interval, not an immediate takeover.
+				if (g.device_id != static_cast<uint32_t>(slot.device)) {
+					slot = {};
+					slot.device = static_cast<int32_t>(g.device_id);
+					slot.epoch = g.timestamp;
+					_position_tracks[0] = {};
+					_gate[0] = {};
+					_gate[0].resetImu(_epoch);
+					_peer[0] = {};
+					_slot_data[0] = {};
+				}
+
 				kty_gnss_pvt_s p{};
 				p.device_id = g.device_id;
-				p.receiver_epoch = _epoch;
+				p.receiver_epoch = slot.epoch > _epoch ? slot.epoch : _epoch;
 				p.timestamp = g.timestamp;
 				p.has_pvt = true;
 				p.fix_type = 3;
-				p.flags = 1; // valid autonomous fix only
+				p.flags = flags;
 				p.num_sv = g.satellites_used;
 				p.latitude_e7 = lround(g.latitude_deg * 1.e7);
 				p.longitude_e7 = lround(g.longitude_deg * 1.e7);
@@ -871,9 +893,8 @@ private:
 				p.velocity_ned_mm_s[2] = lround(static_cast<double>(g.vel_d_m_s) * 1000.);
 				p.h_acc_mm = lround(static_cast<double>(g.eph) * 1000.);
 				p.v_acc_mm = lround(static_cast<double>(g.epv) * 1000.);
-#if defined(KTY_H743_SIH) || defined(KTY_H743_HITL)
 				_last_sim_sample = g.timestamp_sample ? g.timestamp_sample : g.timestamp;
-#else
+#if defined(CONFIG_ARCH_BOARD_PX4_SITL)
 				kty_flight_state_s state{};
 				const bool fresh = buffered() && _flight_state.copy(&state)
 						   && kty::PvtInput::freshFlight(state.timestamp_sample, state.timestamp, _epoch,

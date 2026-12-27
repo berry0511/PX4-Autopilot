@@ -3,15 +3,15 @@
 set -eo pipefail
 cd -- "$(dirname -- "$(realpath -- "${BASH_SOURCE[0]}")")/../.."
 case "${1:-}" in
-    --check|/dev/ttyACM*|/dev/serial/by-id/*) ;;
-    *) echo "usage: $0 --check | /dev/ttyACM0 | /dev/serial/by-id/..." >&2; exit 2 ;;
+    --check|/dev/*) ;;
+    *) echo "usage: $0 --check | /dev/<serial-device>" >&2; exit 2 ;;
 esac
 [[ $# == 1 ]] || exit 2
 device=$1
 if [[ $device != --check ]]; then
     device=$(realpath -e "$device")
-    [[ $device =~ ^/dev/ttyACM[0-9]+$ && -c $device && -r $device && -w $device ]] ||
-        { echo "Expected an accessible USB ACM device" >&2; exit 2; }
+    [[ $device =~ ^/dev/(tty[^/]+|pts/[0-9]+)$ && -c $device && -r $device && -w $device ]] ||
+        { echo "Expected an accessible serial device" >&2; exit 2; }
 fi
 if [[ -r /opt/ros/jazzy/setup.bash ]]; then source /opt/ros/jazzy/setup.bash; fi
 export GZ_DISTRO=harmonic

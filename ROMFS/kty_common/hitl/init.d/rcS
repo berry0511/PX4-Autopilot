@@ -4,7 +4,7 @@ set +e
 set R /
 . ${R}etc/init.d/rc.filepaths
 ver all
-echo "KTY HITL - Gazebo X500 over USB only"
+echo "KTY HITL - virtual actuators"
 set STORAGE_AVAILABLE no
 if [ -b /dev/mmcsd0 ]
 then
@@ -27,9 +27,9 @@ then
 else
 	echo "WARN [kty] no HITL parameter persistence or logging"
 fi
-param set SYS_USB_AUTO 2
-param set USB_MAV_MODE 2
-param set MAV_PROTO_VER 2
+param set-default SYS_USB_AUTO 2
+param set-default USB_MAV_MODE 2
+param set-default MAV_PROTO_VER 2
 param set SYS_AUTOSTART 1001
 . ${R}etc/init.d/airframes/1001_rc_quad_x.hil
 param set IMU_GYRO_RATEMAX 250
@@ -85,21 +85,21 @@ else
 	echo "ERROR [kty] HITL startup incomplete"
 fi
 rc_input start
-# A dedicated ground-station port. Do not source the full hardware rc.serial
-# or forward HIL traffic. Keep the USB simulator available if TELEM1 fails.
-param set MAV_0_CONFIG 101
-param set MAV_0_MODE 0
-param set MAV_0_FORWARD 0
-param set MAV_0_FLOW_CTRL 0
-param set MAV_0_RADIO_CTL 0
+# Defaults only. Keep the native link rate and stream policy.
+param set-default MAV_0_CONFIG 101
+param set-default MAV_0_MODE 0
+param set-default MAV_0_FORWARD 0
+param set-default MAV_0_FLOW_CTRL 0
+param set-default MAV_0_RADIO_CTL 0
 param set-default MAV_0_RATE 0
-if ! mavlink start -d /dev/ttyS0 -b p:SER_TEL1_BAUD -m p:MAV_0_MODE -r p:MAV_0_RATE -Z -x
+. ${R}etc/init.d/rc.kty_mavlink
+if param greater -s SYS_USB_AUTO -1
 then
-	echo "ERROR [kty] UART1 MAVLink unavailable"
-fi
-if ! cdcacm_autostart start
-then
-	mavlink start -d /dev/ttyACM0
+	if ! cdcacm_autostart start
+	then
+		sercon
+		mavlink start -d /dev/ttyACM0
+	fi
 fi
 navigator start
 if [ $STORAGE_AVAILABLE = yes ]

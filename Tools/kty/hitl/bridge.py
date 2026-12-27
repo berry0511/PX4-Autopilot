@@ -1,5 +1,6 @@
-"""Gazebo Harmonic X500 measurements <-> PX4 HIL over a single USB CDC link."""
+"""Gazebo Harmonic X500 measurements <-> PX4 HIL over a serial link."""
 import math
+import os
 from collections import deque
 from threading import Condition
 import random
@@ -19,7 +20,11 @@ import kty_mav as mav
 
 HIL = mav.MAV_MODE_FLAG_HIL_ENABLED
 ARMED = mav.MAV_MODE_FLAG_SAFETY_ARMED
-SOURCE = 242  # also the PX4 MAVLink GPS device address
+SOURCE = int(os.environ.get("KTY_HITL_SYSID", "242"))
+COMPONENT = int(os.environ.get("KTY_HITL_COMPID", mav.MAV_COMP_ID_PERIPHERAL))
+BAUD = int(os.environ.get("KTY_HITL_BAUD", "921600"))
+if not (1 <= SOURCE <= 255 and 1 <= COMPONENT <= 255 and BAUD > 0):
+    raise ValueError("invalid MAVLink source identity or serial rate")
 EXPECTED = {"SYS_HITL": 1, "SYS_AUTOSTART": 1001, "IMU_INTEG_RATE": 250,
             "IMU_GYRO_RATEMAX": 250, "HIL_ACT_REV": 0,
             **{f"HIL_ACT_FUNC{i}": 100+i for i in range(1, 5)}}
@@ -133,7 +138,7 @@ class Sensors:
 class Link:
     def __init__(self, port, publish):
         self.port, self.publish = port, publish
-        self.codec = mav.MAVLink(port, srcSystem=SOURCE, srcComponent=mav.MAV_COMP_ID_PERIPHERAL)
+        self.codec = mav.MAVLink(port, srcSystem=SOURCE, srcComponent=COMPONENT)
         self.codec.robust_parsing = True
         self.system = None
         self.pending = dict(EXPECTED)
@@ -237,7 +242,7 @@ class Link:
 
 
 class SensorInbox:
-    """Bounded callback queue. No handshake history and no stale replay to USB."""
+    """Bounded callback queue. No handshake history and no stale replay to serial."""
     def __init__(self):
         self.cv = Condition()
         self.items = deque()
@@ -360,7 +365,7 @@ def run(port, world, model):
                       f"queue_peak={inbox.peak} resyncs={inbox.resyncs} dropped={inbox.dropped}",
                       "waiting:" + ",".join(link.pending))
                 inbox.peak = 0
-                if link.diag:
+                if link.confirmed and link.diag:
                     d = link.diag
                     state = (f"px4_enabled={d[23]:g} publishing={d[24]:g} clears={d[20]:g}" if d[37] == 1.
                              else f"legacy_ready={d[23]:g} legacy_session={d[24]:g} revocations={d[20]:g}")
@@ -377,5 +382,5 @@ def run(port, world, model):
 
 if __name__ == "__main__":
     signal.signal(signal.SIGTERM, lambda *_: sys.exit(0))
-    with serial.Serial(sys.argv[1], 921600, timeout=0, write_timeout=.05, exclusive=True) as usb:
-        run(usb, sys.argv[2], sys.argv[3])
+    with serial.Serial(sys.argv[1], BAUD, timeout=0, write_timeout=.05, exclusive=True) as port:
+        run(port, sys.argv[2], sys.argv[3])

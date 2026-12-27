@@ -1,7 +1,6 @@
 # Dedicated root keeps the PX4 airframe metadata scanner on 1001 only.
 if(NOT PX4_BOARD_LABEL STREQUAL "kty_hitl" OR NOT CONFIG_MODULES_KTY_ESTIMATOR
-	OR NOT CONFIG_MODULES_MAVLINK OR NOT CONFIG_DRIVERS_CDCACM_AUTOSTART
-	OR NOT CONFIG_BOARD_SERIAL_TEL1 STREQUAL "/dev/ttyS0"
+	OR NOT CONFIG_MODULES_MAVLINK
 	OR NOT CONFIG_MODULES_KTY_CONTROL OR NOT CONFIG_MODULES_COMMANDER
 	OR NOT CONFIG_MODULES_LAND_DETECTOR OR NOT CONFIG_DRIVERS_RC_INPUT)
 	message(FATAL_ERROR "Incomplete KTY HITL configuration")
@@ -24,6 +23,22 @@ function(hitl_file source destination)
 	set_property(GLOBAL APPEND PROPERTY PX4_ROMFS_FILES ${stage}/init.d/${destination})
 endfunction()
 hitl_file(init.d/rcS rcS)
+# Use PX4's own serial policy, but do not run physical sensor drivers from
+# rc.serial. The standard ROMFS build supplies the shared rc.serial_port.
+set(serial_dir ${CMAKE_CURRENT_BINARY_DIR}/mavlink)
+set(generator ${PX4_SOURCE_DIR}/Tools/serial/generate_config.py)
+set(mavlink_config ${PX4_SOURCE_DIR}/src/modules/mavlink/module.yaml)
+file(MAKE_DIRECTORY ${serial_dir})
+set_property(DIRECTORY APPEND PROPERTY CMAKE_CONFIGURE_DEPENDS
+	${generator} ${mavlink_config} ${PX4_SOURCE_DIR}/Tools/serial/rc.serial.jinja)
+execute_process(COMMAND ${PYTHON_EXECUTABLE} ${generator}
+	--rc-dir ${serial_dir} --serial-ports ${board_serial_ports}
+	--config-files ${mavlink_config}
+	RESULT_VARIABLE hitl_serial_result)
+if(NOT hitl_serial_result EQUAL 0)
+	message(FATAL_ERROR "Cannot generate HITL MAVLink startup")
+endif()
+hitl_file(${serial_dir}/rc.serial rc.kty_mavlink)
 # No UAVCAN parameter exists in this build. Keep the upstream file intact.
 set(quad airframes/1001_rc_quad_x.hil)
 hitl_file(init.d/${quad} ${quad})
