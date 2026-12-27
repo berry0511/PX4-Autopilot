@@ -169,6 +169,9 @@ fi
 # by 'load-or-init' itself - that is not an error and does not beep. A
 # corrupt or unwritable store, or a backup that fails to import, returns
 # failure.
+# Backup recovery can save immediately. Apply the hardware default first
+# so an explicit zero (N10 disabled) is not dropped as a firmware default.
+param set-default KTY_PVT_STD_ID -1
 param select $PARAM_FILE
 if ! param load-or-init $PARAM_BACKUP_FILE
 then
