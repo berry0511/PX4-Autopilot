@@ -943,11 +943,19 @@ private:
 				break;
 			}
 
+			// A queue skip may hide a packet from our receiver even when
+			// the next visible packet is unrelated or a duplicate. Do not
+			// differentiate offsets across that unknown interval.
+			const bool gap = _pvt.get_last_generation() != generation + 1u;
+
+			if (gap && arm.configured()) {
+				arm.clear();
+			}
+
 			if (!slot.device || packet.device_id != static_cast<uint32_t>(slot.device)) {
 				continue;
 			}
 
-			const bool gap = _pvt.get_last_generation() != generation + 1u;
 			if (gap) { ++_z_log.pvt_gaps; }
 			const auto prior = slot.state.last;
 			const uint64_t now = hrt_absolute_time();

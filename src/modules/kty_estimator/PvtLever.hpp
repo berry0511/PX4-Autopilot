@@ -21,7 +21,10 @@ struct PvtLever {
 
 		bool usable(uint64_t receipt, uint64_t latest, bool gap) const
 		{
-			return !gap && sample && sample <= receipt && receipt < latest && latest - sample <= 20000;
+			// The owner retains only the preceding qualified alignment and
+			// clears it on an IMU discontinuity. Use receipt order, not
+			// another independent time limit on adjacent alignments.
+			return !gap && sample && sample <= receipt && receipt < latest;
 		}
 	};
 
