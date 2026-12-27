@@ -49,7 +49,12 @@ ControlAllocationSequentialDesaturation::allocate()
 
 	_prev_actuator_sp = _actuator_sp;
 
+#if defined(CONFIG_MODULES_KTY_CONTROL)
+	const int32_t airmode = _param_mc_airmode.get();
+	switch (airmode) {
+#else
 	switch (_param_mc_airmode.get()) {
+#endif
 	case 1:
 		mixAirmodeRP();
 		break;
@@ -62,6 +67,10 @@ ControlAllocationSequentialDesaturation::allocate()
 		mixAirmodeDisabled();
 		break;
 	}
+
+#if defined(CONFIG_MODULES_KTY_CONTROL)
+	recordCalculation(true, airmode);
+#endif
 }
 
 void ControlAllocationSequentialDesaturation::desaturateActuators(

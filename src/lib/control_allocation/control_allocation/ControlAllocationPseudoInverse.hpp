@@ -47,6 +47,37 @@
 
 #include "ControlAllocation.hpp"
 
+#if defined(CONFIG_MODULES_KTY_CONTROL)
+// Latest completed library calculation, not a motor publication, command
+// receipt or proof of liveness. Includes all instances, even after deletion.
+// Matrices are row-major. Only the first count actuator slots are meaningful.
+struct KtyAllocationSnapshot {
+	static constexpr int axes = ControlAllocation::NUM_AXES;
+	static constexpr int slots = ControlAllocation::NUM_ACTUATORS;
+
+	uint64_t sequence;       // successful snapshots in this process
+	uint64_t instance;       // library object lifetime, not a vehicle ID
+	uint64_t calculation;    // calls on this instance, including skipped records
+	uint64_t revision;       // setEffectivenessMatrix calls on this instance
+	int count;               // allocation columns, not necessarily motors
+	int32_t airmode;
+	bool sequential;
+	float effectiveness[axes * slots];
+	float mix[slots * axes];
+	float scale[axes];
+	float control[axes];
+	float control_trim[axes];
+	float actuator_trim[slots];
+	float minimum[slots];
+	float maximum[slots];
+	float raw[slots];        // before module overrides, slew, clip and publication
+
+	// Nonblocking. Returns false without modifying out if busy or not newer.
+	static bool readAfter(uint64_t sequence, KtyAllocationSnapshot &out);
+	static uint32_t missedWrites();
+};
+#endif
+
 class ControlAllocationPseudoInverse: public ControlAllocation
 {
 public:
@@ -71,7 +102,27 @@ protected:
 	 */
 	void updatePseudoInverse();
 
+#if defined(CONFIG_MODULES_KTY_CONTROL)
+	void recordCalculation(bool sequential, int32_t airmode);
+#endif
+
 private:
+#if defined(CONFIG_MODULES_KTY_CONTROL)
+	struct Trace {
+		uint64_t instance{};
+		uint64_t calculation{};
+		uint64_t revision{};
+
+		Trace() = default;
+		// Copies are separate sources. Never inherit another object's ID.
+		Trace(const Trace &other) : revision(other.revision) {}
+		Trace &operator=(const Trace &)
+		{
+			++revision;
+			return *this;
+		}
+	} _trace;
+#endif
 	void normalizeControlAllocationMatrix();
 	void updateControlAllocationMatrixScale();
 	bool _normalization_needs_update{false};

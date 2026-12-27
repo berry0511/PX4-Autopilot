@@ -41,6 +41,69 @@
 
 #include "ControlAllocationPseudoInverse.hpp"
 
+#if defined(CONFIG_MODULES_KTY_CONTROL)
+#include <px4_platform_common/atomic.h>
+
+namespace
+{
+px4::atomic_bool snapshot_busy{};
+px4::atomic<uint32_t> missed_writes{};
+KtyAllocationSnapshot latest{};
+uint64_t last_instance{};
+}
+
+bool KtyAllocationSnapshot::readAfter(uint64_t previous, KtyAllocationSnapshot &out)
+{
+	bool expected = false;
+
+	if (!snapshot_busy.compare_exchange(&expected, true)) { return false; }
+
+	const bool newer = latest.sequence > previous;
+
+	if (newer) { out = latest; }
+
+	snapshot_busy.store(false);
+	return newer;
+}
+
+uint32_t KtyAllocationSnapshot::missedWrites()
+{
+	return missed_writes.load();
+}
+
+void ControlAllocationPseudoInverse::recordCalculation(bool sequential, int32_t airmode)
+{
+	++_trace.calculation;
+	bool expected = false;
+
+	// Never wait for a diagnostic reader or another allocator.
+	if (!snapshot_busy.compare_exchange(&expected, true)) {
+		missed_writes.fetch_add(1);
+		return;
+	}
+
+	if (!_trace.instance) { _trace.instance = ++last_instance; }
+
+	++latest.sequence;
+	latest.instance = _trace.instance;
+	latest.calculation = _trace.calculation;
+	latest.revision = _trace.revision;
+	latest.count = _num_actuators;
+	latest.sequential = sequential;
+	latest.airmode = airmode;
+	_effectiveness.copyTo(latest.effectiveness);
+	_mix.copyTo(latest.mix);
+	_control_allocation_scale.copyTo(latest.scale);
+	_control_sp.copyTo(latest.control);
+	_control_trim.copyTo(latest.control_trim);
+	_actuator_trim.copyTo(latest.actuator_trim);
+	_actuator_min.copyTo(latest.minimum);
+	_actuator_max.copyTo(latest.maximum);
+	_actuator_sp.copyTo(latest.raw);
+	snapshot_busy.store(false);
+}
+#endif
+
 void
 ControlAllocationPseudoInverse::setEffectivenessMatrix(
 	const matrix::Matrix<float, ControlAllocation::NUM_AXES, ControlAllocation::NUM_ACTUATORS> &effectiveness,
@@ -49,6 +112,10 @@ ControlAllocationPseudoInverse::setEffectivenessMatrix(
 {
 	ControlAllocation::setEffectivenessMatrix(effectiveness, actuator_trim, linearization_point, num_actuators,
 			update_normalization_scale);
+
+#if defined(CONFIG_MODULES_KTY_CONTROL)
+	++_trace.revision;
+#endif
 	_mix_update_needed = true;
 	_normalization_needs_update = update_normalization_scale;
 
@@ -186,4 +253,8 @@ ControlAllocationPseudoInverse::allocate()
 
 	// Allocate
 	_actuator_sp = _actuator_trim + _mix * (_control_sp - _control_trim);
+
+#if defined(CONFIG_MODULES_KTY_CONTROL)
+	recordCalculation(false, -1);
+#endif
 }
