@@ -1105,7 +1105,7 @@ private:
 		_radius = radius;
 	}
 
-	bool currentTarget(const Status &v, uint64_t now, bool ground_ramp = false)
+	bool currentTarget(const Status &v, uint64_t now)
 	{
 		// Navigator may retain a triplet across a mode change. Neither
 		// that event nor navigator_status is a motor heartbeat.
@@ -1116,15 +1116,10 @@ private:
 		// Navigator can retain a Loiter target across a mode change.
 		// RTL instead resets the triplet on activation. A new envelope
 		// alone is insufficient: PrecLand can republish a prior LAND
-		// without refreshing the target's own timestamp.
+		// without refreshing the target's own timestamp. Likewise a
+		// cached TAKEOFF revision must not re-enter height control.
 		if (!v.nav_state_timestamp || _navigator_status.timestamp < v.nav_state_timestamp
-		    || (v.nav_state == Status::NAVIGATION_STATE_AUTO_RTL && sp.timestamp < v.nav_state_timestamp)) {
-			return false;
-		}
-
-		// A retained target is not permission to start a ground ramp
-		// or to resume from captured landing idle.
-		if (ground_ramp && (!_arm_time || sp.timestamp < _arm_time || sp.timestamp < v.nav_state_timestamp)) {
+		    || (v.nav_state != Status::NAVIGATION_STATE_AUTO_LOITER && sp.timestamp < v.nav_state_timestamp)) {
 			return false;
 		}
 
@@ -1137,8 +1132,8 @@ private:
 	{
 		// Only Navigator resolves AMSL vs MIS_TAKEOFF_ALT. The MAX
 		// ground ramp consumes a positive height above the current pad.
-		if (!currentTarget(v, now, true) || _triplet.current.type != position_setpoint_s::SETPOINT_TYPE_TAKEOFF
-		    || !l.z_global || !l.z_valid) { return false; }
+		if (!currentTarget(v, now) || _triplet.current.type != position_setpoint_s::SETPOINT_TYPE_TAKEOFF
+		    || !_arm_time || _triplet.current.timestamp < _arm_time || !l.z_global || !l.z_valid) { return false; }
 
 		const float height = _triplet.current.alt - (l.ref_alt - l.z);
 
