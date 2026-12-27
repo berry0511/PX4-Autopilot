@@ -20,9 +20,12 @@ public:
 		bool velocity_only{};
 		bool release_position{}; // explicit end of Navigator's altitude request
 
+		// MAX Position_Control_Takeoff_HeightRelative uses centimetres.
+		static bool validTakeoff(double cm) { return std::isfinite(cm) && cm >= 10.; }
+
 		bool valid() const
 		{
-			return command <= Command::Continue && (command != Command::Takeoff || goal >= 10.)
+			return command <= Command::Continue && (command != Command::Takeoff || validTakeoff(goal))
 			       && (velocity_only ? command == Command::Velocity : (std::isfinite(position) && std::isfinite(home)))
 			       && std::isfinite(velocity) && std::isfinite(acceleration)
 			       && std::isfinite(feed_velocity) && std::isfinite(feed_acceleration)

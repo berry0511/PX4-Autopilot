@@ -55,6 +55,7 @@ public:
 		bool continue_descent{};
 		uint64_t takeoff_stamp{};
 		double takeoff_down{NAN};
+		bool takeoff_selected{}; // actual PX4 mode, even while a target is missing
 	};
 
 	void recapture(const Nav &nav)
@@ -269,11 +270,14 @@ public:
 			horizontal.command = HorizontalControl::Command::Lock;
 		}
 
-		// Mode changes select guidance, not a different rate loop, flight
-		// detector or integrator. Latch changes only on a control tick.
-		// Recovering XY while still in the same takeoff mode is not
-		// another request to climb. Keep the ramp inhibited until exit.
-		if (due && guidance != Guidance::Takeoff) {
+		// A live loss can fall between two control ticks. A missing
+		// Navigator target selects Hold without leaving AUTO_TAKEOFF;
+		// its return must not restart the interrupted ground ramp.
+		if (nav.takeoff_selected && guidance == Guidance::VerticalHold && !_loop.airborne()
+		    && !s.stopped && !s.observer_only) {
+			_takeoff_interrupted = true;
+
+		} else if (due && guidance != Guidance::Takeoff && !(nav.takeoff_selected && guidance == Guidance::Hold)) {
 			_takeoff_interrupted = guidance == Guidance::VerticalHold || guidance == Guidance::Descend;
 		}
 

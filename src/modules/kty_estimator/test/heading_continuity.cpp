@@ -90,6 +90,35 @@ int main()
 			assert(!out.flight.airborne && out.throttle == 0. && out.request.norm() == 0.);
 		}
 	}
+	// A temporary Hold while still in AUTO_TAKEOFF is not a mode exit.
+	// Exercise both a single live observation and a full control period.
+	for (unsigned loss : {1u, unsigned(T::control_divisor)}) {
+		modes.clear();
+		nav = {};
+		nav.xy = nav.z = nav.takeoff_selected = true;
+		nav.takeoff_stamp = s.time_us;
+		s.gyro.zero();
+		s.tilt = {};
+		s.applied.collective = 29.;
+
+		for (unsigned i = 0; i < 4 * T::control_divisor; ++i) {
+			step(Mode::Position, Guidance::Takeoff);
+		}
+
+		assert(!modes.airborne() && out.height.mode == kty::HeightControl::Command::Takeoff);
+		nav.xy = false;
+		modes.discardCommand();
+		for (unsigned i = 0; i < loss; ++i) { step(Mode::Altitude, Guidance::VerticalHold); }
+		nav.xy = true;
+		modes.discardCommand();
+		for (unsigned i = 0; i < T::control_divisor; ++i) { step(Mode::Position, Guidance::Hold); }
+
+		for (unsigned i = 0; i < 8 * T::control_divisor; ++i) {
+			step(Mode::Position, Guidance::Takeoff);
+			assert(!out.flight.airborne && out.throttle == 0. && out.request.norm() == 0.);
+		}
+	}
+
 	printf("PASS %u/%u heading freshness, propagation, invalid XY, vertical hold, descend and recovery\n",
 	       T::observer_hz, T::control_hz);
 }

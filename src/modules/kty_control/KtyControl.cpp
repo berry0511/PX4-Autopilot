@@ -1136,7 +1136,7 @@ private:
 
 		const float height = _triplet.current.alt - (l.ref_alt - l.z);
 
-		if (!PX4_ISFINITE(height) || height < .1f) { return false; }
+		if (!kty::HeightControl::Input::validTakeoff(double(height) * 100.)) { return false; }
 
 		_height = height;
 		_pad_target = _triplet.current.timestamp;
@@ -1477,6 +1477,7 @@ private:
 		}
 
 		nav.continue_descent = continuing && !_landing.active(_arm_time);
+		nav.takeoff_selected = v.nav_state == Status::NAVIGATION_STATE_AUTO_TAKEOFF;
 		Modes::Pilot pilot{};
 		if (_guidance == Guidance::Pilot && pilot_valid) {
 			pilot = {m.roll, m.pitch, m.yaw, m.throttle};
@@ -1508,7 +1509,13 @@ private:
 		}
 
 		_climb = _takeoff_stick && _mode != Modes::Mode::Stabilized;
-		if (_source != m.data_source) { _landing.interrupt(); }
+		// The selector may expire and reacquire the same source in one
+		// update. Do not join descent evidence across a lost sample stream.
+		if (_source != m.data_source || (_pilot_stamp && m.timestamp_sample
+		    && (m.timestamp_sample < _pilot_stamp || m.timestamp_sample - _pilot_stamp >= _manual_timeout_us))) {
+			_landing.interrupt();
+		}
+
 		if (!_climb || _source != m.data_source) { _ramp_sequence = false; }
 		_source = m.data_source;
 		_pilot_stamp = m.timestamp_sample;
