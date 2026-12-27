@@ -1880,7 +1880,15 @@ private:
 		const auto now = updateBaro();
 		const double start_z = _prediction.position(2);
 		const double start_v = _prediction.velocity(2);
-		if (!_cycle.predictPx4(nav, _prediction, attitude, force, dt, force_dt)) { return false; }
+		if (!_cycle.predictPx4(nav, _prediction, attitude, force, dt, force_dt)) {
+			// A failed rotation can return before NavigationOutput::update.
+			// Distinguish loss of attitude from a prediction-only fault.
+			if (!kty::NavigationOutput::validAttitude(attitude)) {
+				_output->interruptAttitude();
+			}
+
+			return false;
+		}
 
 		const double pred_z = _prediction.position(2);
 		const double pred_v = _prediction.velocity(2);

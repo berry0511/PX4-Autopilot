@@ -22,12 +22,22 @@ struct NavigationOutput {
 		}
 	}
 
+	static bool validAttitude(const matrix::Quatd &q)
+	{
+		return q.isAllFinite() && fabs(q.norm_squared() - 1.) <= 1.e-6;
+	}
+
+	void interruptAttitude()
+	{
+		attitude_interrupted = true;
+		last_heading_aid = 0;
+	}
+
 	// A historical tuple never identifies the public solution. Send the
 	// withdrawal once, before starting another alignment, not on a local aid loss.
 	void withdrawAttitude(uint64_t now)
 	{
-		attitude_interrupted = true;
-		last_heading_aid = 0;
+		interruptAttitude();
 
 		if (last_public && loss.publish(kty_attitude_loss_s{now, last_public})) {
 			last_public = 0;
@@ -248,7 +258,7 @@ struct NavigationOutput {
 	{
 		// Prediction and attitude have distinct reset domains. Never extend
 		// the age of an aiding observation across a navigation outage.
-		const bool attitude_valid = q.isAllFinite() && fabs(q.norm_squared() - 1.) <= 1.e-6;
+		const bool attitude_valid = validAttitude(q);
 
 		if (epoch != session || !attitude_valid) {
 			attitude_interrupted = true;
