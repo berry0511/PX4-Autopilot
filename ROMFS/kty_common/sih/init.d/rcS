@@ -61,25 +61,55 @@ if ! param compare IMU_INTEG_RATE 800
 then
 	set KTY_PLATFORM no
 fi
-if ! sensors start -h
+# SIH indexes controls directly; retain mismatched settings for correction.
+if ! param compare CA_ROTOR_COUNT 4
 then
 	set KTY_PLATFORM no
 fi
-if ! simulator_sih start
+if ! param compare HIL_ACT_REV 0
 then
 	set KTY_PLATFORM no
 fi
-if ! sensor_baro_sim start
+if ! param compare HIL_ACT_FUNC1 101
 then
 	set KTY_PLATFORM no
 fi
-if ! sensor_mag_sim start
+if ! param compare HIL_ACT_FUNC2 102
 then
 	set KTY_PLATFORM no
 fi
-if ! sensor_gps_sim start
+if ! param compare HIL_ACT_FUNC3 103
 then
 	set KTY_PLATFORM no
+fi
+if ! param compare HIL_ACT_FUNC4 104
+then
+	set KTY_PLATFORM no
+fi
+if [ $KTY_PLATFORM = yes ]
+then
+	if ! sensors start -h
+	then
+		set KTY_PLATFORM no
+	fi
+	if ! simulator_sih start
+	then
+		set KTY_PLATFORM no
+	fi
+	if ! sensor_baro_sim start
+	then
+		set KTY_PLATFORM no
+	fi
+	if ! sensor_mag_sim start
+	then
+		set KTY_PLATFORM no
+	fi
+	if ! sensor_gps_sim start
+	then
+		set KTY_PLATFORM no
+	fi
+else
+	echo "ERROR [kty] check SIH model and indexed motor order"
 fi
 if ! rc_update start
 then

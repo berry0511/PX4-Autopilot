@@ -48,7 +48,7 @@ sed '/filename="libGstCameraSystem.so"/d' "$GZ_SIM_SERVER_CONFIG_PATH" > "$cfg"
 export GZ_SIM_SERVER_CONFIG_PATH="$out/$model-server.config"
 mv "$cfg" "$GZ_SIM_SERVER_CONFIG_PATH"
 # Validate the bridge adapter before launching a world or opening a port.
-PYTHONPATH="$host:$PYTHONPATH" /usr/bin/python3 -c 'import bridge'
+(cd "$host" && /usr/bin/python3 -c 'import bridge')
 if [[ $device == --check ]]; then
     exec /usr/bin/python3 "$host/test_hitl.py"
 fi

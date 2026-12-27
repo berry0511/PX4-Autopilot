@@ -50,6 +50,23 @@ if [ -z "$autostart_file" ] || [ "${PX4_PARAM_SYS_AUTOSTART:-$SYS_AUTOSTART}" !=
 	echo "ERROR [kty] no matching packaged Gazebo airframe: $PX4_SIM_MODEL $PX4_SYS_AUTOSTART"
 	exit 1
 fi
+# Native Gazebo can attach by instance name instead of spawning the model.
+# Match known canonical names, but don't assume a custom name identifies an SDF.
+if [ -n "$PX4_GZ_MODEL_NAME" ]; then
+	attached=$PX4_GZ_MODEL_NAME
+	case "${attached##*_}" in
+		''|*[!0-9]*) ;;
+		*) attached=${attached%_*} ;;
+	esac
+	case "$attached" in
+		x500|x500_lidar_down)
+			if [ "gz_$attached" != "$PX4_SIM_MODEL" ]; then
+				echo "ERROR [kty] attached instance conflicts with selected airframe"
+				exit 1
+			fi ;;
+		*) echo "WARN [kty] custom instance: verify attached SDF against $PX4_SIM_MODEL" ;;
+	esac
+fi
 export PX4_SIM_MODEL
 set VEHICLE_TYPE none
 set LOGGER_ARGS ""
@@ -214,6 +231,13 @@ done
 if ! param compare SYS_AUTOSTART "$SYS_AUTOSTART" || ! param compare SIM_GZ_EN 1 ||
    ! param compare IMU_INTEG_RATE 250; then
 	echo "ERROR [kty] expected selected airframe, native Gazebo and 250 Hz IMU integration"
+	exit 1
+fi
+# Both staged SDFs consume indexed quad-X motor speeds, not function IDs.
+if ! param compare CA_ROTOR_COUNT 4 || ! param compare SIM_GZ_EC_REV 0 ||
+   ! param compare SIM_GZ_EC_FUNC1 101 || ! param compare SIM_GZ_EC_FUNC2 102 ||
+   ! param compare SIM_GZ_EC_FUNC3 103 || ! param compare SIM_GZ_EC_FUNC4 104; then
+	echo "ERROR [kty] motor order does not match the staged Gazebo model"
 	exit 1
 fi
 dataman start

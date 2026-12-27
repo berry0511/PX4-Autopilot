@@ -78,3 +78,15 @@ For separate host SITL run `Tools/kty/gazebo.sh` (GUI by default) from this
 checkout. This wrapper loads ROS Jazzy/Harmonic and invokes the native make
 target; it never flashes or connects to the SIH board. Set KTY_BUILD_ENV to
 your PX4 Python environment if the cached interpreter is unavailable.
+
+### Switching simulation profiles
+
+Old images wrote nominal values as saved overrides. In particular the original
+X500 diagonal is 0.024, 0.024, 0.044 kg m²; the LW20 defaults are 0.024138,
+0.024140, 0.044014. Before starting a run, review saved overrides against
+the selected SDF, including geometry, motor response and output range.
+Reset only obsolete overrides, retaining intentional payload changes. On
+the payload profile, non-nominal saved inertias generate warnings, not resets.
+The Gazebo/SIH adapters expect motor functions 101 through 104 in index order;
+the HITL bridge checks this at connection. An attached Gazebo model's name
+cannot prove its physical content. Verify custom instances independently.
