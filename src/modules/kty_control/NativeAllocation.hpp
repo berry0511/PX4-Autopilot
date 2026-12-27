@@ -5,6 +5,7 @@
 #include <float.h>
 #include <lib/ringbuffer/TimestampedRingBuffer.hpp>
 #include <ControlAllocationPseudoInverse.hpp>
+#include <lib/kty/CurveReceipt.hpp>
 #include <lib/kty/MotorCurve.hpp>
 #include <lib/kty/MotorDeadline.hpp>
 #include <uORB/KtyAllocationIO.hpp>
@@ -323,6 +324,7 @@ private:
 		if (!stopped_mask) { _full_sample = ticket.sample; }
 
 		_completed = motors;
+		_motor_generation = io.output.generation;
 		kty_allocation_receipt_s proof{};
 		proof.full_sample = _full_sample;
 		proof.stop_mask = stopped_mask;
@@ -777,8 +779,31 @@ public:
 		if (_applied.sample && _window.published && _applied.completed >= _window.published
 		    && _applied.completed - _window.published <= 2 * tick && sample.time_us > _applied.sample
 		    && sample.time_us - _applied.sample <= 2 * span) {
-			sample.learning = &_applied;
+			const auto r = CurveReceipt::read();
+			const unsigned count = numConfiguredActuators();
+
+			// This timestamp belongs only to the fit. The observer must keep
+			// using the original allocation and its original completion time.
+			if (r.success && r.usable && r.owner && r.generation && r.generation == _motor_generation
+			    && r.sample == _window.received && motors.timestamp_sample == r.sample
+			    && r.published == _applied.completed && r.returned >= r.published && r.returned <= now
+			    && count && count <= actuator_motors_s::NUM_CONTROLS && r.mask == (1u << count) - 1
+			    && !(r.mapping >> (4 * count)) && fabsf(r.factor - _parameters[6]) <= 0.f) {
+				if (_fit_owner != r.owner || _fit_mapping != r.mapping) {
+					_fit_owner = r.owner;
+					_fit_mapping = r.mapping;
+					sample.environment_unsettled = true;
+				}
+
+				_fit = _applied;
+				_fit.completed = r.returned;
+				sample.learning = &_fit;
+			}
 		}
+
+		// A null learning pointer alone would fall back to held feedback.
+		// Also discard any pending pair when the output cannot be proven.
+		if (!sample.learning) { sample.environment_unsettled = true; }
 		if (!_window.sent.empty() && (!_held_age || !_window.published || _first_read < _window.published
 		    || _first_read - _window.published > 2 * tick || now < _first_read || now - _first_read >= span
 		    || !_applied.sample || _applied.sample >= sample.time_us || sample.time_us - _applied.sample > span + tick)) {
@@ -885,7 +910,9 @@ private:
 	uORB::Publication<kty_allocation_receipt_s> _receipt{ORB_ID(kty_allocation_receipt)};
 	bool _valid{}, _new_geometry{}, _trim_ok{}, _seen_geometry{};
 	matrix::Matrix<float, NUM_AXES, NUM_ACTUATORS> _matrix{};
-	QuadRateLoop::Applied _applied{};
+	unsigned _motor_generation{};
+	uint64_t _fit_owner{}, _fit_mapping{};
+	QuadRateLoop::Applied _applied{}, _fit{};
 	FeedbackWindow _window{};
 	Request<vehicle_torque_setpoint_s> _torque{ORB_ID(vehicle_torque_setpoint)};
 	Request<vehicle_thrust_setpoint_s> _thrust{ORB_ID(vehicle_thrust_setpoint)};

@@ -528,6 +528,11 @@ MixingOutput::limitAndUpdateOutputs(float outputs[MAX_ACTUATORS], bool has_updat
 	// Make one group decision after native output selection so neither
 	// ramping nor a termination failsafe can undo a flight stop.
 	_motor_fault = false;
+	FunctionMotors *motors = nullptr;
+	uint64_t mapping = 0;
+	unsigned mask = 0;
+	bool usable = _throttle_armed && !_armed.kill && !_armed.termination && !_armed.in_esc_calibration_mode
+		      && !_actuator_test.inTestMode() && _output_state == OutputLimitState::ON;
 	bool checked = false;
 	bool stop = false;
 
@@ -536,7 +541,21 @@ MixingOutput::limitAndUpdateOutputs(float outputs[MAX_ACTUATORS], bool has_updat
 			continue;
 		}
 
+		// The provider table assigns Motor1..MotorMax to FunctionMotors.
+		const unsigned lane = unsigned(_function_assignment[i]) - unsigned(OutputFunction::Motor1);
+
+		if (i < 16) { mapping |= uint64_t(lane + 1) << (4 * i); }
+
+		if (i >= 16 || !_functions[i] || (mask & (1u << lane)) || (_reverse_output_mask & (1u << i))
+		    || !PX4_ISFINITE(outputs[i]) || !PX4_ISFINITE(_current_output_value[i])
+		    || fabsf(_current_output_value[i] - _disarmed_value[i]) < 0.5f || _min_value[i] >= _max_value[i]) {
+			usable = false;
+		}
+
+		mask |= 1u << lane;
+
 		if (!checked && _functions[i]) {
+			motors = static_cast<FunctionMotors *>(_functions[i]);
 			hrt_abstime sample{};
 			_functions[i]->getLatestSampleTimestamp(sample);
 			const auto edge = _armed.armed_time > _armed.authorization_timestamp ? _armed.armed_time : _armed.authorization_timestamp;
@@ -552,7 +571,15 @@ MixingOutput::limitAndUpdateOutputs(float outputs[MAX_ACTUATORS], bool has_updat
 #endif
 
 	/* now return the outputs to the driver */
+#if defined(CONFIG_MODULES_KTY_CONTROL)
+	const bool success = _interface.updateOutputs(_current_output_value, _max_num_outputs, has_updates);
+
+	if (motors) { motors->recordOutput(mapping, mask, usable && !stop, success); }
+
+	if (success) {
+#else
 	if (_interface.updateOutputs(_current_output_value, _max_num_outputs, has_updates)) {
+#endif
 		actuator_outputs_s actuator_outputs{};
 		setAndPublishActuatorOutputs(_max_num_outputs, actuator_outputs);
 

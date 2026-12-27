@@ -37,6 +37,7 @@
 
 #include <uORB/topics/actuator_motors.h>
 #if defined(CONFIG_MODULES_KTY_CONTROL)
+#include <lib/kty/CurveReceipt.hpp>
 #include <lib/kty/MotorCurve.hpp>
 #include <lib/kty/MotorDeadline.hpp>
 #endif
@@ -66,6 +67,7 @@ public:
 	void update() override
 	{
 #if defined(CONFIG_MODULES_KTY_CONTROL)
+		_converted = false;
 		// Collection may trail the output callback. Check the prior
 		// generation before replacing it, as well as the incoming one.
 		collectStop();
@@ -96,12 +98,23 @@ public:
 				}
 			}
 
-#endif
+			const float factor = _thrust_factor;
+			_curve.begin(_source, _data.timestamp, _topic.get_last_generation(), factor);
+			_converted = true;
+			updateValues(_data.reversible_flags, factor, _data.control, actuator_motors_s::NUM_CONTROLS);
+#else
 			updateValues(_data.reversible_flags, _thrust_factor, _data.control, actuator_motors_s::NUM_CONTROLS);
+#endif
 		}
 	}
 
 #if defined(CONFIG_MODULES_KTY_CONTROL)
+	void recordOutput(uint64_t mapping, unsigned mask, bool usable, bool success)
+	{
+		_curve.finish(_converted, mapping, mask, usable, success, hrt_absolute_time());
+		_converted = false;
+	}
+
 	hrt_abstime completeMotorSample(hrt_abstime edge) const override
 	{
 		return _complete > edge && _anchor > edge && _stopped > _complete ? _stopped : _complete;
@@ -176,6 +189,9 @@ private:
 	actuator_motors_s _data{};
 	const float &_thrust_factor;
 #if defined(CONFIG_MODULES_KTY_CONTROL)
+	kty::CurveReceipt _curve;
+	bool _converted{};
+
 	void collectStop()
 	{
 		if (!_pending_stop) { return; }
