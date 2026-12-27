@@ -75,6 +75,10 @@ struct KtyAllocationSnapshot {
 	// Nonblocking. Returns false without modifying out if busy or not newer.
 	static bool readAfter(uint64_t sequence, KtyAllocationSnapshot &out);
 	static uint32_t missedWrites();
+
+	// Same last-record column count, not a receipt or a layout identity.
+	// Output providers must not contend for the full matrix reader slot.
+	static int latestColumns();
 };
 #endif
 

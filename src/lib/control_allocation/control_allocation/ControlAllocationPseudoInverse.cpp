@@ -49,6 +49,7 @@ namespace
 px4::atomic_bool writing{};
 px4::atomic<int> pinned{}; // 0 = free, otherwise slot + 1
 px4::atomic<int> published{};
+px4::atomic<int> recorded_columns{0};
 px4::atomic<uint32_t> missed_writes{};
 KtyAllocationSnapshot snapshots[2]{};
 uint64_t last_sequence{};
@@ -70,6 +71,11 @@ bool KtyAllocationSnapshot::readAfter(uint64_t previous, KtyAllocationSnapshot &
 
 	pinned.store(0);
 	return newer;
+}
+
+int KtyAllocationSnapshot::latestColumns()
+{
+	return recorded_columns.load();
 }
 
 uint32_t KtyAllocationSnapshot::missedWrites()
@@ -111,6 +117,7 @@ void ControlAllocationPseudoInverse::recordCalculation(bool sequential, int32_t 
 	_actuator_max.copyTo(latest.maximum);
 	_actuator_sp.copyTo(latest.raw);
 	published.store(index);
+	recorded_columns.store(latest.count);
 	writing.store(false);
 }
 #endif

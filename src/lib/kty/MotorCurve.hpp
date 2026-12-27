@@ -64,7 +64,7 @@ template<typename Motors>
 inline bool validMotorGroup(const Motors &motors)
 {
 	const int count = confirmedMotorCount().load();
-	return validMotorGroup(motors, count) && activeMotorLayout(count);
+	return validMotorGroup(motors, count) && KtyAllocationSnapshot::latestColumns() == count;
 }
 #endif
 }
