@@ -1,0 +1,116 @@
+// Offline PX4 pseudo-inverse and KTY request-envelope regression. No publishers.
+#include "../NativeAllocation.hpp"
+#include <cassert>
+#include <cstdio>
+#include <initializer_list>
+
+using Native = kty::NativeAllocation;
+using Vector = ControlAllocation::ActuatorVector;
+
+struct Projection : ControlAllocationPseudoInverse {
+	using ControlAllocationPseudoInverse::updatePseudoInverse;
+	using ControlAllocationPseudoInverse::_mix;
+};
+
+static void examples()
+{
+	Vector lo{}, hi{}, trim{};
+	hi.setAll(1.f);
+
+	for (float offset : {0.f, .25f, .4f, .6f}) {
+		Projection p;
+		matrix::Matrix<float, 6, 16> e{};
+
+		for (int i = 0; i < 4; ++i) {
+			e(0, i) = -(i == 0 || i == 3 ? 1.f : -1.f) + offset;
+			e(1, i) = (i == 0 || i == 2 ? 1.f : -1.f) - offset;
+			e(2, i) = i < 2 ? 1.f : -1.f;
+			e(5, i) = -1.f;
+		}
+
+		p.setActuatorMax(hi);
+		p.setActuatorMin(lo);
+		p.setNormalizeRPY(true);
+		p.setEffectivenessMatrix(e, trim, {}, 4, true);
+		p.updatePseudoInverse();
+
+		for (float hover : {.25f, .5f, .6f, .8f}) {
+			matrix::Vector<float, 6> target{};
+			target(5) = -hover;
+			p.setControlSetpoint(target);
+			p.allocate();
+			const auto motors = p.getActuatorSetpoint();
+			bool inside = true;
+
+			for (int i = 0; i < 4; ++i) { inside &= motors(i) > 0.f && motors(i) < 1.f; }
+
+			const float margin = Native::trimMargin(p._mix, 4, trim, lo, hi, hover);
+			assert((margin > 0.f) == inside);
+
+			if (inside) {
+				assert((matrix::Vector<float, 6>(p.getAllocatedControl() - target).norm() < 1.e-4f));
+
+				for (int axis : {0, 1, 2, 5}) {
+					for (float sign : {-1.f, 1.f}) {
+						auto step = target;
+						step(axis) += sign * margin * .5f;
+						p.setControlSetpoint(step);
+						p.allocate();
+						const auto x = p.getActuatorSetpoint();
+
+						for (int i = 0; i < 4; ++i) { assert(x(i) >= 0.f && x(i) <= 1.f); }
+
+						assert((matrix::Vector<float, 6>(p.getAllocatedControl() - step).norm() < 1.e-4f));
+					}
+				}
+			}
+
+			printf("offset %.2f hover %.2f normalized margin %.6f\n", double(offset), double(hover), double(margin));
+		}
+
+		if (offset == 0.f) {
+			// Symmetric 4X at low thrust: 85% hover budget, no amplification.
+			const float s = Native::rollPitchScale(p._mix, 4, trim, lo, hi, 1.f, 0.f, .1, 40.);
+			assert(fabsf(s - .34f * sqrtf(2.f)) < 1.e-5f);
+			assert(Native::rollPitchScale(p._mix, 4, trim, lo, hi, .1f, 0.f, .1, 40.) == 1.f);
+		}
+	}
+}
+
+static void directions()
+{
+	Native::Mix mix{};
+	Vector lo{}, hi{}, trim{};
+	hi.setAll(1.f);
+
+	for (int i = 0; i < 6; ++i) {
+		mix(i, 0) = i % 2 ? -1.f : 1.f;
+		mix(i, 1) = i < 3 ? 1.f : -1.f;
+		mix(i, 2) = i % 3 ? -1.f : 1.f;
+		mix(i, 5) = i == 0 ? .2f : (i == 1 ? 0.f : -1.f);
+	}
+
+	// Mixed signs alone do not decide feasibility. Explicit nonzero trim
+	// and reversible ranges are synthetic tests, not an applied layout.
+	assert(Native::trimMargin(mix, 6, trim, lo, hi, .4f) == 0.f);
+	trim(0) = trim(1) = .25f;
+	assert(Native::trimMargin(mix, 6, trim, lo, hi, .4f) > 0.f);
+	trim(0) = trim(1) = 0.f;
+	lo(0) = lo(1) = -1.f;
+	assert(Native::trimMargin(mix, 6, trim, lo, hi, .4f) > 0.f);
+	hi(5) = .4f;
+	assert(Native::trimMargin(mix, 6, trim, lo, hi, .4f) == 0.f);
+
+	for (int sign : {-1, 1}) {
+		const float scale = Native::rollPitchScale(mix, 6, trim, lo, hi, sign * .5f, .2f, .3, 40.);
+		assert(scale >= 0.f && scale <= 1.f);
+	}
+
+	puts("PASS signed and zero collective coefficients, redundant bounds, saturation");
+}
+
+int main()
+{
+	examples();
+	directions();
+}

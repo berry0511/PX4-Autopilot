@@ -64,7 +64,7 @@ public:
 
 				if (param_get(param_find("KTY_XY_SPEED"), &span) == PX4_OK && span >= .5f && span <= 3.f) {
 					control._modes.speed_cm_s = double(span) * 100.;
-					control._configured = control._native.configure();
+					control._initialized = control._native.configure();
 				}
 			}, p);
 			// Both attachments are immutable until this startup block exits.
@@ -76,8 +76,8 @@ public:
 			}
 		}
 
-		if (!p->_configured) {
-			PX4_ERR("check geometry, curve, 3D masks, KTY_B_*, KTY_VREF and KTY_XY_SPEED");
+		if (!p->_initialized) {
+			PX4_ERR("check power model, curve, KTY_B_*, KTY_VREF and KTY_XY_SPEED");
 			delete p;
 			return PX4_ERROR;
 		}
@@ -346,7 +346,7 @@ private:
 			if (!a.armed && !a.kill && !_arm_time) {
 				kty_flight_state_s state{};
 				state.timestamp = now;
-				state.observer_sample = _ready_sample;
+				state.observer_sample = _configured && _native.readyAt(_ready_sample) ? _ready_sample : 0;
 				_flight_state.publish(state);
 			}
 		} else {
@@ -678,6 +678,8 @@ private:
 		// Layout changes follow the native allocator, not parameter delivery.
 		_configured = _native.refreshGeometry() && _land_max > 0.f && _cruise > 0.f;
 
+		if (!_configured || !_native.readyAt(_ready_sample)) { _ready_sample = 0; }
+
 		// An arming-state callback can arrive without a new IMU sample.
 		// Never treat a duplicate wake as a missing control command.
 		if ((_running || _driving) && _armed.updated()) {
@@ -780,7 +782,9 @@ private:
 			d.id = 743;
 #if defined(KTY_H743_HITL)
 			memcpy(d.name, "KTY_HITL", 9);
-			d.data[21] = _configured ? 1.f : 0.f;
+			// The host can verify the profile before it supplies any IMU
+			// measurements. This is not a standby observer receipt.
+			d.data[21] = _configured && _native.trimReady() ? 1.f : 0.f;
 			d.data[22] = 2.f; // virtual motor range protocol
 #else
 			memcpy(d.name, "KTY_ESO", 8);
@@ -858,7 +862,13 @@ private:
 				d.data[8] = float(_trace.vertical.hover);
 			}
 
+#if defined(KTY_H743_HITL)
+			// Missing geometry is not a verdict on the profile. The host
+			// accepts a missing diagnostic while it waits for configuration.
+			if (!_native.waitingForGeometry()) { _debug.publish(d); }
+#else
 			_debug.publish(d);
+#endif
 		}
 
 		zeroOutput(hrt_absolute_time());
@@ -1617,7 +1627,7 @@ private:
 	uORB::Subscription _rc{ORB_ID(rc_channels)};
 	uORB::Subscription _land{ORB_ID(vehicle_land_detected)};
 	uORB::Subscription _params{ORB_ID(parameter_update)};
-	bool _configured{}, _checked{}, _pending_model{};
+	bool _initialized{}, _configured{}, _checked{}, _pending_model{};
 	uORB::SubscriptionCallbackWorkItem _armed{this, ORB_ID(actuator_armed)};
 	kty::NativeAllocation _native;
 	uORB::Publication<trajectory_setpoint_s> _trajectory{ORB_ID(trajectory_setpoint)};

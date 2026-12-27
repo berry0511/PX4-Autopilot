@@ -77,6 +77,9 @@ public:
 
 	bool updateModelParameters()
 	{
+		// Reassess the declared hover point for the next standby receipt.
+		// A parameter change must not revoke an in-flight command.
+		updateTrim();
 		ModelParameters p{};
 		if (!readModel(p)) { return true; }
 
@@ -105,7 +108,17 @@ public:
 
 	bool configure()
 	{
-		return readModel(_parameters) && refreshGeometry();
+		// Geometry arrives independently of module startup. Validate the
+		// power profile now; only refreshGeometry can make feedback valid.
+		return readModel(_parameters) && configureDynamics(false);
+	}
+
+	bool trimReady() const { return _valid && _trim_ok; }
+	bool waitingForGeometry() const { return !_seen_geometry; }
+
+	bool readyAt(uint64_t observation)
+	{
+		return trimReady() && observation > _geometry_stamp && !_geometry.updated();
 	}
 
 	bool refreshGeometry()
@@ -115,18 +128,22 @@ public:
 
 		if (!_geometry.update(&g)) { return _valid; }
 
-		if (!g.valid || !g.timestamp || g.timestamp > hrt_absolute_time()) {
+		_seen_geometry = true;
+
+		if (!g.valid || !g.timestamp || g.timestamp < _geometry_stamp || g.timestamp > hrt_absolute_time()) {
 			_valid = false;
 			return false;
 		}
+
+		_geometry_stamp = g.timestamp;
 
 		// A skipped publication can hide A -> B -> A. Even if the final
 		// values match, queued feedback cannot be attributed to A.
 		bool changed = !_valid || _geometry.get_last_generation() != previous + 1u;
 
 		for (int axis = 0; axis < NUM_AXES; ++axis) {
-			for (int motor = 0; motor < 4; ++motor) {
-				const float value = g.effectiveness[4 * axis + motor];
+			for (int motor = 0; motor < geometry_columns; ++motor) {
+				const float value = g.effectiveness[geometry_columns * axis + motor];
 
 				if (!std::isfinite(value)) {
 					_valid = false;
@@ -148,63 +165,129 @@ public:
 		_new_geometry = true;
 		_valid = false;
 
-		// PX4 discards weak rows. The supported 4001 geometry must have
-		// authority on all four controlled axes.
+		// This snapshot already includes PX4 weak-row removal. Check
+		// actual control authority below, not a second coefficient cutoff.
 		const int axes[]{ROLL, PITCH, YAW, THRUST_Z};
-
-		for (int axis : axes) {
-			bool effective = false;
-			for (int i = 0; i < 4; ++i) { effective |= fabsf(_matrix(axis, i)) > .05f; }
-
-			if (!effective) { return false; }
-		}
 
 		ActuatorVector max{};
 		max.setAll(1.f);
 		setActuatorMax(max);
 		setActuatorMin({});
 		setNormalizeRPY(true);
-		setEffectivenessMatrix(_matrix, {}, {}, 4, true);
+		setEffectivenessMatrix(_matrix, {}, {}, geometry_columns, true);
 		updatePseudoInverse();
-		// Require an independent normalized basis, with every motor
-		// able to increase and decrease thrust around positive trim.
-		for (int i = 0; i < 4; ++i) {
-			if (!(_mix(i, THRUST_Z) < 0.f)) { return false; }
-		}
-
+		// Preserve the existing projection check pending the separate
+		// allocation-feedback contract review.
 		for (int axis : axes) {
 			for (int row : axes) {
 				float projected = 0.f;
-				for (int i = 0; i < 4; ++i) { projected += _matrix(row, i) * _mix(i, axis); }
+				for (int i = 0; i < numConfiguredActuators(); ++i) { projected += _matrix(row, i) * _mix(i, axis); }
 
 				const float expected = row == axis ? 1.f : 0.f;
 				if (!(fabsf(projected * _control_allocation_scale(row) - expected) < .01f)) { return false; }
 			}
 		}
 
-		_valid = configureDynamics();
+		_valid = configureDynamics(true);
+		updateTrim();
 		return _valid;
 	}
 
-	// Ordinary MAX 4X limits the collective rise needed for roll/pitch.
-	// Use the same normalized PX4 geometry as allocation feedback: an
-	// asymmetric mixer need not add equal collective to every rotor.
-	void boundRollPitch(float &roll, float &pitch, double collective, double hover) const
+	using Mix = matrix::Matrix<float, NUM_ACTUATORS, NUM_AXES>;
+
+	// Evaluate the actual normalized allocation path at zero requested
+	// moment, not a different actuator vector from a null-space solver.
+	// Current PX4 multirotor snapshots have zero control trim. Return
+	// symmetric authority on the least capable of R/P/Y/collective.
+	static float trimMargin(const Mix &mix, int count, const ActuatorVector &trim, const ActuatorVector &lo,
+				const ActuatorVector &hi, float collective)
 	{
-		if (collective >= .5) { return; }
+		if (count <= 0 || count > NUM_ACTUATORS || !(collective > 0.f && collective < 1.f)) { return 0.f; }
+
+		float margin = fminf(collective, 1.f - collective);
+
+		const int axes[]{ROLL, PITCH, YAW, THRUST_Z};
+
+		for (int axis : axes) {
+			bool active = false;
+
+			for (int i = 0; i < count; ++i) {
+				const float value = trim(i) - mix(i, THRUST_Z) * collective;
+				const float change = fabsf(mix(i, axis));
+
+				if (!std::isfinite(value) || !std::isfinite(change) || !(value >= lo(i) && value <= hi(i))) {
+					return 0.f;
+				}
+
+				if (change > 0.f) {
+					active = true;
+					const float spare = fminf(value - lo(i), hi(i) - value);
+					margin = fminf(margin, spare / change);
+				}
+			}
+
+			if (!active) { return 0.f; }
+		}
+
+		return margin;
+	}
+
+	// Ordinary MAX rise budget. Keep the R/P direction and leave yaw
+	// and the final desaturation to PX4. For each rotor, intersect
+	// lo <= trim + lift * c + differential * scale <= hi
+	// with 0 <= c <= budget. All lower lines must stay below all upper
+	// lines at ONE common collective. No motor command is produced here.
+	static float rollPitchScale(const Mix &mix, int count, const ActuatorVector &trim, const ActuatorVector &lo,
+				    const ActuatorVector &hi, float roll, float pitch, double collective, double hover)
+	{
+		if (count <= 0 || count > NUM_ACTUATORS) { return 0.f; }
+
 		const double limit = fmax(collective, fmin(.5, .0085 * fmax(0., hover)));
+		struct Interval { double low, high, slope; };
+		Interval bounds[NUM_ACTUATORS + 1];
+		bounds[0] = {0., limit, 0.};
+		int lines = 1;
 		double scale = 1.;
 
-		for (int i = 0; i < 4; ++i) {
-			const double reduction = -(_mix(i, ROLL) * roll + _mix(i, PITCH) * pitch);
-			const double available = -static_cast<double>(_mix(i, THRUST_Z)) * limit;
-			if (reduction > available) {
-				scale = fmin(scale, available / reduction);
+		for (int i = 0; i < count; ++i) {
+			const double lift = -double(mix(i, THRUST_Z));
+			const double d = double(mix(i, ROLL)) * roll + double(mix(i, PITCH)) * pitch;
+			const double lower = double(lo(i)) - trim(i);
+			const double upper = double(hi(i)) - trim(i);
+
+			if (!(lower <= 0. && upper >= 0.) || !std::isfinite(d) || !std::isfinite(lift)) { return 0.f; }
+
+			if (lift > 0. || lift < 0.) {
+				const double inverse = 1. / lift;
+				bounds[lines++] = {(lift > 0. ? lower : upper) * inverse,
+						  (lift > 0. ? upper : lower) * inverse, -d * inverse};
+
+			} else if (d > 0.) {
+				scale = fmin(scale, upper / d);
+
+			} else if (d < 0.) {
+				scale = fmin(scale, lower / d);
 			}
 		}
 
-		roll *= static_cast<float>(scale);
-		pitch *= static_cast<float>(scale);
+		for (int i = 0; i < lines; ++i) {
+			for (int j = 0; j < lines; ++j) {
+				const double closing = bounds[i].slope - bounds[j].slope;
+				const double gap = bounds[j].high - bounds[i].low;
+
+				if (closing * scale > gap) { scale = gap / closing; }
+			}
+		}
+
+		return static_cast<float>(scale);
+	}
+
+	void boundRollPitch(float &roll, float &pitch, double collective, double hover) const
+	{
+		const float scale = rollPitchScale(_mix, numConfiguredActuators(), _actuator_trim, _actuator_min,
+						  _actuator_max, roll, pitch, collective, hover);
+		roll *= scale;
+		pitch *= scale;
 	}
 
 	bool publish(const QuadRateLoop::Command &trace, uint64_t now, uint64_t sample)
@@ -293,7 +376,7 @@ public:
 			ActuatorVector values{};
 			bool interior = true;
 
-			for (int i = 0; i < 4; ++i) {
+			for (int i = 0; i < numConfiguredActuators(); ++i) {
 				values(i) = motors.control[i];
 
 				if (!(values(i) >= 0.f && values(i) <= 1.f)) {
@@ -355,6 +438,18 @@ public:
 
 private:
 	uint64_t _first_read{}, _curve_transition_end{};
+	// The current message has no applied-count field. Never infer one
+	// from a pending parameter or from which motor values happen to be finite.
+	static constexpr int geometry_columns = sizeof(kty_allocation_geometry_s::effectiveness) / sizeof(float) / NUM_AXES;
+	static_assert(geometry_columns > 0 && geometry_columns <= actuator_motors_s::NUM_CONTROLS, "geometry size");
+
+	void updateTrim()
+	{
+		float hover{};
+		_trim_ok = _valid && param_get(param_find("MPC_THR_HOVER"), &hover) == PX4_OK
+			   && trimMargin(_mix, numConfiguredActuators(), _actuator_trim, _actuator_min, _actuator_max, hover) > 0.f;
+	}
+
 	static constexpr unsigned model_count = 11;
 	using ModelParameters = float[model_count];
 
@@ -371,7 +466,7 @@ private:
 		return true;
 	}
 
-	bool configureDynamics()
+	bool configureDynamics(bool have_geometry)
 	{
 		// The generic real board has no known airframe. Keep the declared
 		// MAX reference profile for all-zero inertia; never infer X500 from
@@ -398,13 +493,16 @@ private:
 		_model.quadratic = p[5];
 		_model.inverse = p[6] > FLT_EPSILON ? p[6] : 0.f;
 
+		_model.physical = true;
+		if (!have_geometry) { return true; }
+
 		// Native normalized torque -> differential drive -> Nm ->
 		// angular acceleration. FRD/FLU signs cancel on the diagonal.
 		// A common drive curve scales all four rotors at the hover point.
 		for (int axis = 0; axis < 3; ++axis) {
 			double moment = 0.;
 
-			for (int i = 0; i < 4; ++i) {
+			for (int i = 0; i < numConfiguredActuators(); ++i) {
 				moment += double(_matrix(axis, i)) * double(_mix(i, axis));
 			}
 
@@ -415,7 +513,6 @@ private:
 			_model.gain(axis) = gain;
 		}
 
-		_model.physical = true;
 		return true;
 	}
 
@@ -427,7 +524,8 @@ private:
 	static constexpr double rp = 1.4142135623730951 / 90.;
 	static constexpr double yaw = .5 / 90.;
 	uORB::Subscription _geometry{ORB_ID(kty_allocation_geometry)};
-	bool _valid{}, _new_geometry{};
+	uint64_t _geometry_stamp{};
+	bool _valid{}, _new_geometry{}, _trim_ok{}, _seen_geometry{};
 	matrix::Matrix<float, NUM_AXES, NUM_ACTUATORS> _matrix{};
 	QuadRateLoop::Applied _applied{};
 	FeedbackWindow _window{};
