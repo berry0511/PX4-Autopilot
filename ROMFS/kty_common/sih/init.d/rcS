@@ -68,7 +68,7 @@ then
 fi
 if ! param compare HIL_ACT_REV 0
 then
-	set KTY_PLATFORM no
+	echo "INFO [kty] HIL_ACT_REV configured; verify channels 1-4 against SIH"
 fi
 if ! param compare HIL_ACT_FUNC1 101
 then

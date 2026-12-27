@@ -142,6 +142,11 @@ def test():
         expect_error(lambda: param("SYS_AUTOSTART", 1003 if b.MODEL == "gz_x500" else 1001))
         expect_error(lambda: param("HIL_ACT_FUNC2", 103))
         expect_error(lambda: param("CA_ROTOR_COUNT", 6))
+        for mask in (1, 2, 4, 8, 17, 0xffff):
+            expect_error(lambda: param("HIL_ACT_REV", mask))
+        for mask in (16, 0xfff0):
+            param("HIL_ACT_REV", mask)
+        print("PASS only the four consumed HIL_ACT_REV bits affect model matching")
         assert not link.confirmed
         print("PASS rejects mismatched airframe, rotor count and motor mapping:", b.MODEL)
         for key, value in b.EXPECTED.items():

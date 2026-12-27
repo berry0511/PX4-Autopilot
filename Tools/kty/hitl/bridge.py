@@ -197,7 +197,10 @@ class Link:
                 return
             self.last_kty, self.diag_stamp, self.diag = now, msg.time_usec, msg.data
         elif self.system and kind == "PARAM_VALUE" and msg.param_id in EXPECTED:
-            if integer(msg) != EXPECTED[msg.param_id]:
+            value = integer(msg)
+            if msg.param_id == "HIL_ACT_REV":
+                value &= 0xF  # Only the four motor slots are consumed by speeds().
+            if value != EXPECTED[msg.param_id]:
                 raise RuntimeError("HITL profile mismatch for " + MODEL + ": " + msg.param_id)
             self.pending.pop(msg.param_id, None)
         elif kind == "HIL_ACTUATOR_CONTROLS":

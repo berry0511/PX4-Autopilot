@@ -90,3 +90,8 @@ the payload profile, non-nominal saved inertias generate warnings, not resets.
 The Gazebo/SIH adapters expect motor functions 101 through 104 in index order;
 the HITL bridge checks this at connection. An attached Gazebo model's name
 cannot prove its physical content. Verify custom instances independently.
+
+Native range reversal is not motor direction or ESC 3D mode. SITL and SIH
+report a configured reversal mask without vetoing it. Verify the active
+channels before testing; a reversed motor range need not match the simulator.
+The host HITL speed conversion assumes non-inverted channels 1–4 only.
