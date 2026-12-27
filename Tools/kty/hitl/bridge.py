@@ -67,6 +67,17 @@ class Sensors:
         self.fresh = {}
         self.mag = self.baro = None
         self.sent = 0
+        self.missing = set()
+
+    def check_streams(self, now):
+        for key, age in (("imu", .1), ("baro", .5), ("mag", .5), ("gps", 1.)):
+            if key not in self.fresh or now > self.fresh[key] + age:
+                if key not in self.missing:
+                    print("WARNING missing Gazebo measurement:", key)
+                    self.missing.add(key)
+            elif key in self.missing:
+                self.missing.remove(key)
+                print("Gazebo measurement restored:", key)
 
     def accept(self, kind, msg, now):
         stamp = timestamp(msg)
@@ -90,6 +101,11 @@ class Sensors:
             values = (a.x, -a.y, -a.z, w.x, -w.y, -w.z)  # FLU -> FRD
             if not all(map(math.isfinite, values)):
                 raise ValueError("invalid IMU")
+            # Do not attach cached, expired measurements to a resumed IMU.
+            if self.mag is not None and now > self.fresh["mag"] + .5:
+                self.mag = None
+            if self.baro is not None and now > self.fresh["baro"] + .5:
+                self.baro = None
             flags = 0x3f | (0x1c0 if self.mag else 0) | (0x1a00 if self.baro else 0)
             self.tx.hil_sensor_send(stamp, *values, *(self.mag or (0., 0., 0.)),
                                     self.baro or 0., 0., 0., 15., flags)
@@ -127,11 +143,12 @@ class Link:
         self.requested = 0
         self.last_kty = self.armed_since = self.diag_stamp = 0
         self.diag = None
+        self.diag_missing = False
         self.ever_armed = False
 
     @property
     def confirmed(self):
-        return self.system and not self.pending and self.last_kty
+        return bool(self.system and not self.pending)
 
     def zero(self):
         self.publish([0.] * 4)
@@ -180,17 +197,16 @@ class Link:
             self.last_motor = now
             self.motor_count += 1
             output = speeds(msg)
-            self.active = any(output)
+            # A zero command is still a frame in an armed stream.
+            self.active = bool(msg.mode & ARMED)
             self.publish(output)
 
     def tick(self, now):
         if self.system and now - self.last_heartbeat > 3:
             raise RuntimeError("PX4 heartbeat lost")
-        if self.last_kty and now - self.last_kty > 4:
-            raise RuntimeError("KTY controller diagnostic lost")
         if self.armed_since and now - self.armed_since > 1 and self.last_motor < self.armed_since:
             raise RuntimeError("no HIL actuator frame after arming")
-        if (self.active or (self.armed_since and self.last_motor >= self.armed_since)) and now - self.last_motor > .1:
+        if (self.active or (self.armed_since and self.last_motor >= self.armed_since)) and now > self.last_motor + .1:
             self.zero()
             raise RuntimeError("HIL output stream lost")
         if self.system and self.pending and now >= self.requested:
@@ -199,6 +215,15 @@ class Link:
         if self.port.in_waiting:
             for msg in self.codec.parse_buffer(self.port.read(self.port.in_waiting)) or ():
                 self.receive(msg, now)
+        if self.confirmed:
+            missing = not self.last_kty or now > self.last_kty + 4
+            if missing != self.diag_missing:
+                self.diag_missing = missing
+                if missing:
+                    self.diag = None
+                    print("WARNING KTY_HITL diagnostic unavailable; controller status unknown")
+                else:
+                    print("KTY_HITL diagnostic restored")
 
 
 class SensorInbox:
@@ -311,17 +336,15 @@ def run(port, world, model):
             link.tick(now)
             if not link.confirmed:
                 if now - begin > 18:
-                    raise RuntimeError(f"missing disarmed KTY_HITL status or parameters: {list(link.pending)}")
+                    raise RuntimeError(f"missing disarmed PX4 HIL heartbeat or parameters: {list(link.pending)}")
             elif not ready:
                 ready = now
-                print("HITL 1001 confirmed. KTY running; waiting for X500 measurements, not flight readiness.")
+                print("HITL 1001 confirmed. Waiting for X500 measurements; controller readiness not established.")
                 inbox.enable()
             inbox.pump(link, sensors)
             now = time.monotonic()
             if ready and (link.ever_armed or now - ready > 8):
-                for key, age in (("imu", .1), ("baro", .5), ("mag", .5), ("gps", 1.)):
-                    if now - sensors.fresh.get(key, 0.) > age:
-                        raise RuntimeError("missing Gazebo measurement: " + key)
+                sensors.check_streams(now)
             if now - report > 2:
                 print(f"IMU {sensors.sent/(now-report):.1f} Hz, HIL outputs {link.motor_count/(now-report):.1f} Hz",
                       f"queue_peak={inbox.peak} resyncs={inbox.resyncs} dropped={inbox.dropped}",
