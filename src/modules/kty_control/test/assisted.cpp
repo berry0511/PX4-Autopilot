@@ -16,6 +16,7 @@ constexpr int at(int ticks) { return ticks * int(Time::observer_hz) / 800; }
 static void fly(double hover, bool position, bool descend, int phase)
 {
 	Modes modes;
+	modes.setManualSpeed(1.f, 1.f); // fixed reference fixture
 	PlantFeedback plant;
 	Loop::Sample sample{};
 	Loop::Trace trace{};
@@ -105,6 +106,7 @@ static void translate(double hover, double heading, int phase)
 	using H = kty::HorizontalControl::Command;
 	constexpr double dt = 1. / Time::observer_hz;
 	Modes modes;
+	modes.setManualSpeed(1.f, 1.f); // fixed reference fixture
 	PlantFeedback plant;
 	Loop::Sample s{};
 	Loop::Trace out{};

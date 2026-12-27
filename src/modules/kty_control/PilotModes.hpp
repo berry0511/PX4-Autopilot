@@ -29,7 +29,7 @@ public:
 	// Deadband-removed sticks. Use one physical velocity span for both
 	// the requested speed and the M32 error in 50-unit stick coordinates.
 	static void velocityIntent(HorizontalControl::Input &horizontal, double yaw, double pitch, double roll,
-				   double pilot_speed = 100.)
+				   double pilot_speed)
 	{
 		const double velocity_per_unit = pilot_speed / 50.; // same span for demand and measured error
 		const matrix::Vector2<double> body{pitch, -roll};
@@ -41,7 +41,13 @@ public:
 		horizontal.goal = intent / fmax(1., body.norm());
 	}
 
-	double speed_cm_s{100.};
+	void setManualSpeed(float manual, float limit)
+	{
+		speed_cm_s = std::isfinite(manual) && std::isfinite(limit) && manual > 0.f && limit > 0.f
+			     ? 100. * fmin(double(manual), double(limit)) : 0.;
+	}
+
+	double speed_cm_s{};
 
 	struct Nav {
 		double north{}, east{}, vn{}, ve{}, down{}, vd{}, ad{}; // local NED, SI
@@ -261,7 +267,7 @@ public:
 		horizontal.position = {nav.east * 100., nav.north * 100.};
 		horizontal.velocity = {nav.ve * 100., nav.vn * 100.};
 
-		if (guidance == Guidance::Pilot && xy && (fabs(pitch) > 0. || fabs(roll) > 0.)) {
+		if (guidance == Guidance::Pilot && xy && speed_cm_s > 0. && (fabs(pitch) > 0. || fabs(roll) > 0.)) {
 			velocityIntent(horizontal, yaw, pitch, roll, speed_cm_s);
 
 		} else if (xy) {

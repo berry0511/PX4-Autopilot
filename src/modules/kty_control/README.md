@@ -254,8 +254,10 @@ KTY_ESO / KTY_HITL data[57] when data[25] != 12: bits 0..2 latched
 roll/pitch/yaw warnings, 3 density usable, 4 voltage usable and enabled,
 5 learning environment unsettled. Failure 12 retains age in this slot.
 
-KTY_XY_SPEED is the startup POSCTL manual vector span (0.5–3 m/s,
-default 1 m/s). The operator chooses the envelope, not an adaptive gain.
-The existing unscaled stick deadband leaves 90% on a single axis. The
-same span scales stick error. No change to altitude, automatic guidance
-or active-stick leveling prediction. Non-default speeds are unqualified.
+POSCTL manual horizontal speed uses the lesser of MPC_VEL_MANUAL and
+MPC_XY_VEL_MAX, refreshed on parameter updates. A zero or unavailable
+span uses the existing XY lock instead of a velocity request. The MAX
+unscaled stick deadband leaves 90% on a single axis; diagonal demands
+are capped at the vector span. The same span scales stick error. This
+does not change vertical guidance, automatic navigation, braking or
+tilt limits. A speed setting is not a qualified flight envelope.

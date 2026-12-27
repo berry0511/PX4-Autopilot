@@ -21,7 +21,7 @@ int main()
 		const double yaw = matrix::Euler<double>(f.attitude(matrix::Quatd{})).psi();
 		assert(fabs(yaw - declination * M_PI / 180.) < 1.e-8);
 		const double enu = M_PI / 2. - yaw;
-		for (double span : {50., 100., 200., 300.}) {
+		for (double span : {25., 50., 100., 200., 300., 1000., 2000.}) {
 			HorizontalControl::Input u{};
 			PilotModes::velocityIntent(u, enu, PilotModes::stick(1.), 0., span);
 			assert(fabs(u.goal(1) - .9 * span * cos(yaw)) < 1.e-5);
@@ -30,6 +30,19 @@ int main()
 			assert(fabs(u.goal.norm() - span) < 1.e-5);
 		}
 	}
+	PilotModes modes;
+	for (float limit : {0.f, .25f, 4.f, 12.f, 20.f}) {
+		modes.setManualSpeed(10.f, limit);
+		assert(modes.speed_cm_s == 100. * fmin(10., double(limit)));
+	}
+
+	for (float invalid : {0.f, -1.f, NAN, INFINITY}) {
+		modes.setManualSpeed(invalid, 10.f);
+		assert(modes.speed_cm_s == 0.);
+		modes.setManualSpeed(10.f, invalid);
+		assert(modes.speed_cm_s == 0.);
+	}
+
 	HeadingFrames late{};
 	late.seedMagnetic(0., .5);
 	for (int i = 0; i < Timing::observer_hz; ++i) { late.alignNorth(-6., dt, true); }

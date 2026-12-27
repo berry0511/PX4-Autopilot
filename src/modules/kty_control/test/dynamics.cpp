@@ -97,20 +97,20 @@ int main()
 
 	using Modes = kty::PilotModes;
 	kty::HorizontalControl::Input stick{};
-	Modes::velocityIntent(stick, M_PI_2, Modes::stick(.29), 0.);
+	Modes::velocityIntent(stick, M_PI_2, Modes::stick(.29), 0., 100.);
 	assert(fabs(stick.goal(1) - 19.) < 1.e-5 && fabs(stick.goal(0)) < 1.e-5);
 	assert(fabs(stick.roll_limit - 9.5 * atan2(12., 980.665)) < 1.e-8);
-	Modes::velocityIntent(stick, 0., .9, .9);
+	Modes::velocityIntent(stick, 0., .9, .9, 100.);
 	assert(fabs(stick.goal.norm() - 100.) < 1.e-6);
 	assert(fabs(stick.roll_limit - 50. * atan2(12., 980.665)) < 1.e-8);
 	stick.velocity = {0., 29.};
-	Modes::velocityIntent(stick, M_PI_2, .3, 0.);
+	Modes::velocityIntent(stick, M_PI_2, .3, 0., 100.);
 	assert(fabs(stick.roll_limit - .05) < 1.e-9);
 	stick.velocity = {0., 8.};
-	Modes::velocityIntent(stick, M_PI_2, .3, 0.);
+	Modes::velocityIntent(stick, M_PI_2, .3, 0., 100.);
 	assert(fabs(stick.roll_limit - 11. * atan2(12., 980.665)) < 1.e-8);
 	stick.velocity = {0., -2000.};
-	Modes::velocityIntent(stick, 0., .5, -.5);
+	Modes::velocityIntent(stick, 0., .5, -.5, 100.);
 	assert(fabs(stick.roll_limit - 50. * atan2(12., 980.665)) < 1.e-8);
 	puts("PASS M32 speed error in native units, floor, cap, diagonal and unchanged stick envelope");
 
@@ -119,7 +119,7 @@ int main()
 	for (double yaw : {0., M_PI_2, -M_PI_2, M_PI}) {
 		for (V body : {V{1., 0.}, V{0., -1.}, V{-.6, .8}}) {
 			H::Input cmd{};
-			Modes::velocityIntent(cmd, yaw, .2 * body(0), -.2 * body(1));
+			Modes::velocityIntent(cmd, yaw, .2 * body(0), -.2 * body(1), 100.);
 			const V area = V{-body(1), body(0)} * (10. / 980.665);
 			auto run = [&](const V &a) {
 				H ctl{};

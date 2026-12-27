@@ -61,12 +61,7 @@ public:
 		{
 			px4::WorkItemSingleShot init(*p, [](void *arg) {
 				auto &control = *static_cast<KtyControl *>(arg);
-				float span{};
-
-				if (param_get(param_find("KTY_XY_SPEED"), &span) == PX4_OK && span >= .5f && span <= 3.f) {
-					control._modes.speed_cm_s = double(span) * 100.;
-					control._initialized = control._native.configure();
-				}
+				control._initialized = control._native.configure();
 			}, p);
 			// Both attachments are immutable until this startup block exits.
 			if (p->hasWorkQueue() && init.hasWorkQueue()) {
@@ -78,7 +73,7 @@ public:
 		}
 
 		if (!p->_initialized) {
-			PX4_ERR("check power model, curve, KTY_B_*, KTY_VREF and KTY_XY_SPEED");
+			PX4_ERR("check power model, curve, KTY_B_* and KTY_VREF");
 			delete p;
 			return PX4_ERROR;
 		}
@@ -653,6 +648,7 @@ private:
 
 		if (_params.update(&update) || !_checked) {
 			updateLandingLimits();
+			updateManualSpeed();
 			updateRouteLimits();
 
 			// Match ManualControlSelector's COM_RC_LOSS_T sample timeout.
@@ -1059,6 +1055,19 @@ private:
 			_land_near = near_ground;
 			_land_crawl = math::min(crawl, limit);
 		}
+	}
+
+	void updateManualSpeed()
+	{
+		float manual{}, limit{};
+
+		if (param_get(param_find("MPC_VEL_MANUAL"), &manual) != PX4_OK
+		    || param_get(param_find("MPC_XY_VEL_MAX"), &limit) != PX4_OK) {
+			PX4_WARN("manual speed unavailable");
+			manual = 0.f;
+		}
+
+		_modes.setManualSpeed(manual, limit);
 	}
 
 	void updateRouteLimits()
