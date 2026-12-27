@@ -82,7 +82,7 @@ struct MagneticInputs {
 	// MAX scans once, so defer a bad scan instead of latching a failed seed.
 	struct Startup {
 		enum Reason { Ready, NoField, Strength, Authority, Changed, Settling, Tilt };
-		bool waiting{}, armed_once{};
+		bool waiting{}, armed_once{}, alternate{};
 		uint64_t first{}, last{};
 		uint32_t device{};
 		int index{-1};
@@ -105,8 +105,8 @@ struct MagneticInputs {
 			return reason;
 		}
 
-		// Only before the first scan of an internal restart. A previous
-		// disarm must not permanently prevent a qualified ground seed.
+		// Ground proof for restarts, prior arming and alternate seed selection.
+		// The current arming epoch must be clear; historical reasons may remain.
 		static bool grounded(uint64_t now, const vehicle_status_s &status, const actuator_armed_s &arm,
 				     const vehicle_land_detected_s &land)
 		{
@@ -118,26 +118,63 @@ struct MagneticInputs {
 			       && land.landed && land.at_rest && !land.freefall;
 		}
 
-		Reason check(const Slot (&slots)[3], const matrix::Quatd &alignment, [[maybe_unused]] const matrix::Quatd &integral,
-			     uint64_t now, const vehicle_status_s &status, bool tilt, bool ground_restart = false)
+		void noteArming(const vehicle_status_s &status)
 		{
-			raw = filtered = 0.;
 			armed_once |= status.arming_state == vehicle_status_s::ARMING_STATE_ARMED || status.armed_time
 				      || status.latest_arming_reason || status.latest_disarming_reason;
+		}
 
-			if (!tilt) {
-				return wait(Tilt);
-			}
+		Reason check(const Slot (&slots)[3], const matrix::Quatd &alignment, [[maybe_unused]] const matrix::Quatd &integral,
+			     uint64_t now, const vehicle_status_s &status, bool tilt, bool ground = false, bool scanned = false)
+		{
+			raw = filtered = 0.;
+			noteArming(status);
+
+			if (!tilt) { return wait(Tilt); }
+
+			if ((armed_once || alternate) && !ground) { return wait(Authority); }
 
 			int i = 0;
+
 			while (i < 3 && !slots[i].sample.timestamp_sample) {
 				++i;
 			}
 
-			if (i == 3) {
-				return wait(NoField);
+			if (i == 3) { return wait(NoField); }
+
+			// Do not switch back to a newly recovered lower slot during dwell.
+			if (last && index >= 0) { i = index; }
+
+			const Reason reason = qualify(slots, i, alignment, now, status);
+
+			if (reason == Ready || reason == Settling || reason == Authority || !ground || scanned) {
+				return reason;
 			}
 
+			// A failed candidate has already reset the dwell. Never splice
+			// samples or the direction reference across devices.
+			const double failed_raw = raw;
+			const double failed_filtered = filtered;
+
+			for (int j = 0; j < 3; ++j) {
+				if (j == i || !slots[j].sample.timestamp_sample) { continue; }
+
+				const Reason next = qualify(slots, j, alignment, now, status);
+
+				if (next == Settling || next == Ready) {
+					alternate = true;
+					return next;
+				}
+			}
+
+			raw = failed_raw;
+			filtered = failed_filtered;
+			return reason;
+		}
+
+		Reason qualify(const Slot (&slots)[3], int i, const matrix::Quatd &alignment, uint64_t now,
+			       const vehicle_status_s &status)
+		{
 			const auto &s = slots[i].sample;
 			const auto stamp = s.timestamp_sample;
 			const auto field = alignment.rotateVector(slots[i].tracker.value);
@@ -145,7 +182,7 @@ struct MagneticInputs {
 			raw = input.norm();
 			filtered = field.norm();
 
-			if (slots[i].stale || !s.device_id || stamp > now || now - stamp > 250000 || !(hypot(field(0), field(1)) > 1.e-6)
+			if (!stamp || slots[i].stale || !s.device_id || stamp > now || now - stamp > 250000 || !(hypot(field(0), field(1)) > 1.e-6)
 			    || !(hypot(input(0), input(1)) > 1.e-6)) {
 				return wait(NoField);
 			}
@@ -154,7 +191,7 @@ struct MagneticInputs {
 				return wait(Strength);
 			}
 
-			if ((armed_once && !ground_restart) || status.arming_state != vehicle_status_s::ARMING_STATE_DISARMED
+			if (status.arming_state != vehicle_status_s::ARMING_STATE_DISARMED || status.armed_time
 			    || !status.timestamp || status.timestamp > now || now - status.timestamp > 1000000) {
 				return wait(Authority);
 			}

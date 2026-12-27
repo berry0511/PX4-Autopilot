@@ -560,28 +560,28 @@ private:
 
 	bool coldStart() const { return _output && _output->vehicle_enabled && !_output->a.timestamp; }
 
+	bool groundedForHeading()
+	{
+		actuator_armed_s arm{};
+		vehicle_land_detected_s land{};
+		_boot_status_sub.update(&_boot_status);
+		return _north_arm.copy(&arm) && _north_land.copy(&land)
+		       && Startup::grounded(hrt_absolute_time(), _boot_status, arm, land);
+	}
+
 	bool readyForScan(const matrix::Quatd &integral, bool tilt)
 	{
 		const bool restart = !coldStart();
-		if (restart) {
-			_boot_status_sub.update(&_boot_status);
+		const bool ground = groundedForHeading();
+		_mag_start.noteArming(_boot_status);
 
-			// A restart must not reseed heading in flight, even if a
-			// magnetic observation is already available on the first scan.
-			actuator_armed_s arm{};
-			vehicle_land_detected_s land{};
-			const bool have_arm = _north_arm.copy(&arm);
-			const uint64_t now = hrt_absolute_time();
-
-			if (!have_arm || !_north_land.copy(&land) || !Startup::grounded(now, _boot_status, arm, land)) {
-				_mag_reason.store(_mag_start.wait(Startup::Authority));
-				return false;
-			}
-
+		if (restart || _mag_start.armed_once) {
 			_mag_start.waiting = true;
 		}
 
-		const auto reason = _mag_start.check(_fields.slots, _alignment, integral, hrt_absolute_time(), _boot_status, tilt, restart);
+		const auto reason = restart && !ground ? _mag_start.wait(Startup::Authority) :
+				    _mag_start.check(_fields.slots, _alignment, integral, hrt_absolute_time(), _boot_status, tilt,
+						    ground, _frames.initial_scan_done);
 		_mag_reason.store(reason);
 		const auto milliGauss = [](double v) { return v >= 0. && v < 1000. ? static_cast<int>(v * 1000. + .5) : -1; };
 		_mag_raw.store(milliGauss(_mag_start.raw));
@@ -662,7 +662,10 @@ private:
 			}
 
 			if (!slot.initialized) {
-				if (!_frames.initial_scan_done && !_frames.magnetic_seeded) {
+				// Vehicle initialization uses only the slot qualified by readyForScan().
+				// Diagnostics without that gate retain the original first-slot scan.
+				if (!_frames.initial_scan_done && !_frames.magnetic_seeded
+				    && (_mag_start.index < 0 || _mag_start.index == i)) {
 					const double yaw = atan2(-field(1), field(0));
 					_frames.seedMagnetic(yaw, field.norm());
 					_frames.initial = i;
