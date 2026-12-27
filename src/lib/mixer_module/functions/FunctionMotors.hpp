@@ -38,6 +38,7 @@
 #include <uORB/topics/actuator_motors.h>
 #if defined(CONFIG_MODULES_KTY_CONTROL)
 #include <lib/kty/MotorCurve.hpp>
+#include <lib/kty/MotorDeadline.hpp>
 #endif
 
 /**
@@ -69,8 +70,11 @@ public:
 			// An isolated stopped motor after authorization is not a
 			// request to cut all others. Only a complete, current frame
 			// may open a new authorization interval in the first place.
-			if (_data.timestamp_sample && _data.timestamp <= hrt_absolute_time() && kty::validMotorGroup(_data)) {
-				_complete = _data.timestamp_sample;
+			const auto now = hrt_absolute_time();
+			_source = _data.timestamp_sample <= _data.timestamp && _data.timestamp <= now ? _data.timestamp_sample : 0;
+
+			if (_source > _complete && !kty::MotorDeadline::expired(_source, now) && kty::validMotorGroup(_data)) {
+				_complete = _source;
 			}
 
 #endif
@@ -79,7 +83,7 @@ public:
 	}
 
 #if defined(CONFIG_MODULES_KTY_CONTROL)
-	bool motorGroupReady(hrt_abstime edge) const override { return _complete > edge; }
+	hrt_abstime completeMotorSample() const override { return _complete; }
 #endif
 
 	float value(OutputFunction func) override { return _data.control[(int)func - (int)OutputFunction::Motor1]; }
@@ -92,7 +96,15 @@ public:
 
 	uORB::SubscriptionCallbackWorkItem *subscriptionCallback() override { return &_topic; }
 
-	bool getLatestSampleTimestamp(hrt_abstime &t) const override { t = _data.timestamp_sample; return t != 0; }
+	bool getLatestSampleTimestamp(hrt_abstime &t) const override
+	{
+#if defined(CONFIG_MODULES_KTY_CONTROL)
+		t = _source;
+#else
+		t = _data.timestamp_sample;
+#endif
+		return t != 0;
+	}
 
 	static inline void updateValues(uint32_t reversible, float thrust_factor, float *values, int num_values)
 	{
@@ -142,6 +154,6 @@ private:
 	actuator_motors_s _data{};
 	const float &_thrust_factor;
 #if defined(CONFIG_MODULES_KTY_CONTROL)
-	hrt_abstime _complete{};
+	hrt_abstime _complete{}, _source{};
 #endif
 };

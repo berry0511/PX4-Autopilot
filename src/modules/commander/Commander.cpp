@@ -41,6 +41,7 @@
 #include "Commander.hpp"
 #if defined(CONFIG_MODULES_KTY_CONTROL)
 #include <lib/kty/MotorCurve.hpp>
+#include <lib/kty/MotorDeadline.hpp>
 #include <lib/kty/FlightEvidence.hpp>
 #endif
 
@@ -2202,6 +2203,19 @@ void Commander::run()
 			_actuator_armed.authorization_timestamp = hrt_absolute_time();
 		}
 
+		// Publish the edge to all mixers and consume an earlier output
+		// expiry as one transaction. A recovered producer cannot clear it.
+		const auto expired_arm = kty::MotorDeadline::synchronize(_actuator_armed);
+
+		if (expired_arm && !_kty_stop_arm) {
+			_kty_stop_arm = expired_arm;
+			_actuator_armed.force_motor_stop = true;
+			_actuator_armed.authorization_timestamp = hrt_absolute_time();
+			PX4_ERR("KTY: motor command expired at output; stop latched");
+			events::send(events::ID("commander_kty_output_stop"), events::Log::Critical,
+				     "Motor command expired at output: motor stop latched until rearm");
+		}
+
 		previous_calibration = _actuator_armed.in_esc_calibration_mode;
 #endif
 		// Send parachute command upon termination
@@ -2570,7 +2584,7 @@ void Commander::checkKtyMotorSafety()
 		// across kill/release. Neither edge refreshes a silent producer.
 		const hrt_abstime progress = _kty_progress ? _kty_progress : _kty_live;
 
-		if (now > progress && now - progress > 100_ms) {
+		if (kty::MotorDeadline::expired(progress, now)) {
 			_kty_stop_arm = arm;
 			PX4_ERR("KTY: motor allocation stale; motor stop latched");
 			events::send(events::ID("commander_kty_allocation_stop"), events::Log::Critical,

@@ -459,25 +459,6 @@ bool MixingOutput::update()
 
 			if (_armed.armed || (_armed.prearmed && _functions[i]->allowPrearmControl())) {
 				outputs[i] = _functions[i]->value(_function_assignment[i]);
-#if defined(CONFIG_MODULES_KTY_CONTROL)
-				// Until a measurement made after this authorization produces an
-				// allocation, disarmed output (NaN) is required, not armed idle.
-				if (_armed.armed && !_armed.in_esc_calibration_mode
-				    && _function_assignment[i] >= OutputFunction::Motor1 && _function_assignment[i] <= OutputFunction::MotorMax) {
-					hrt_abstime sample{};
-
-					const auto edge = _armed.armed_time > _armed.authorization_timestamp ?
-							  _armed.armed_time : _armed.authorization_timestamp;
-
-					if (!_armed.armed_time || !_functions[i]->motorGroupReady(edge)
-					    || !_functions[i]->getLatestSampleTimestamp(sample)
-					    || sample <= edge
-					    || sample > hrt_absolute_time() || !PX4_ISFINITE(outputs[i])) {
-						outputs[i] = NAN;
-						has_updates = true;
-					}
-				}
-#endif
 
 			} else {
 				outputs[i] = NAN;
@@ -543,14 +524,26 @@ MixingOutput::limitAndUpdateOutputs(float outputs[MAX_ACTUATORS], bool has_updat
 	}
 
 #if defined(CONFIG_MODULES_KTY_CONTROL)
-	// Flight latch only. Native test state may outlive a disarmed interval;
-	// it must never exempt an armed vehicle from the existing stop.
-	// Termination can select non-stop failsafe values even after disarm.
-	if (_armed.force_motor_stop && (_armed.armed || _armed.termination)) {
-		for (int i = 0; i < _max_num_outputs; ++i) {
-			if (_function_assignment[i] >= OutputFunction::Motor1 && _function_assignment[i] <= OutputFunction::MotorMax) {
-				_current_output_value[i] = _disarmed_value[i];
-			}
+	// All motor channels in this mixer share one FunctionMotors provider.
+	// Make one group decision after native output selection so neither
+	// ramping nor a termination failsafe can undo a flight stop.
+	bool checked = false;
+	bool stop = false;
+
+	for (int i = 0; i < _max_num_outputs; ++i) {
+		if (_function_assignment[i] < OutputFunction::Motor1 || _function_assignment[i] > OutputFunction::MotorMax) {
+			continue;
+		}
+
+		if (!checked && _functions[i]) {
+			hrt_abstime sample{};
+			_functions[i]->getLatestSampleTimestamp(sample);
+			stop = kty::MotorDeadline::stop(_armed, _functions[i]->completeMotorSample(), sample, hrt_absolute_time());
+			checked = true;
+		}
+
+		if (stop || (!_functions[i] && (_armed.armed || _armed.termination))) {
+			_current_output_value[i] = _disarmed_value[i];
 		}
 	}
 #endif
