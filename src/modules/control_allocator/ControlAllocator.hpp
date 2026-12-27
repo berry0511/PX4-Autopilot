@@ -71,9 +71,6 @@
 #include <uORB/Subscription.hpp>
 #include <uORB/SubscriptionCallback.hpp>
 #include <uORB/topics/actuator_motors.h>
-#if defined(CONFIG_MODULES_KTY_CONTROL)
-#include <uORB/topics/kty_allocation_geometry.h>
-#endif
 #include <uORB/topics/actuator_servos.h>
 #include <uORB/topics/actuator_servos_trim.h>
 #include <uORB/topics/control_allocator_status.h>
@@ -206,9 +203,6 @@ private:
 	// Outputs
 	uORB::PublicationMulti<control_allocator_status_s> _control_allocator_status_pub[2] {ORB_ID(control_allocator_status), ORB_ID(control_allocator_status)};
 
-#if defined(CONFIG_MODULES_KTY_CONTROL)
-	uORB::Publication<kty_allocation_geometry_s> _kty_geometry_pub{ORB_ID(kty_allocation_geometry)};
-#endif
 	uORB::Publication<actuator_motors_s>	_actuator_motors_pub{ORB_ID(actuator_motors)};
 	uORB::Publication<actuator_servos_s>	_actuator_servos_pub{ORB_ID(actuator_servos)};
 	uORB::Publication<actuator_servos_trim_s>	_actuator_servos_trim_pub{ORB_ID(actuator_servos_trim)};

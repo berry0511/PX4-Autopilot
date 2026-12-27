@@ -378,36 +378,6 @@ ControlAllocator::Run()
 	vehicle_torque_setpoint_s vehicle_torque_setpoint;
 	vehicle_thrust_setpoint_s vehicle_thrust_setpoint;
 
-#if defined(CONFIG_MODULES_KTY_CONTROL)
-	// KTY publishes thrust first, then torque as the commit. A later thrust
-	// may already be visible. Never combine two samples or advance the
-	// actuator receipt on a timer wake. A zero-stamped clear is not progress.
-	if (_vehicle_torque_setpoint_sub.update(&vehicle_torque_setpoint)
-	    && _vehicle_thrust_setpoint_sub.copy(&vehicle_thrust_setpoint)
-	    && vehicle_torque_setpoint.timestamp == vehicle_thrust_setpoint.timestamp
-	    && vehicle_torque_setpoint.timestamp_sample == vehicle_thrust_setpoint.timestamp_sample
-	    && vehicle_torque_setpoint.timestamp_sample <= vehicle_torque_setpoint.timestamp
-	    && vehicle_torque_setpoint.timestamp <= hrt_absolute_time()) {
-		const matrix::Vector3f torque{vehicle_torque_setpoint.xyz};
-		const matrix::Vector3f thrust{vehicle_thrust_setpoint.xyz};
-		const hrt_abstime sample = vehicle_torque_setpoint.timestamp_sample;
-
-		bool clear = !sample;
-
-		for (int axis = 0; clear && axis < 3; ++axis) {
-			clear = fabsf(torque(axis)) <= 0.f && fabsf(thrust(axis)) <= 0.f;
-		}
-
-		if (torque.isAllFinite() && thrust.isAllFinite() && (sample > _timestamp_sample || clear)) {
-			_torque_sp = torque;
-			_thrust_sp = thrust;
-			_timestamp_sample = sample;
-			_actuator_effectiveness->stopMotorsBasedOnThrustSetpoint(_thrust_sp);
-			do_update = true;
-		}
-	}
-
-#else
 	// Run allocator on torque changes
 	if (_vehicle_torque_setpoint_sub.update(&vehicle_torque_setpoint)) {
 		_torque_sp = matrix::Vector3f(vehicle_torque_setpoint.xyz);
@@ -430,7 +400,6 @@ ControlAllocator::Run()
 		_actuator_effectiveness->stopMotorsBasedOnThrustSetpoint(_thrust_sp);
 		_thrust_sp.nanToZero();
 	}
-#endif
 
 	if (do_update) {
 		_last_run = now;
@@ -490,14 +459,7 @@ ControlAllocator::Run()
 	}
 
 	// Publish actuator setpoint and allocator status
-#if defined(CONFIG_MODULES_KTY_CONTROL)
-	if (do_update) {
-		publish_actuator_controls();
-	}
-
-#else
 	publish_actuator_controls();
-#endif
 
 	// Publish status at limited rate, as it's somewhat expensive and we use it for slower dynamics
 	// (i.e. anti-integrator windup)
@@ -641,25 +603,6 @@ ControlAllocator::update_effectiveness_matrix_if_needed(EffectivenessUpdateReaso
 			_control_allocation[i]->setEffectivenessMatrix(config.effectiveness_matrices[i], config.trim[i],
 					config.linearization_point[i], total_num_actuators, reason == EffectivenessUpdateReason::CONFIGURATION_UPDATE);
 		}
-
-#if defined(CONFIG_MODULES_KTY_CONTROL)
-		// The parameter notification does not identify when this matrix
-		// actually took effect. Publish only at the allocator commit point.
-		kty_allocation_geometry_s geometry{};
-		geometry.timestamp = hrt_absolute_time();
-		geometry.valid = _effectiveness_source_id == EffectivenessSource::MULTIROTOR
-				 && _num_control_allocation == 1 && _num_actuators[0] == 4
-				 && config.num_actuators_matrix[0] == 4 && !_param_r_rev.get()
-				 && !_handled_motor_failure_bitmask;
-
-		for (int axis = 0; axis < NUM_AXES; ++axis) {
-			for (int motor = 0; motor < 4; ++motor) {
-				geometry.effectiveness[4 * axis + motor] = config.effectiveness_matrices[0](axis, motor);
-			}
-		}
-
-		_kty_geometry_pub.publish(geometry);
-#endif
 
 		trims.timestamp = hrt_absolute_time();
 		_actuator_servos_trim_pub.publish(trims);

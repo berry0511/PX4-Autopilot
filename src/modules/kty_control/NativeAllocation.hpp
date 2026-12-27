@@ -5,7 +5,9 @@
 #include <float.h>
 #include <lib/ringbuffer/TimestampedRingBuffer.hpp>
 #include <ControlAllocationPseudoInverse.hpp>
-#include <uORB/topics/kty_allocation_geometry.h>
+#include <lib/kty/MotorCurve.hpp>
+#include <uORB/KtyAllocationIO.hpp>
+#include <uORB/topics/kty_allocation_receipt.h>
 #include <uORB/Publication.hpp>
 #include <uORB/Subscription.hpp>
 #include <uORB/topics/actuator_motors.h>
@@ -118,99 +120,165 @@ public:
 
 	bool readyAt(uint64_t observation)
 	{
-		return trimReady() && observation > _geometry_stamp && !_geometry.updated();
+		return trimReady() && observation > _geometry_stamp;
 	}
 
-	static int32_t mixingMode()
+	// Run even on timer-only wakes (inactive/kill). Losing a snapshot
+	// loses evidence, not the previous geometry or a live command.
+	bool refreshGeometry()
 	{
-		int32_t mode{}, method{};
-		// Multirotor AUTO selects sequential desaturation. Plain
-		// pseudo-inverse clips directly regardless of MC_AIRMODE.
-		if (param_get(param_find("CA_METHOD"), &method) != PX4_OK) { return unknown_mode; }
-		if (method == 0) { return -1; }
-
-		const bool sequential = method == 1 || method == 2;
-		return sequential && param_get(param_find("MC_AIRMODE"), &mode) == PX4_OK
-			   && mode >= 0 && mode <= 2 ? mode : unknown_mode;
+		collect();
+		return _valid;
 	}
 
-	bool refreshGeometry(uint64_t notice = 0)
-	{
-		if (notice || _requested_mode == unknown_mode) {
-			const int32_t requested = mixingMode();
+private:
+	using IO = uORB::KtyAllocationIO;
 
-			if (requested != _requested_mode) {
-				_requested_mode = requested;
-				_mode_notice = notice;
-				_airmode = unknown_mode;
+	// Correlate the actual input cursors, not just two matching timestamps.
+	template<class T>
+	struct Request : uORB::Publication<T> {
+		using uORB::Publication<T>::Publication;
+		unsigned generation{};
+
+		bool send(const T &msg)
+		{
+			if (!this->advertised()) { this->advertise(); }
+
+			const auto node = this->_handle;
+			const bool known = node && node != uORB::Manager::get_instance();
+			const unsigned before = known ? uORB::Manager::updates_available(node, 0) : 0;
+			const bool ok = this->publish(msg);
+			const unsigned after = ok && known ? uORB::Manager::updates_available(node, 0) : 0;
+			generation = after - before == 1u ? after : 0;
+			return ok;
+		}
+	};
+
+	void beginRequest(uint64_t stamp, uint64_t sample, uint64_t observer)
+	{
+		_pending = 0;
+		IO io{};
+
+		if (!IO::readAfter(0, 0, io) || !io.active) { return; }
+
+		_owner = io.instance;
+		_cycle = io.cycle;
+		_missed = KtyAllocationSnapshot::missedWrites();
+		_before = KtyAllocationSnapshot::readAfter(0, _snapshot) ? _snapshot.sequence : 0;
+		_pending = stamp;
+		_sample = sample;
+		_observer = observer;
+	}
+
+	void collect()
+	{
+		if (!_pending) { return; }
+
+		IO io{};
+
+		if (!IO::readAfter(0, 0, io) || !io.active || io.instance != _owner || io.cycle != _cycle + 1
+		    || !io.torque_read || !io.thrust_read || !io.thrust_advanced || !io.output_attempted
+		    || !io.generation_known || !io.api_success || !_torque.generation || !_thrust.generation
+		    || io.torque.generation != _torque.generation || io.thrust_input.generation != _thrust.generation
+		    || io.torque.timestamp != _pending || io.thrust_input.timestamp != _pending
+		    || io.torque.sample != _sample || io.thrust_input.sample != _sample || io.output.sample != _sample
+		    || _sample > _pending || io.output.timestamp < _pending || io.output.timestamp > hrt_absolute_time()) {
+			return;
+		}
+
+		// A successful native torque update necessarily calls allocate().
+		// Exactly one record in this bracket, with no missed writer, identifies
+		// that calculation even though library and module IDs are unrelated.
+		actuator_motors_s motors{};
+
+		if (!_motors.copy(&motors) || _motors.get_last_generation() != io.output.generation
+		    || motors.timestamp != io.output.timestamp || motors.timestamp_sample != _sample
+		    || !KtyAllocationSnapshot::readAfter(_before, _snapshot) || _snapshot.sequence != _before + 1
+		    || KtyAllocationSnapshot::missedWrites() != _missed) {
+			return;
+		}
+
+		const auto stamp = _pending;
+		_pending = 0;
+		const auto &g = _snapshot;
+
+		if (!_sample) {
+			for (float x : g.control) {
+				if (!(fabsf(x) <= 0.f)) { return; }
 			}
 		}
 
-		const unsigned previous = _geometry.get_last_generation();
-		kty_allocation_geometry_s g{};
+		// PX4 fills all unused motor slots with NaN. Matrix columns
+		// alone can include servos; finite outputs alone can omit a stop.
+		if (!validMotorGroup(motors, g.count)) { return; }
 
-		if (!_geometry.update(&g)) { return _valid; }
+		for (int i = g.count; i < actuator_motors_s::NUM_CONTROLS; ++i) {
+			if (!std::isnan(motors.control[i])) { return; }
+		}
 
 		_seen_geometry = true;
 
-		if (!g.timestamp || g.timestamp <= _geometry_stamp || g.timestamp > hrt_absolute_time()) {
+		if (!_valid || _library != g.instance || _revision != g.revision || _module != io.instance) {
 			_valid = false;
-			return false;
+			_window.reset();
+			_applied = {};
+			_applied.missing = true;
+			_completed = {};
+			_new_geometry = true;
+			_geometry_stamp = motors.timestamp;
+			_library = g.instance;
+			_revision = g.revision;
+			_module = io.instance;
+			_valid = install(g);
+			updateTrim();
 		}
 
-		// A withdrawal also retires every older snapshot.
-		_geometry_stamp = g.timestamp;
+		if (!_valid) { return; }
 
-		if (!g.valid) {
-			_valid = false;
-			return false;
-		}
+		_airmode = g.sequential ? g.airmode : -1;
+		confirmedMotorCount().store(g.count);
+		_completed = motors;
+		kty_allocation_receipt_s proof{};
+		proof.timestamp = motors.timestamp;
+		proof.timestamp_sample = _sample;
+		proof.request = stamp;
+		proof.observer_sample = _observer;
+		proof.motor_generation = io.output.generation;
+		proof.motor_count = static_cast<uint8_t>(g.count);
+		_receipt.publish(proof);
+	}
 
-		// A skipped publication can hide A -> B -> A. Even if the final
-		// values match, queued feedback cannot be attributed to A.
-		bool changed = !_valid || _geometry.get_last_generation() != previous + 1u;
+	bool install(const KtyAllocationSnapshot &g)
+	{
+		// Adopt the actual mix and scale, including normalization retained
+		// across matrix updates. Never solve an independent pseudo-inverse.
+		_num_actuators = g.count;
+		_matrix.setZero();
+		_mix.setZero();
 
-		for (int axis = 0; axis < NUM_AXES; ++axis) {
-			for (int motor = 0; motor < geometry_columns; ++motor) {
-				const float value = g.effectiveness[geometry_columns * axis + motor];
+		for (int i = 0; i < g.count; ++i) {
+			if (!(fabsf(g.minimum[i]) <= 0.f && fabsf(g.maximum[i] - 1.f) <= 0.f
+			      && fabsf(g.actuator_trim[i]) <= 0.f)) { return false; }
 
-				if (!std::isfinite(value)) {
-					_valid = false;
-					return false;
-				}
+			_actuator_min(i) = g.minimum[i];
+			_actuator_max(i) = g.maximum[i];
+			_actuator_trim(i) = g.actuator_trim[i];
 
-				changed |= fabsf(value - _matrix(axis, motor)) > 0.f;
-				_matrix(axis, motor) = value;
+			for (int j = 0; j < NUM_AXES; ++j) {
+				const float value = g.effectiveness[j * NUM_ACTUATORS + i];
+				const float mix = g.mix[i * NUM_AXES + j];
+
+				if (!std::isfinite(value) || !std::isfinite(mix) || !std::isfinite(g.scale[j])
+				    || !(fabsf(g.control_trim[j]) <= 0.f)) { return false; }
+
+				_matrix(j, i) = value;
+				_mix(i, j) = mix;
+				_control_allocation_scale(j) = g.scale[j];
 			}
 		}
 
-		// A new parameter value is not a receipt for a queued matrix.
-		// Until epochs agree, budget for both mixing orders, with no
-		// rise or temporary yaw allowance. This never revokes readiness.
-		const int32_t current = mixingMode();
-		_airmode = current == _requested_mode && g.timestamp > _mode_notice ? current : unknown_mode;
-
-		if (!changed) { return true; }
-
-		_window.reset();
-		_applied = {};
-		// No command can be attributed to the new geometry yet. Keep
-		// unknown drive distinct from clear()'s deliberate stopped state.
-		_applied.missing = true;
-		_new_geometry = true;
-		_valid = false;
-
-		// This snapshot already includes PX4 weak-row removal. Check
-		// actual control authority below, not a second coefficient cutoff.
+		_effectiveness = _matrix;
 		const int axes[]{ROLL, PITCH, YAW, THRUST_Z};
-
-		ActuatorVector max{};
-		max.setAll(1.f);
-		setActuatorMax(max);
-		setActuatorMin({});
-		setNormalizeRPY(true);
-		setEffectivenessMatrix(_matrix, {}, {}, geometry_columns, true);
-		updatePseudoInverse();
 		// Preserve the existing projection check pending the separate
 		// allocation-feedback contract review.
 		for (int axis : axes) {
@@ -223,11 +291,10 @@ public:
 			}
 		}
 
-		_valid = configureDynamics(true);
-		updateTrim();
-		return _valid;
+		return configureDynamics(true);
 	}
 
+public:
 	using Mix = matrix::Matrix<float, NUM_ACTUATORS, NUM_AXES>;
 
 	// Evaluate the actual normalized allocation path at zero requested
@@ -465,7 +532,11 @@ public:
 		if (!matrix::Vector3f(torque.xyz).isAllFinite() || !std::isfinite(thrust.xyz[2])) { return false; }
 
 		// The torque publication schedules the allocator.
-		if (!_thrust.publish(thrust) || !_torque.publish(torque)) { return false; }
+		beginRequest(now, sample, 0);
+		if (!_thrust.send(thrust) || !_torque.send(torque)) {
+			_pending = 0;
+			return false;
+		}
 
 		const uint64_t previous = _window.sent.empty() ? 0 : _window.sent[_window.sent.get_newest_index()].tick;
 		_window.sent.push({sample, trace.scale, trace.response, trace.allocation_time, now, previous, trace.environment});
@@ -474,13 +545,16 @@ public:
 
 	// No IMU sample, no entry in the flight feedback window. The allocator
 	// wakes on torque, so zero the collective first, as for live commands.
-	bool publishZero(uint64_t now)
+	bool publishZero(uint64_t now, uint64_t observer = 0)
 	{
 		vehicle_thrust_setpoint_s thrust{};
 		vehicle_torque_setpoint_s torque{};
 		thrust.timestamp = torque.timestamp = now;
-		const bool thrust_ok = _thrust.publish(thrust);
-		return _torque.publish(torque) && thrust_ok;
+		beginRequest(now, 0, observer);
+		const bool thrust_ok = _thrust.send(thrust);
+		const bool ok = _torque.send(torque) && thrust_ok;
+		if (!ok) { _pending = 0; }
+		return ok;
 	}
 
 	void clear(uint64_t now)
@@ -516,21 +590,8 @@ public:
 		_new_geometry = false;
 		sample.learning = nullptr;
 
-		actuator_motors_s motors{};
-
-		const bool received = !_window.sent.empty() && _motors.copy(&motors);
-
-		// Check after copying, including when no new motor result exists.
-		// Neither the cached drive nor a delayed fit belongs to a known
-		// geometry in this interval. refreshGeometry() consumes the update.
-		if (_geometry.updated()) {
-			_window.reset();
-			_applied = {};
-			_applied.missing = true;
-			sample.applied = _applied;
-			sample.geometry_changed = true;
-			return;
-		}
+		const auto &motors = _completed;
+		const bool received = !_window.sent.empty() && motors.timestamp_sample && motors.timestamp <= now;
 
 		if (received && _window.accept(motors.timestamp_sample, now)) {
 			ActuatorVector values{};
@@ -598,11 +659,6 @@ public:
 
 private:
 	uint64_t _first_read{}, _curve_transition_end{};
-	// The current message has no applied-count field. Never infer one
-	// from a pending parameter or from which motor values happen to be finite.
-	static constexpr int geometry_columns = sizeof(kty_allocation_geometry_s::effectiveness) / sizeof(float) / NUM_AXES;
-	static_assert(geometry_columns > 0 && geometry_columns <= actuator_motors_s::NUM_CONTROLS, "geometry size");
-
 	void updateTrim()
 	{
 		float hover{};
@@ -683,18 +739,19 @@ private:
 	unsigned _received{}, _late{}, _invalid{};
 	static constexpr double rp = 1.4142135623730951 / 90.;
 	static constexpr double yaw = .5 / 90.;
-	uORB::Subscription _geometry{ORB_ID(kty_allocation_geometry)};
-	uint64_t _geometry_stamp{};
-	static constexpr int32_t unknown_mode = -2;
-	uint64_t _mode_notice{};
-	int32_t _requested_mode{unknown_mode};
-	int32_t _airmode{unknown_mode};
+	KtyAllocationSnapshot _snapshot{};
+	uint64_t _owner{}, _cycle{}, _before{}, _pending{}, _sample{}, _observer{};
+	uint32_t _missed{};
+	uint64_t _geometry_stamp{}, _library{}, _revision{}, _module{};
+	int32_t _airmode{-2};
+	actuator_motors_s _completed{};
+	uORB::Publication<kty_allocation_receipt_s> _receipt{ORB_ID(kty_allocation_receipt)};
 	bool _valid{}, _new_geometry{}, _trim_ok{}, _seen_geometry{};
 	matrix::Matrix<float, NUM_AXES, NUM_ACTUATORS> _matrix{};
 	QuadRateLoop::Applied _applied{};
 	FeedbackWindow _window{};
-	uORB::Publication<vehicle_torque_setpoint_s> _torque{ORB_ID(vehicle_torque_setpoint)};
-	uORB::Publication<vehicle_thrust_setpoint_s> _thrust{ORB_ID(vehicle_thrust_setpoint)};
+	Request<vehicle_torque_setpoint_s> _torque{ORB_ID(vehicle_torque_setpoint)};
+	Request<vehicle_thrust_setpoint_s> _thrust{ORB_ID(vehicle_thrust_setpoint)};
 	uORB::Subscription _motors{ORB_ID(actuator_motors)};
 };
 }

@@ -346,7 +346,8 @@ private:
 			return;
 		}
 
-		if (_native.publishZero(now)) {
+		const auto observer = _configured && _native.readyAt(_ready_sample) ? _ready_sample : 0;
+		if (_native.publishZero(now, observer)) {
 			_zeros.fetch_add(1);
 
 			// A timed zero pair keeps the allocator alive even before the
@@ -355,7 +356,7 @@ private:
 			if (!a.armed && !a.kill && !_arm_time) {
 				kty_flight_state_s state{};
 				state.timestamp = now;
-				state.observer_sample = _configured && _native.readyAt(_ready_sample) ? _ready_sample : 0;
+				state.observer_sample = observer;
 				if (_flight_state.publish(state)) {
 					_standby_stamp = state.observer_sample;
 					_withdraw_pending = false;
@@ -475,7 +476,7 @@ private:
 		if (_trace.allocation_time != _clock.tick()) {
 			// Only an actual observer-only tick before the first demand
 			// may renew standby evidence. Never echo a flight sample.
-			if (!_sent && sample > _arm_time && sample <= now && _native.publishZero(now)) {
+			if (!_sent && sample > _arm_time && sample <= now && _native.publishZero(now, sample)) {
 				kty_flight_state_s state{};
 				state.timestamp = now;
 				state.observer_sample = sample;
@@ -673,7 +674,7 @@ private:
 		}
 
 		// Layout changes follow the native allocator, not parameter delivery.
-		_configured = _native.refreshGeometry(update.timestamp) && _land_max > 0.f;
+		_configured = _native.refreshGeometry() && _land_max > 0.f;
 
 		if (!_configured || !_native.readyAt(_ready_sample)) { _ready_sample = 0; }
 

@@ -1,7 +1,7 @@
 #pragma once
 
 #if defined(CONFIG_MODULES_KTY_CONTROL)
-#include <uORB/topics/kty_allocation_geometry.h>
+#include <px4_platform_common/atomic.h>
 #endif
 
 namespace kty
@@ -24,14 +24,18 @@ inline bool validMotorGroup(const Motors &motors, int count)
 }
 
 #if defined(CONFIG_MODULES_KTY_CONTROL)
+// Single controller writer, output providers read only. Do not let an
+// uncommitted CA_ROTOR_COUNT change authorize a partial first frame.
+inline px4::atomic<int> &confirmedMotorCount()
+{
+	static px4::atomic<int> count{0};
+	return count;
+}
+
 template<typename Motors>
 inline bool validMotorGroup(const Motors &motors)
 {
-	// Only one 6 x 4 applied geometry is currently supported. Never
-	// substitute pending CA_ROTOR_COUNT writes for an applied layout.
-	// Variable layouts need a count correlated with the motor sample.
-	constexpr int count = sizeof(kty_allocation_geometry_s::effectiveness) / sizeof(float) / 6;
-	return validMotorGroup(motors, count);
+	return validMotorGroup(motors, confirmedMotorCount().load());
 }
 #endif
 }

@@ -2454,30 +2454,34 @@ bool Commander::ktyAttitudeReady(vehicle_attitude_s &attitude)
 	       && fabsf(matrix::Quatf{attitude.q}.norm() - 1.f) <= 1.e-5f;
 }
 
-// Match the configured group used by the motor output provider.
-// A missing motor or an invalid output cannot refresh the whole group.
-static bool validKtyMotors(const actuator_motors_s &motors)
+// This KTY receipt retains the original timestamps. A timer-only
+// publication of actuator_motors never creates or refreshes it.
+static bool validKtyAllocation(const kty_allocation_receipt_s &proof, hrt_abstime now)
 {
-	return kty::validMotorGroup(motors);
+	return proof.motor_generation && proof.motor_count && proof.motor_count <= actuator_motors_s::NUM_CONTROLS
+	       && proof.request && proof.timestamp_sample <= proof.request
+	       && proof.request <= proof.timestamp && proof.timestamp <= now;
 }
 
 bool Commander::ktyControlReady()
 {
 	kty_flight_state_s state{};
+	kty_allocation_receipt_s proof{};
 	actuator_motors_s motors{};
 
-	if (!_kty_flight_state_sub.copy(&state) || !_kty_motors_sub.copy(&motors)) { return false; }
+	if (!_kty_flight_state_sub.copy(&state) || !_kty_allocation_sub.copy(&proof)
+	    || !_kty_motors_sub.copy(&motors)) { return false; }
 
 	const hrt_abstime now = hrt_absolute_time();
 	const hrt_abstime edge = _actuator_armed.authorization_timestamp;
 
-	// The disarmed zero pair has no flight sample. A recent independent
-	// observer receipt and completion by the allocator are both needed.
-	// Here only a new allocation publishes. A timer republish cannot serve
-	// as this receipt if the allocator is replaced by stock PX4.
+	// Check both the observer behind the proven inactive request and
+	// the latest state (which may explicitly withdraw its readiness).
 	return !state.timestamp_sample && kty::currentControlState(state.observer_sample, state.timestamp, edge, now)
-	       && validKtyMotors(motors) && !motors.timestamp_sample
-	       && kty::currentControlState(motors.timestamp, motors.timestamp, edge, now);
+	       && validKtyAllocation(proof, now) && !proof.timestamp_sample
+	       && kty::currentControlState(proof.observer_sample, proof.request, edge, now)
+	       && !motors.timestamp_sample && motors.timestamp >= proof.timestamp && motors.timestamp <= now
+	       && kty::validMotorGroup(motors, proof.motor_count);
 }
 
 void Commander::checkKtyMotorSafety()
@@ -2511,8 +2515,8 @@ void Commander::checkKtyMotorSafety()
 		}
 	}
 
-	// Separate producer liveness from flight progress. The allocator only
-	// publishes on a matched pair. A zero pair can prove a live callback
+	// Separate producer liveness from flight progress. A verified
+	// inactive request can prove a live callback
 	// during kill, but can never extend a flight command's deadline.
 	if (!arm || _kty_stop_arm || _actuator_armed.lockdown || _actuator_armed.termination
 	    || _actuator_armed.in_esc_calibration_mode) {
@@ -2527,8 +2531,8 @@ void Commander::checkKtyMotorSafety()
 		kty_flight_state_s state{};
 		const bool waiting = _kty_progress <= edge || _actuator_armed.kill;
 		const bool receipt = waiting && _kty_flight_state_sub.copy(&state);
-		actuator_motors_s motors{};
-		const bool available = _kty_motors_sub.copy(&motors);
+		kty_allocation_receipt_s proof{};
+		const bool available = _kty_allocation_sub.copy(&proof);
 		const hrt_abstime now = hrt_absolute_time();
 
 		if (waiting) {
@@ -2540,21 +2544,22 @@ void Commander::checkKtyMotorSafety()
 			}
 		}
 
-		if (available && validKtyMotors(motors) && motors.timestamp <= now) {
-			if (!_actuator_armed.kill && motors.timestamp_sample > edge) {
-				_kty_progress = math::max(_kty_progress, motors.timestamp_sample);
+		if (available && validKtyAllocation(proof, now)) {
+			if (!_actuator_armed.kill && proof.timestamp_sample > edge) {
+				_kty_progress = math::max(_kty_progress, proof.timestamp_sample);
 			}
 
-			if (motors.timestamp_sample > arm) {
-				_kty_live = math::max(_kty_live, motors.timestamp_sample);
+			if (proof.timestamp_sample > arm) {
+				_kty_live = math::max(_kty_live, proof.timestamp_sample);
 
-			} else if (!motors.timestamp_sample && motors.timestamp > arm) {
+			} else if (!proof.timestamp_sample && proof.request > arm) {
 				if (_actuator_armed.kill) {
-					_kty_live = math::max(_kty_live, motors.timestamp);
+					_kty_live = math::max(_kty_live, proof.request);
 
-				} else if (receipt && state.observer_sample > edge && state.observer_sample <= state.timestamp
-					   && state.timestamp <= now) {
-					_kty_live = math::max(_kty_live, math::min(state.observer_sample, motors.timestamp));
+				} else if (receipt && proof.request > edge && proof.observer_sample > edge
+					   && proof.observer_sample <= proof.request && state.observer_sample > edge
+					   && state.observer_sample <= state.timestamp && state.timestamp <= now) {
+					_kty_live = math::max(_kty_live, math::min(state.observer_sample, proof.observer_sample));
 				}
 			}
 		}
