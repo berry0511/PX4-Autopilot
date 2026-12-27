@@ -1113,15 +1113,23 @@ private:
 		_setpoints.update(&_triplet);
 		const auto &sp = _triplet.current;
 
-		// Do not let a cached target start the motors on a later arm.
-		// This path also serves re-entry from captured landing idle.
-		if (ground_ramp && (!_arm_time || !v.nav_state_timestamp || sp.timestamp < _arm_time
-		    || sp.timestamp < v.nav_state_timestamp || _navigator_status.timestamp < v.nav_state_timestamp)) {
+		// Navigator::reset_triplets publishes a new envelope on entry
+		// to RTL. A cached LAND and the previous RTL status can otherwise
+		// resume descent before Navigator sees the mode change. Loiter
+		// can retain an older triplet; the status still belongs to this entry.
+		if (!v.nav_state_timestamp || _navigator_status.timestamp < v.nav_state_timestamp
+		    || (v.nav_state != Status::NAVIGATION_STATE_AUTO_LOITER && _triplet.timestamp < v.nav_state_timestamp)) {
 			return false;
 		}
 
-		return _navigator_status.nav_state == v.nav_state && _navigator_status.timestamp
-		       && _navigator_status.timestamp <= now && _navigator_status.failure == navigator_status_s::FAILURE_NONE
+		// A retained target is not permission to start a ground ramp
+		// or to resume from captured landing idle.
+		if (ground_ramp && (!_arm_time || sp.timestamp < _arm_time || sp.timestamp < v.nav_state_timestamp)) {
+			return false;
+		}
+
+		return _navigator_status.nav_state == v.nav_state && _navigator_status.timestamp <= now
+		       && _navigator_status.failure == navigator_status_s::FAILURE_NONE
 		       && sp.valid && sp.timestamp && sp.timestamp <= _triplet.timestamp && _triplet.timestamp <= now;
 	}
 
