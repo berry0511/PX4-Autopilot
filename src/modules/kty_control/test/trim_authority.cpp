@@ -68,11 +68,36 @@ static void examples()
 			printf("offset %.2f hover %.2f normalized margin %.6f\n", double(offset), double(hover), double(margin));
 		}
 
+		if (offset <= .4f) {
+			for (float c : {0.f, .1f, .5f, .9f}) {
+				for (float r : {.009567f, .4f, -1.f}) {
+					for (float turn : {-.3f, 0.f, .3f}) {
+						const auto b = Native::envelope(p._mix, 4, trim, lo, hi, r, .023097f, turn, c, 50., 0);
+						assert(b.collective >= 0.f && b.collective <= c);
+						assert(b.roll_pitch >= 0.f && b.roll_pitch <= 1.f);
+						assert(b.yaw_scale >= 0.f && b.yaw_scale <= 1.f);
+
+						for (int i = 0; i < 4; ++i) {
+							const float base = -p._mix(i, 5) * b.collective + b.roll_pitch *
+									   (p._mix(i, 0) * r + p._mix(i, 1) * .023097f);
+							const float full = base + p._mix(i, 2) * b.yaw_scale * turn;
+							assert(base >= -1.e-6f && base <= 1.000001f);
+							assert(full >= -1.e-6f && full <= 1.000001f);
+						}
+					}
+				}
+			}
+		}
+
 		if (offset == 0.f) {
+			const auto full = Native::envelope(p._mix, 4, trim, lo, hi, 0.f, 0.f, -.3f, .1f, 50., 2);
+			assert(full.yaw_scale == 1.f && full.collective == .1f);
+			assert(full.published(10.) == 10.);
+
 			// Symmetric 4X at low thrust: 85% hover budget, no amplification.
-			const float s = Native::rollPitchScale(p._mix, 4, trim, lo, hi, 1.f, 0.f, .1, 40.);
+			const float s = Native::envelope(p._mix, 4, trim, lo, hi, 1.f, 0.f, 0.f, .1f, 40., 1).roll_pitch;
 			assert(fabsf(s - .34f * sqrtf(2.f)) < 1.e-5f);
-			assert(Native::rollPitchScale(p._mix, 4, trim, lo, hi, .1f, 0.f, .1, 40.) == 1.f);
+			assert(Native::envelope(p._mix, 4, trim, lo, hi, .1f, 0.f, 0.f, .1f, 40., 1).roll_pitch == 1.f);
 		}
 	}
 }
@@ -102,7 +127,7 @@ static void directions()
 	assert(Native::trimMargin(mix, 6, trim, lo, hi, .4f) == 0.f);
 
 	for (int sign : {-1, 1}) {
-		const float scale = Native::rollPitchScale(mix, 6, trim, lo, hi, sign * .5f, .2f, .3, 40.);
+		const float scale = Native::envelope(mix, 6, trim, lo, hi, sign * .5f, .2f, 0.f, .3f, 40., 1).roll_pitch;
 		assert(scale >= 0.f && scale <= 1.f);
 	}
 

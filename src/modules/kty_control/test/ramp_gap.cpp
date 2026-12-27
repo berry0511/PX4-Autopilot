@@ -143,12 +143,8 @@ static void switchSource()
 	printf("PASS %u Hz relock before feedback gap: valid ramp only, no cross-source hold\n", Time::observer_hz);
 }
 
-int main()
+static void takeoff(bool limited)
 {
-	switchSource();
-	relockRamp();
-	resumeBoundary();
-	reject();
 	Loop loop;
 	assert(loop.reset(true, true));
 	Loop::Sample sample{};
@@ -169,14 +165,32 @@ int main()
 
 		if (out.allocation_time == sample.time_us) {
 			input.command = kty::HeightControl::Command::Continue;
+
+			if (limited && i == Time::observer_hz) {
+				assert(out.throttle > 19.);
+				out.throttle = 12.;
+				loop.retainResolvedCommand(out);
+			}
+
 			if (sample.applied.missing) {
 				++gaps;
-				assert(previous > 19. && fabs(previous - out.throttle) < 1.e-6);
+				assert(previous > 11. && fabs(previous - out.throttle) < 1.e-6);
+				if (limited) { assert(fabs(previous - 12.) < 1.e-6); }
 			}
 			assert(out.throttle - previous <= 20. / Time::control_hz + 1.e-6);
 			previous = out.throttle;
 		}
 	}
-	assert(gaps == 4 && previous > 39.);
-	printf("PASS %u Hz takeoff: four missing allocations held; no zero or catch-up\n", Time::control_hz);
+	assert(gaps == 4 && previous > (limited ? 31. : 39.));
+	printf("PASS %u Hz takeoff limited=%d: four missing allocations held; no zero or catch-up\n", Time::control_hz, int(limited));
+}
+
+int main()
+{
+	switchSource();
+	relockRamp();
+	resumeBoundary();
+	reject();
+	takeoff(false);
+	takeoff(true);
 }

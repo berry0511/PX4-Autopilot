@@ -121,6 +121,14 @@ public:
 	void clear() { _blind_descent = _velocity_only = _started = _relock_xy = _takeoff_interrupted = false; _guidance = Guidance::Pilot; _landing = false; _allocation_down = NAN; }
 
 #ifdef KTY_PX4_ALLOCATION
+	// A missing reply holds the last published ramp value, not the
+	// unbounded demand. This is not a measurement or an ESO update.
+	void retainPublishedThrottle(QuadRateLoop::Command &trace, double published)
+	{
+		trace.throttle = published;
+		_loop.retainResolvedCommand(trace);
+	}
+
 	void resolveLandingIdle(QuadRateLoop::Command &trace)
 	{
 		trace.request.zero();

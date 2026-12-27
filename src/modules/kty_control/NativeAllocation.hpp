@@ -161,6 +161,11 @@ public:
 			}
 		}
 
+		// PX4 reloads the desaturation mode before rebuilding geometry.
+		// Do not spend a new rise budget on an early parameter notice.
+		int32_t mode{};
+		_airmode = param_get(param_find("MC_AIRMODE"), &mode) == PX4_OK ? mode : 0;
+
 		if (!changed) { return true; }
 
 		_window.reset();
@@ -238,21 +243,53 @@ public:
 		return margin;
 	}
 
-	// Ordinary MAX rise budget. Keep the R/P direction and leave yaw
-	// and the final desaturation to PX4. For each rotor, intersect
-	// lo <= trim + lift * c + differential * scale <= hi
-	// with 0 <= c <= budget. All lower lines must stay below all upper
-	// lines at ONE common collective. No motor command is produced here.
-	static float rollPitchScale(const Mix &mix, int count, const ActuatorVector &trim, const ActuatorVector &lo,
-				    const ActuatorVector &hi, float roll, float pitch, double collective, double hover)
-	{
-		if (count <= 0 || count > NUM_ACTUATORS) { return 0.f; }
+	// Ordinary MAX rise budget. The native sequential allocator may mix
+	// R/P before adding yaw, so BOTH intermediate and final demands must
+	// fit. Retain the common collective interval, not just its scale.
+	// lo <= trim + lift * c + differential * scale <= hi.
+	struct Envelope {
+		float roll_pitch{};
+		float yaw_scale{};
+		float collective{};
 
-		const double limit = fmax(collective, fmin(.5, .0085 * fmax(0., hover)));
+		double published(double requested) const
+		{
+			return collective < float(.01 * requested) ? 100. * double(collective) : requested;
+		}
+	};
+
+	static Envelope envelope(const Mix &mix, int count, const ActuatorVector &trim, const ActuatorVector &lo,
+				    const ActuatorVector &hi, float roll, float pitch, float turn, float collective, double hover, int32_t airmode)
+	{
+		if (count <= 0 || count > NUM_ACTUATORS) { return {}; }
+
+		const bool rise = airmode == 1 || airmode == 2;
+		const double limit = rise ? fmax(double(collective), fmin(.5, .0085 * fmax(0., hover))) : double(collective);
 		struct Interval { double low, high, slope; };
 		Interval bounds[NUM_ACTUATORS + 1];
 		bounds[0] = {0., limit, 0.};
 		int lines = 1;
+		const auto add = [&](double lift, double lower, double upper, double change) {
+			const double inverse = 1. / lift;
+			bounds[lines++] = {(lift > 0. ? lower : upper) * inverse,
+					  (lift > 0. ? upper : lower) * inverse, -change * inverse};
+		};
+
+		// All lower lines must remain below all upper lines at one
+		// collective. The origin is feasible before each axis group.
+		const auto feasible = [&](double factor) {
+			for (int i = 0; i < lines; ++i) {
+				for (int j = 0; j < lines; ++j) {
+					const double closing = bounds[i].slope - bounds[j].slope;
+					const double gap = bounds[j].high - bounds[i].low;
+
+					if (closing > 0. && closing * factor > gap) { factor = gap / closing; }
+				}
+			}
+
+			return fmax(0., factor);
+		};
+
 		double scale = 1.;
 
 		for (int i = 0; i < count; ++i) {
@@ -261,12 +298,22 @@ public:
 			const double lower = double(lo(i)) - double(trim(i));
 			const double upper = double(hi(i)) - double(trim(i));
 
-			if (!(lower <= 0. && upper >= 0.) || !std::isfinite(d) || !std::isfinite(lift)) { return 0.f; }
+			if (!(lower <= 0. && upper >= 0.) || !std::isfinite(d) || !std::isfinite(lift)) { return {}; }
+
+			// SequentialDesaturation::computeDesaturationGain skips
+			// |lift| < .2. Such a rotor cannot request a rise by itself.
+			// Do not rely on a rise for that side of its interval.
+			if (rise && fabs(lift) < double(.2f)) {
+				if (lift > 0. && d < 0.) {
+					scale = fmin(scale, (lower - lift * double(collective)) / d);
+
+				} else if (lift < 0. && d > 0.) {
+					scale = fmin(scale, (upper - lift * double(collective)) / d);
+				}
+			}
 
 			if (lift > 0. || lift < 0.) {
-				const double inverse = 1. / lift;
-				bounds[lines++] = {(lift > 0. ? lower : upper) * inverse,
-						  (lift > 0. ? upper : lower) * inverse, -d * inverse};
+				add(lift, lower, upper, d);
 
 			} else if (d > 0.) {
 				scale = fmin(scale, upper / d);
@@ -276,26 +323,58 @@ public:
 			}
 		}
 
-		for (int i = 0; i < lines; ++i) {
-			for (int j = 0; j < lines; ++j) {
-				const double closing = bounds[i].slope - bounds[j].slope;
-				const double gap = bounds[j].high - bounds[i].low;
+		scale = feasible(scale);
 
-				if (closing * scale > gap) { scale = gap / closing; }
+		// Preserve the requested collective whenever it belongs to the
+		// interval. Any upward correction is left entirely to PX4.
+		double minimum = 0., maximum = limit;
+
+		for (int i = 1; i < lines; ++i) {
+			minimum = fmax(minimum, bounds[i].low + scale * bounds[i].slope);
+			maximum = fmin(maximum, bounds[i].high + scale * bounds[i].slope);
+		}
+
+		const double reference = fmax(minimum, fmin(maximum, double(collective)));
+		const double sent = fmin(reference, double(collective));
+		double yaw_limit = 1.;
+		lines = 1;
+
+		// In full airmode PX4 mixes yaw *before* desaturating lift.
+		// Keep all of that available interval, including the original
+		// common point. Other modes add yaw after desaturating R/P.
+		for (int i = 0; i < count; ++i) {
+			const double differential = double(mix(i, ROLL)) * double(roll) + double(mix(i, PITCH)) * double(pitch);
+			const double neutral = double(trim(i)) + scale * differential;
+			const double lift = -double(mix(i, THRUST_Z));
+			const double change = double(mix(i, YAW)) * double(turn);
+			const double lower = double(lo(i)) - neutral;
+			const double upper = double(hi(i)) - neutral;
+
+			if (airmode == 2 && fabs(lift) > 0.) { add(lift, lower, upper, change); }
+
+			if (airmode != 2 || fabs(lift) < double(.2f)) {
+				const double fixed = lift * (airmode == 2 ? sent : reference);
+
+				if (change > 0.) {
+					yaw_limit = fmin(yaw_limit, (upper - fixed) / change);
+
+				} else if (change < 0.) {
+					yaw_limit = fmin(yaw_limit, (lower - fixed) / change);
+				}
 			}
 		}
 
-		return static_cast<float>(scale);
+		return {float(scale), float(feasible(yaw_limit)), float(sent)};
 	}
 
-	float boundRollPitch(const QuadRateLoop::Command &trace) const
+	Envelope boundRollPitch(const QuadRateLoop::Command &trace) const
 	{
-		return rollPitchScale(_mix, numConfiguredActuators(), _actuator_trim, _actuator_min, _actuator_max,
-				      static_cast<float>(trace.request(0) * rp), static_cast<float>(-trace.request(1) * rp),
-				      trace.throttle * .01, trace.hover);
+		return envelope(_mix, numConfiguredActuators(), _actuator_trim, _actuator_min, _actuator_max,
+				float(trace.request(0) * rp), float(-trace.request(1) * rp), float(-trace.request(2) * yaw),
+				float(trace.throttle * .01), trace.hover, _airmode);
 	}
 
-	bool publish(const QuadRateLoop::Command &trace, uint64_t now, uint64_t sample, float rp_scale)
+	bool publish(const QuadRateLoop::Command &trace, uint64_t now, uint64_t sample, const Envelope &bound)
 	{
 		vehicle_torque_setpoint_s torque{};
 		vehicle_thrust_setpoint_s thrust{};
@@ -303,10 +382,12 @@ public:
 		torque.timestamp_sample = thrust.timestamp_sample = sample;
 		// FLU -> FRD. MAX uses percentage points over the 90-point active
 		// span; PX4's normalized X roll/pitch basis is 1/sqrt(2).
-		torque.xyz[0] = static_cast<float>(trace.request(0) * rp) * rp_scale;
-		torque.xyz[1] = static_cast<float>(-trace.request(1) * rp) * rp_scale;
-		torque.xyz[2] = static_cast<float>(-trace.request(2) * yaw);
-		thrust.xyz[2] = static_cast<float>(-trace.throttle * .01);
+		torque.xyz[0] = static_cast<float>(trace.request(0) * rp) * bound.roll_pitch;
+		torque.xyz[1] = static_cast<float>(-trace.request(1) * rp) * bound.roll_pitch;
+		torque.xyz[2] = static_cast<float>(-trace.request(2) * yaw) * bound.yaw_scale;
+		thrust.xyz[2] = -bound.collective;
+
+		if (!matrix::Vector3f(torque.xyz).isAllFinite() || !std::isfinite(thrust.xyz[2])) { return false; }
 
 		// The torque publication schedules the allocator.
 		if (!_thrust.publish(thrust) || !_torque.publish(torque)) { return false; }
@@ -529,6 +610,7 @@ private:
 	static constexpr double yaw = .5 / 90.;
 	uORB::Subscription _geometry{ORB_ID(kty_allocation_geometry)};
 	uint64_t _geometry_stamp{};
+	int32_t _airmode{};
 	bool _valid{}, _new_geometry{}, _trim_ok{}, _seen_geometry{};
 	matrix::Matrix<float, NUM_AXES, NUM_ACTUATORS> _matrix{};
 	QuadRateLoop::Applied _applied{};

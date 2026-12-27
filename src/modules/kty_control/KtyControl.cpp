@@ -493,7 +493,7 @@ private:
 		const bool idle = landingIdle(candidate, v, sample);
 		// Account for the complete envelope calculation in the final
 		// observation-age check. Landing idle zeros all axes below.
-		const float rp_scale = idle ? 1.f : _native.boundRollPitch(_trace);
+		const auto bound = idle ? kty::NativeAllocation::Envelope{} : _native.boundRollPitch(_trace);
 		now = hrt_absolute_time();
 
 		if (_driving && overdue(now)) {
@@ -536,7 +536,7 @@ private:
 			// Only a continuing ground climb may miss one commit. Stop on
 			// the next miss or any loss of the original ramp context.
 			if (expired && _driving && _ramp_sequence && !_skipped_once && !_trace.flight.airborne
-			    && _sent_throttle > 0. && _trace.throttle >= _sent_throttle
+			    && _sent_throttle > 0. && bound.published(_trace.throttle) >= _sent_throttle
 			    && climbStillRequested() && !skipElapsed(hrt_absolute_time())) {
 				_modes.rejectCandidate(_sent_throttle);
 				_trace.allocation_time = 0;
@@ -556,7 +556,7 @@ private:
 			_ramp_sequence = false;
 		}
 
-		if (!_native.publish(_trace, now, sample, rp_scale)) {
+		if (!_native.publish(_trace, now, sample, bound)) {
 			recordFailure(13, false);
 			stop(now);
 			return;
@@ -579,7 +579,8 @@ private:
 		_stall_reported = false;
 		_sent = sample;
 		_sent_nav = v.nav_state;
-		_sent_throttle = _trace.throttle;
+		_sent_throttle = bound.published(_trace.throttle);
+		_modes.retainPublishedThrottle(_trace, _sent_throttle);
 		_skipped_once = false;
 		_ramp_sequence = !idle && _climb && !_trace.flight.airborne;
 		_driving = true;
