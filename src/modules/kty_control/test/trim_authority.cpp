@@ -81,9 +81,6 @@ static void examples()
 							const float base = -p._mix(i, 5) * b.collective + b.roll_pitch *
 									   (p._mix(i, 0) * r + p._mix(i, 1) * .023097f);
 							const float full = base + p._mix(i, 2) * b.yaw_scale * turn;
-							if (base < -1.e-6f || base > 1.000001f) {
-								assert(b.roll_pitch == 1.f && b.yaw_scale == 1.f && b.collective == c);
-							}
 							assert(full >= -1.e-6f && full <= 1.000001f);
 						}
 					}
@@ -91,7 +88,22 @@ static void examples()
 			}
 		}
 
+		if (offset == .25f) {
+			for (int mode : {0, 1, 2}) {
+				const float angle = mode == 2 ? M_PI_F / 4 : M_PI_F / 8;
+				const auto edge = Native::envelope(p._mix, 4, trim, lo, hi, .9f * cosf(angle), .9f * sinf(angle),
+								  -.3f, .6f, 50., mode);
+				printf("close bounds mode=%d rp=%.8f yaw=%.8f c=%.8f\n", mode, double(edge.roll_pitch),
+				       double(edge.yaw_scale), double(edge.collective));
+				assert(edge.yaw_scale > (mode == 2 ? .33f : .49f));
+			}
+		}
+
 		if (offset == 0.f) {
+			const auto clip = Native::envelope(p._mix, 4, trim, lo, hi, .1f, .1f, -.101f, .1f, 50., -1);
+			printf("clip rp=%.8f yaw=%.8f c=%.8f\n", double(clip.roll_pitch), double(clip.yaw_scale), double(clip.collective));
+			assert(clip.roll_pitch == 1.f && fabsf(clip.yaw_scale * .101f - .1f) < 1.e-6f && clip.collective == .1f);
+
 			const auto pending = Native::envelope(p._mix, 4, trim, lo, hi, .1f, .1f, -.05f, .1f, 50., -2);
 			assert(pending.roll_pitch < 1.f);
 

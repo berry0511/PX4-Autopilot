@@ -359,6 +359,11 @@ public:
 
 		scale = feasible(scale);
 
+		// At a saturated R/P vertex, nominally parallel yaw constraints
+		// can cross solely due to float mixing/normalization roundoff.
+		// Reserve a few float ulps inward, never widen actuator limits.
+		if (scale < 1. && fabsf(turn) > 0.f) { scale *= 1. - 4. * double(FLT_EPSILON); }
+
 		// Preserve the requested collective whenever it belongs to the
 		// interval. Any upward correction is left entirely to PX4.
 		double minimum = 0., maximum = limit;
@@ -406,7 +411,35 @@ public:
 			}
 		}
 
-		return {float(scale), float(feasible(yaw_limit)), float(sent)};
+		const float yaw_scale = float(feasible(yaw_limit));
+
+		// The final yaw can relieve a rotor that was limiting R/P
+		// before yaw. Only simultaneous mixers may use that relief.
+		// Refit at the published lift and yaw, not a hypothetical rise.
+		if ((airmode == -1 || airmode == 2) && scale < 1. && yaw_scale > 0.f && fabsf(turn) > 0.f) {
+			double low = scale, high = 1.;
+
+			for (int i = 0; i < count; ++i) {
+				const double fixed = double(trim(i)) - double(mix(i, THRUST_Z)) * double(float(sent))
+						     + double(mix(i, YAW)) * double(yaw_scale * turn);
+				const double d = double(mix(i, ROLL)) * double(roll) + double(mix(i, PITCH)) * double(pitch);
+				const double lower = double(lo(i)) - fixed;
+				const double upper = double(hi(i)) - fixed;
+
+				if (d > 0. || d < 0.) {
+					low = fmax(low, (d > 0. ? lower : upper) / d);
+					high = fmin(high, (d > 0. ? upper : lower) / d);
+
+				} else if (lower > 0. || upper < 0.) {
+					high = 0.;
+					break;
+				}
+			}
+
+			if (high >= low) { scale = high; }
+		}
+
+		return {float(scale), yaw_scale, float(sent)};
 	}
 
 	Envelope boundRollPitch(const QuadRateLoop::Command &trace) const
