@@ -212,8 +212,26 @@ private:
 
 		if (!_motors.copy(&motors) || _motors.get_last_generation() != io.output.generation
 		    || motors.timestamp != io.output.timestamp || motors.timestamp_sample != ticket.sample
-		    || !KtyAllocationSnapshot::readAfter(ticket.before, _snapshot) || _snapshot.sequence != ticket.before + 1
-		    || KtyAllocationSnapshot::missedWrites() != ticket.missed) {
+		    || !KtyAllocationSnapshot::readAfter(ticket.before, _snapshot)) {
+			return;
+		}
+
+		// A newer command may already have been sent between this cycle's
+		// thrust read and its calculation. If the same poll still owns B
+		// after reading A, no later cycle of this owner has started. Move
+		// only the lower bound of tickets sent during this poll forward.
+		// Never use this adjustment to qualify the current calculation.
+		IO end{};
+
+		if (IO::readAfter(0, 0, end) && end.active && end.sequence == io.sequence) {
+			for (auto &later : _pending) {
+				if (later.owner == io.instance && later.cycle == io.cycle && later.before < _snapshot.sequence) {
+					later.before = _snapshot.sequence;
+				}
+			}
+		}
+
+		if (_snapshot.sequence != ticket.before + 1 || KtyAllocationSnapshot::missedWrites() != ticket.missed) {
 			return;
 		}
 
@@ -229,6 +247,11 @@ private:
 		// PX4 fills all unused motor slots with NaN. Matrix columns
 		// alone can include servos; finite outputs alone can omit a stop.
 		if (!validMotorGroup(motors, g.count)) { return; }
+
+		// A reversible ESC setting is not a reverse-thrust MAX model.
+		for (int i = 0; i < g.count; ++i) {
+			if (motors.control[i] < 0.f) { return; }
+		}
 
 		for (int i = g.count; i < actuator_motors_s::NUM_CONTROLS; ++i) {
 			if (!std::isnan(motors.control[i])) { return; }
@@ -254,14 +277,18 @@ private:
 
 		if (!_valid) { return; }
 
-		_airmode = g.sequential ? g.airmode : -1;
+		// A reversible native lower bound does not trigger the
+		// forward-only rise budget. Require both mixing stages to fit.
+		const unsigned used = (1u << g.count) - 1u;
+		_reversible = (motors.reversible_flags & used) != 0;
+		_airmode = !g.sequential ? -1 : _reversible ? -2 : g.airmode;
 		confirmedMotorCount().store(g.count);
 		_completed = motors;
 		kty_allocation_receipt_s proof{};
 		proof.timestamp = motors.timestamp;
 		proof.timestamp_sample = ticket.sample;
 		proof.request = ticket.stamp;
-		proof.observer_sample = ticket.observer;
+		proof.observer_sample = readyAt(ticket.observer) ? ticket.observer : 0;
 		proof.allocator = g.instance;
 		proof.revision = g.revision;
 		proof.at_rest = !ticket.sample && stationarySetpoint(motors, g.count);
@@ -282,7 +309,9 @@ private:
 			if (!((fabsf(g.minimum[i]) <= 0.f || fabsf(g.minimum[i] + 1.f) <= 0.f) && fabsf(g.maximum[i] - 1.f) <= 0.f
 			      && fabsf(g.actuator_trim[i]) <= 0.f)) { return false; }
 
-			_actuator_min(i) = g.minimum[i];
+			// Keep the existing forward-only model even on reversible
+			// channels. Do not alter the native actuator range or flags.
+			_actuator_min(i) = 0.f;
 			_actuator_max(i) = g.maximum[i];
 			_actuator_trim(i) = g.actuator_trim[i];
 
@@ -533,9 +562,18 @@ public:
 
 	Envelope boundRollPitch(const QuadRateLoop::Command &trace) const
 	{
-		return envelope(_mix, numConfiguredActuators(), _actuator_trim, _actuator_min, _actuator_max,
+		auto bound = envelope(_mix, numConfiguredActuators(), _actuator_trim, _actuator_min, _actuator_max,
 				float(trace.request(0) * rp), float(-trace.request(1) * rp), float(-trace.request(2) * yaw),
 				float(trace.throttle * .01), trace.hover, _airmode);
+
+		// Reversible channels do not clip negative float roundoff to
+		// zero. Reserve a few ulps at the forward-only model boundary.
+		if (_reversible) {
+			bound.roll_pitch *= 1.f - 8.f * FLT_EPSILON;
+			bound.yaw_scale *= 1.f - 8.f * FLT_EPSILON;
+		}
+
+		return bound;
 	}
 
 	bool publish(const QuadRateLoop::Command &trace, uint64_t now, uint64_t sample, const Envelope &bound)
@@ -775,6 +813,7 @@ private:
 	bool _clear_due{};
 	uint64_t _geometry_stamp{}, _library{}, _revision{}, _module{};
 	int32_t _airmode{-2};
+	bool _reversible{};
 	actuator_motors_s _completed{};
 	uORB::Publication<kty_allocation_receipt_s> _receipt{ORB_ID(kty_allocation_receipt)};
 	bool _valid{}, _new_geometry{}, _trim_ok{}, _seen_geometry{};
