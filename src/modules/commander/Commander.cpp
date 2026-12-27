@@ -2189,7 +2189,8 @@ void Commander::run()
 		// _actuator_armed.in_esc_calibration_mode // VEHICLE_CMD_PREFLIGHT_CALIBRATION
 
 #if defined(CONFIG_MODULES_KTY_CONTROL)
-		checkKtyMotorSafety();
+		checkKtyMotorSafety(actuator_armed_prev.armed && actuator_armed_prev.kill
+				    && actuator_armed_prev.armed_time == _actuator_armed.armed_time);
 
 		// Keep the most recent edge in the same snapshot even when an output
 		// task skips a short kill/disarm interval. No queue or forced kill replay.
@@ -2499,7 +2500,7 @@ bool Commander::ktyControlReady()
 	       && kty::activeMotorLayout(proof.motor_count, proof.allocator, proof.revision);
 }
 
-void Commander::checkKtyMotorSafety()
+void Commander::checkKtyMotorSafety(bool was_killed)
 {
 	const hrt_abstime arm = _actuator_armed.armed ? _vehicle_status.armed_time : 0;
 
@@ -2569,7 +2570,10 @@ void Commander::checkKtyMotorSafety()
 				_kty_live = math::max(_kty_live, proof.timestamp_sample);
 
 			} else if (!proof.timestamp_sample && proof.request > arm) {
-				if (_actuator_armed.kill) {
+				// Actions run before this check, but the release edge has not yet
+				// been published. A zero request from this kill interval still
+				// proves liveness at its request time, never flight progress.
+				if (_actuator_armed.kill || (was_killed && proof.request > edge)) {
 					_kty_live = math::max(_kty_live, proof.request);
 
 				} else if (receipt && proof.request > edge && proof.observer_sample > edge

@@ -319,7 +319,7 @@ private:
 #if defined(CONFIG_MODULES_KTY_CONTROL)
 	bool ktyAttitudeReady(vehicle_attitude_s &attitude);
 	bool ktyControlReady();
-	void checkKtyMotorSafety();
+	void checkKtyMotorSafety(bool was_killed);
 	uORB::Publication<kty_hold_transition_s> _kty_hold_pub{ORB_ID(kty_hold_transition)};
 	hrt_abstime _kty_progress{};
 	hrt_abstime _kty_live{};
