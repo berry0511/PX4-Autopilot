@@ -31,7 +31,9 @@ struct KtyAllocationIO {
 	bool generation_known;
 
 	static constexpr unsigned capacity = 2;
-	static bool readAfter(unsigned slot, uint64_t previous, KtyAllocationIO &out);
+	// With output_only, retain the last attempt (including failure or
+	// timer republish) across an unfinished poll. Still not a queue.
+	static bool readAfter(unsigned slot, uint64_t previous, KtyAllocationIO &out, bool output_only = false);
 	static unsigned untracked();
 
 private:

@@ -12,6 +12,9 @@ struct AllocationSlot {
 	px4::atomic<int> published{};
 	KtyAllocationIO pending{};
 	KtyAllocationIO copies[2]{};
+	px4::atomic<int> output_pinned{};
+	px4::atomic<int> output_published{};
+	KtyAllocationIO outputs[2]{};
 
 	bool begin()
 	{
@@ -25,6 +28,13 @@ struct AllocationSlot {
 		++pending.sequence;
 		copies[index] = pending;
 		published.store(index);
+
+		if (pending.output_attempted && pending.active) {
+			const int output = output_pinned.load() == 1 ? 1 : 0;
+			outputs[output] = pending;
+			output_published.store(output);
+		}
+
 		writing.store(false);
 	}
 };
@@ -121,24 +131,27 @@ unsigned KtyAllocationIO::untracked()
 	return untracked_owners.load();
 }
 
-bool KtyAllocationIO::readAfter(unsigned index, uint64_t previous, KtyAllocationIO &out)
+bool KtyAllocationIO::readAfter(unsigned index, uint64_t previous, KtyAllocationIO &out, bool output_only)
 {
 	if (index >= capacity) { return false; }
 
 	auto &slot = observers[index];
-	const int current = slot.published.load();
+	auto &published = output_only ? slot.output_published : slot.published;
+	auto &pinned = output_only ? slot.output_pinned : slot.pinned;
+	const auto *copies = output_only ? slot.outputs : slot.copies;
+	const int current = published.load();
 	int empty = 0;
 
-	if (!slot.pinned.compare_exchange(&empty, current + 1)) { return false; }
+	if (!pinned.compare_exchange(&empty, current + 1)) { return false; }
 
-	const bool newer = !slot.writing.load() && slot.published.load() == current && slot.copies[current].sequence > previous;
+	const bool newer = !slot.writing.load() && published.load() == current && copies[current].sequence > previous;
 
 	if (newer) {
-		out = slot.copies[current];
+		out = copies[current];
 		out.active = out.active && slot.token.load() == out.instance * capacity + index;
 	}
 
-	slot.pinned.store(0);
+	pinned.store(0);
 	return newer;
 }
 

@@ -184,7 +184,7 @@ private:
 	{
 		IO io{};
 
-		if (!IO::readAfter(0, _consumed, io) || !io.active || !io.torque_read || !io.thrust_read
+		if (!IO::readAfter(0, _consumed, io, true) || !io.active || !io.torque_read || !io.thrust_read
 		    || !io.thrust_advanced || !io.output_attempted || !io.generation_known || !io.api_success
 		    || !io.torque.generation || !io.thrust_input.generation || io.output.timestamp > hrt_absolute_time()) {
 			return;
