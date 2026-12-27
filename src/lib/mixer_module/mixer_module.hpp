@@ -184,7 +184,12 @@ public:
 			}
 		}
 
-		const uint32_t trigger = _motor_fault && !updated ? _sent_motors & stopped : 0;
+		// A disarm can supersede the armed fault before this mixer runs.
+		// Use the retained flight latch only to deliver a selected stop;
+		// never trigger a native ground test or calibration on this edge.
+		const bool missed_fault = !_armed.armed && _armed.force_motor_stop
+					  && !_armed.in_esc_calibration_mode && !_actuator_test.inTestMode();
+		const uint32_t trigger = (_motor_fault || missed_fault) && !updated ? _sent_motors & stopped : 0;
 
 		if (updated) {
 			_sent_motors = powered;
