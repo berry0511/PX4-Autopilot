@@ -15,8 +15,10 @@ the build copies file contents into ROMFS. Both native airframes expect
 rc.mc_defaults, so it is supplied by rc.kty_defaults. Board defaults load
 before rc.kty_h743. Do not insert KTY logic in px4fmu_common.
 
-* H743-v2: make micoair_h743-v2_kty. Hardware only, configured Quad X
-  (4001), no HITL or passthrough control. Both targets invoke kty_control start.
+* H743-v2: make micoair_h743-v2_kty. Hardware only; 4001 is the
+  packaged multicopter profile, not an application startup ID check. No HITL
+  or passthrough control. DShot and PWM startup follow PX4 ordering. Application
+  startup does not prove either driver succeeded or any motor can be driven.
   The independent boot path does not execute SD-card rc.txt, config.txt,
   extras.txt or external airframe scripts. No hardware flight clearance.
 * SITL: load the Gazebo Harmonic development/runtime environment before
@@ -36,7 +38,8 @@ and that control_allocator runs but the stock multicopter controllers do not.
 A stock allocator may publish even while disarmed; verify actual ESC output.
 Use the PX4 logger_topics.txt format. Startup seeds a missing profile but never
 replaces an existing one. Merge logger_topics.txt entries by hand on a system
-with an operator profile.
+with an operator profile. In particular, older profiles may lack
+`kty_vertical_status 0 0`. Check all four KTY status/loss entries before logging.
 
 ## H743-v2 SIH (bench only; not a Gazebo client)
 

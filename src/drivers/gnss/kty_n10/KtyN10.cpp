@@ -1,3 +1,4 @@
+#include <lib/kty/N10DeviceTypes.hpp>
 #include "KtyN10.hpp"
 #include <drivers/drv_hrt.h>
 #include <drivers/drv_sensor.h>

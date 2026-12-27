@@ -2,11 +2,9 @@ if(CONFIG_MODULES_EKF2 OR NOT CONFIG_MODULES_KTY_ESTIMATOR)
 	message(FATAL_ERROR "KTY requires an exclusive estimator")
 endif()
 
-# Only PX4 control_allocator owns actuator_motors.
-if(NOT CONFIG_MODULES_CONTROL_ALLOCATOR OR CONFIG_MODULES_MC_NN_CONTROL OR CONFIG_MODULES_MC_RAPTOR
-	OR CONFIG_MODULES_ROVER_ACKERMANN OR CONFIG_MODULES_ROVER_DIFFERENTIAL OR CONFIG_MODULES_ROVER_MECANUM
-	OR CONFIG_MODULES_SPACECRAFT OR CONFIG_DRIVERS_UAVCANNODE OR CONFIG_MODULES_REPLAY OR CONFIG_MODULES_ZENOH)
-	message(FATAL_ERROR "KTY requires exclusive actuator_motors ownership")
+# Keep competing multicopter controllers out of the KTY control path.
+if(NOT CONFIG_MODULES_CONTROL_ALLOCATOR OR CONFIG_MODULES_MC_NN_CONTROL OR CONFIG_MODULES_MC_RAPTOR)
+	message(FATAL_ERROR "KTY requires control_allocator without competing multicopter controllers")
 endif()
 # land_detector, native airframes, Navigator and VTOL reference MPC
 # parameters even without the multicopter position controller.

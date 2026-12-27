@@ -1,3 +1,4 @@
+#include <lib/kty/N10DeviceTypes.hpp>
 #include <lib/kty/Timing.hpp>
 #include "AidedTilt.hpp"
 #include "MagneticInputs.hpp"

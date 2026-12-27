@@ -7,5 +7,5 @@
 static inline uint16_t mavlink_gps_dop(float dop)
 {
 	const float scaled = dop * 100.f;
-	return scaled >= .5f && scaled < 65534.5f ? static_cast<uint16_t>(scaled + .5f) : UINT16_MAX;
+	return scaled >= 0.f && scaled < UINT16_MAX ? static_cast<uint16_t>(scaled) : UINT16_MAX;
 }

@@ -35,7 +35,9 @@
 #define GPS_RAW_INT_HPP
 
 #include <uORB/topics/sensor_gps.h>
+#if defined(CONFIG_MODULES_KTY_ESTIMATOR)
 #include "gps_dop.hpp"
+#endif
 
 using namespace time_literals;
 
@@ -81,8 +83,13 @@ private:
 			msg.lat = static_cast<int32_t>(round(gps.latitude_deg * 1e7));
 			msg.lon = static_cast<int32_t>(round(gps.longitude_deg * 1e7));
 			msg.alt = static_cast<int32_t>(round(gps.altitude_msl_m * 1e3)); // convert [m] to [mm]
+#if defined(CONFIG_MODULES_KTY_ESTIMATOR)
 			msg.eph = mavlink_gps_dop(gps.hdop); // GPS HDOP horizontal dilution of position (unitless)
 			msg.epv = mavlink_gps_dop(gps.vdop); // GPS VDOP vertical dilution of position (unitless)
+#else
+			msg.eph = gps.hdop * 100; // GPS HDOP horizontal dilution of position (unitless)
+			msg.epv = gps.vdop * 100; // GPS VDOP vertical dilution of position (unitless)
+#endif
 
 			if (PX4_ISFINITE(gps.vel_m_s) && (fabsf(gps.vel_m_s) >= 0.f)) {
 				msg.vel = gps.vel_m_s * 100.f; // cm/s

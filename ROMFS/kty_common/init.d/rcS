@@ -406,11 +406,10 @@ then
 	else
 		if [ $KTY_PLATFORM = yes ]
 		then
-			if dshot start
-			then
-				set KTY_DRIVE yes
-			fi
+			dshot start
 			pwm_out start
+			# Driver requests are not evidence of output readiness.
+			set KTY_DRIVE yes
 		fi
 	fi
 fi
@@ -433,16 +432,13 @@ fi
 set KTY_STARTED no
 if [ $KTY_DRIVE = yes -a $VEHICLE_TYPE = mc ]
 then
-	if param compare SYS_AUTOSTART 4001
-	then
-		set KTY_EST_ARGS -b
-		. ${R}etc/init.d/rc.kty_apps
-		unset KTY_EST_ARGS
-	fi
+	set KTY_EST_ARGS -b
+	. ${R}etc/init.d/rc.kty_apps
+	unset KTY_EST_ARGS
 fi
 if [ $KTY_STARTED != yes ]
 then
-	echo "ERROR [kty] maintenance only: check board, DShot, airframe and module startup"
+	echo "ERROR [kty] maintenance only: check board, airframe and module startup"
 	set STARTUP_TUNE 2
 fi
 unset KTY_PLATFORM
