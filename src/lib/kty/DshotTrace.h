@@ -31,6 +31,7 @@ struct kty_dshot_lane {
 
 struct kty_dshot_timer {
 	uint64_t start_us; // immediately before the DMA start path
+	uint64_t request_us; // after enabling the DMA update request
 	uint8_t state;
 };
 
@@ -52,15 +53,19 @@ struct kty_dshot_tx {
 struct kty_bdshot_rx {
 	uint64_t tx_us;
 	uint64_t selected_us;
-	uint64_t decoded_us;
+	uint64_t capture_begin_us; // before capture DMA start
+	uint64_t capture_enabled_us; // after enabling the timer
+	uint64_t decoded_us; // end of observation, including failed attempts
 	uint32_t sequence; // per timer, not an output sequence
 	uint32_t epoch;
 	uint32_t tx_sequence;
-	uint32_t rpm_sequence; // per output; zero if no new eRPM
+	uint32_t rpm_sequence; // per output; zero if no qualified new eRPM
 	int32_t value; // unscaled native decoder units
 	uint8_t output;
 	uint8_t type; // valid only for DECODED
 	uint8_t dma_status;
+	uint16_t payload; // 12-bit native payload when decoded
+	uint8_t bits; // before decoder padding/trimming; 0 if no usable intervals
 	uint8_t result;
 	uint8_t committed;
 };

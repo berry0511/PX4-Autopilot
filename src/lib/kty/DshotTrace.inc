@@ -12,6 +12,7 @@ static struct {
 	uint64_t start_us;
 	uint32_t epoch;
 	uint32_t sequence;
+	bool awaiting;
 } volatile kty_outstanding[KTY_DSHOT_TIMERS];
 
 static uint32_t kty_next(uint32_t previous)
@@ -43,6 +44,7 @@ void kty_dshot_begin(int ready)
 
 	for (unsigned i = 0; i < MAX_IO_TIMERS; ++i) {
 		kty_tx->timer[i].start_us = 0;
+		kty_tx->timer[i].request_us = 0;
 		kty_tx->timer[i].state = ready ? KTY_DSHOT_UNUSED : KTY_DSHOT_NOT_READY;
 	}
 }
@@ -82,6 +84,7 @@ static void kty_dshot_start(uint8_t timer, bool capture)
 		kty_outstanding[timer].epoch = kty_tx->epoch;
 		kty_outstanding[timer].sequence = kty_tx->sequence;
 		kty_outstanding[timer].start_us = now;
+		kty_outstanding[timer].awaiting = true;
 	}
 }
 
@@ -97,7 +100,11 @@ static void kty_bdshot_select(uint8_t timer, uint8_t channel, uint8_t status)
 	r->committed = 0;
 	r->sequence = kty_dshot_trace.polls[timer];
 	r->epoch = kty_outstanding[timer].epoch;
-	r->tx_sequence = kty_outstanding[timer].sequence;
+	r->tx_sequence = kty_outstanding[timer].awaiting ? kty_outstanding[timer].sequence : 0;
+	kty_outstanding[timer].awaiting = false;
+	r->capture_begin_us = 0;
+	r->capture_enabled_us = 0;
+	r->bits = 0;
 	r->tx_us = kty_outstanding[timer].start_us;
 	r->selected_us = hrt_absolute_time();
 	r->output = output_channel_from_timer_channel(timer, channel);
@@ -111,6 +118,8 @@ static void kty_bdshot_select(uint8_t timer, uint8_t channel, uint8_t status)
 static void kty_bdshot_result(uint8_t timer, uint8_t result, const struct BDShotTelemetry *packet, uint64_t now)
 {
 	volatile struct kty_bdshot_rx *r = kty_rx_slot(timer);
+	if (r->committed || !r->sequence) { return; }
+
 	r->decoded_us = now;
 	r->result = result;
 
@@ -119,7 +128,14 @@ static void kty_bdshot_result(uint8_t timer, uint8_t result, const struct BDShot
 		r->value = packet->value;
 		const uint8_t out = r->output;
 
-		if (out < MAX_TIMER_IO_CHANNELS && packet->type == DSHOT_EDT_ERPM) {
+		// Native reads and counters are independent. Conservatively omit
+		// ambiguous EDT type zero, empty periods and failed DMA transfers.
+		if (out < MAX_TIMER_IO_CHANNELS && packet->type == DSHOT_EDT_ERPM
+		    && r->tx_sequence && r->epoch == kty_dshot_trace.epoch
+		    && (r->dma_status & DMA_STATUS_TCIF) && !(r->dma_status & DMA_STATUS_ERROR)
+		    && r->capture_begin_us && r->capture_begin_us <= r->capture_enabled_us
+		    && r->capture_enabled_us <= now && r->bits >= 18 && r->bits <= 24
+		    && (r->payload & 0x1ff) && (!_edt_enabled || (r->payload & 0x100))) {
 			const uint32_t seq = kty_next(kty_dshot_trace.rpm[out]);
 			kty_dshot_trace.rpm[out] = seq;
 			r->rpm_sequence = seq;

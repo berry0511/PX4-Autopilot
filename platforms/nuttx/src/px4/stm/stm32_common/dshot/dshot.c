@@ -304,6 +304,7 @@ static int32_t init_timer_channels(uint8_t timer_index)
 #if defined(CONFIG_MODULES_KTY_CONTROL) && defined(CONFIG_ARCH_CHIP_STM32H7)
 #include <lib/kty/DshotTrace.inc>
 #endif
+
 int up_dshot_init(uint32_t channel_mask, uint32_t bdshot_channel_mask, unsigned dshot_pwm_freq, bool edt_enable)
 {
 #if defined(CONFIG_MODULES_KTY_CONTROL) && defined(CONFIG_ARCH_CHIP_STM32H7)
@@ -465,6 +466,9 @@ static void dshot_start_timer_burst(uint8_t timer_index)
 
 	// Enable DMA update request
 	io_timer_update_dma_req(timer_index, true);
+#if defined(CONFIG_MODULES_KTY_CONTROL) && defined(CONFIG_ARCH_CHIP_STM32H7)
+	if (kty_tx) { kty_tx->timer[timer_index].request_us = hrt_absolute_time(); }
+#endif
 }
 
 // Kicks off DMA transmit for all configured timers simultaneously
@@ -637,10 +641,16 @@ void dma_burst_finished_callback(DMA_HANDLE handle, uint8_t status, void *arg)
 
 	// NOTE: we can't use DMA callback since GCR encoding creates a variable length pulse train. Instead
 	// we use an hrt callback to schedule the processing of the received and DMAd eRPM frames.
+#if defined(CONFIG_MODULES_KTY_CONTROL) && defined(CONFIG_ARCH_CHIP_STM32H7)
+	kty_rx_slot(timer_index)->capture_begin_us = hrt_absolute_time();
+#endif
 	stm32_dmastart(timer_configs[timer_index].dma_handle, NULL, NULL, false);
 
 	// Enable CaptureDMA on this timer's channels only
 	io_timer_set_enable(true, IOTimerChanMode_CaptureDMA, io_timer_get_group(timer_index));
+#if defined(CONFIG_MODULES_KTY_CONTROL) && defined(CONFIG_ARCH_CHIP_STM32H7)
+	kty_rx_slot(timer_index)->capture_enabled_us = hrt_absolute_time();
+#endif
 
 	perf_end(burst_perf);
 	perf_begin(capture_window_perf);
@@ -756,7 +766,12 @@ void process_capture_results(uint8_t timer_index, uint8_t channel_index)
 	hrt_abstime now = hrt_absolute_time();
 
 #if defined(CONFIG_MODULES_KTY_CONTROL) && defined(CONFIG_ARCH_CHIP_STM32H7)
-	kty_bdshot_result(timer_index, KTY_BDSHOT_DECODED, &packet, now);
+	volatile struct kty_bdshot_rx *rx = kty_rx_slot(timer_index);
+
+	if (!rx->committed && rx->output == output_channel) {
+		rx->payload = payload;
+		kty_bdshot_result(timer_index, KTY_BDSHOT_DECODED, &packet, now);
+	}
 #endif
 	switch (packet.type) {
 	case DSHOT_EDT_ERPM: {
@@ -915,6 +930,11 @@ uint32_t convert_edge_intervals_to_bitstream(uint8_t timer_index, uint8_t channe
 		high = !high;
 	}
 
+#if defined(CONFIG_MODULES_KTY_CONTROL) && defined(CONFIG_ARCH_CHIP_STM32H7)
+	volatile struct kty_bdshot_rx *observed = kty_rx_slot(timer_index);
+
+	if (!observed->committed) { observed->bits = shifted; }
+#endif
 	// Flexible frame validation: accept 18-24 bits instead of forcing exactly 21
 	// This handles ESC timing variation and incomplete frames
 	if (shifted < 18 || shifted > 24) {
