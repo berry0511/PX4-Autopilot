@@ -289,6 +289,7 @@ private:
 	void stop(uint64_t now)
 	{
 		_mission_brake = false;
+		_sent_hold = false;
 		_landing.interrupt();
 		if (_driving) {
 			for (auto &axis : _growth) { axis = {}; }
@@ -457,6 +458,19 @@ private:
 				       hold ? v.nav_state_timestamp : 0);
 	}
 
+	// A mission activation may be seen only at the output-side recheck.
+	// Track its exit even if the next observer tick is already in Loiter.
+	void observeMission(const Status &v)
+	{
+		const bool mission = v.nav_state == Status::NAVIGATION_STATE_AUTO_MISSION;
+
+		if (_saw_mission && !mission) {
+			_mission_boundary = v.nav_state_timestamp;
+		}
+
+		_saw_mission = mission;
+	}
+
 	bool missionHandover(const Status &v, uint64_t now)
 	{
 		const auto mission = Status::NAVIGATION_STATE_AUTO_MISSION;
@@ -485,6 +499,8 @@ private:
 			return;
 		}
 
+		observeMission(v);
+
 		// A queued pair of transitions can restore the same mode before output.
 		const bool reactivated = v.nav_state_timestamp != _nav_activation
 					 && (_nav_state == Status::NAVIGATION_STATE_AUTO_RTL
@@ -501,8 +517,7 @@ private:
 			// a crossed route result without renewing the previous sample.
 			_landing.interrupt();
 
-			if (v.nav_state == Status::NAVIGATION_STATE_AUTO_MISSION
-			    || _nav_state == Status::NAVIGATION_STATE_AUTO_MISSION || reactivated) {
+			if (reactivated) {
 				_mission_boundary = v.nav_state_timestamp;
 			}
 
@@ -632,8 +647,10 @@ private:
 		_stall_reported = false;
 		_sent = sample;
 		_sent_nav = v.nav_state;
+		_sent_hold = !idle && _guidance == Guidance::Hold && !_finish_takeoff;
+
 		// An observer-only tick or a rejected result cannot complete the brake.
-		if (_guidance == Guidance::Hold || (v.nav_state != Status::NAVIGATION_STATE_AUTO_MISSION
+		if (_sent_hold || (v.nav_state != Status::NAVIGATION_STATE_AUTO_MISSION
 						  && v.nav_state != Status::NAVIGATION_STATE_AUTO_RTL
 						  && v.nav_state != Status::NAVIGATION_STATE_AUTO_LOITER)) {
 			_mission_brake = false;
@@ -1374,6 +1391,8 @@ private:
 		if (!v.timestamp || v.timestamp > now || !_configured) { return 3; }
 
 		peak(_sensor_peak, _h.timestamp - stamp);
+		observeMission(v);
+
 		if (_nav_state != v.nav_state || _nav_activation != v.nav_state_timestamp) {
 			if (v.nav_state == Status::NAVIGATION_STATE_AUTO_MISSION) {
 				_mission_brake = true;
@@ -1383,10 +1402,7 @@ private:
 				       || v.nav_state == Status::NAVIGATION_STATE_AUTO_LOITER)) {
 				// The observer may have missed both edges of a quick round trip.
 				_mission_boundary = v.nav_state_timestamp;
-				_mission_brake = _mission_brake || _guidance != Guidance::Hold || _finish_takeoff;
-
-			} else if (_nav_state == Status::NAVIGATION_STATE_AUTO_MISSION) {
-				_mission_boundary = v.nav_state_timestamp;
+				_mission_brake = _mission_brake || !_sent_hold;
 			}
 		}
 
@@ -1826,6 +1842,8 @@ private:
 	uint64_t _pad_target{};
 	bool _finish_takeoff{};
 	bool _mission_brake{};
+	bool _saw_mission{};
+	bool _sent_hold{};
 	uint64_t _nav_activation{};
 	uint64_t _mission_boundary{};
 #if defined(KTY_SITL_RECEIPTS)
