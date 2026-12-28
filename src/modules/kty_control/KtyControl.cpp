@@ -1519,10 +1519,13 @@ private:
 
 		// Only a continuous, centred manual handover may replace a target that
 		// was seeded with the pre-repair vertical velocity.
-		const bool input_continuous = m.timestamp_sample >= _arm_time && m.timestamp_sample <= m.timestamp
+		const unsigned manual_generation = _manual.get_last_generation();
+		const bool input_continuous = manual_generation - _pilot_generation <= 1u
+					      && m.timestamp_sample >= _arm_time && m.timestamp_sample <= m.timestamp
 					      && m.timestamp <= now && now - m.timestamp_sample < _manual_timeout_us
 					      && _pilot_stamp && m.timestamp_sample >= _pilot_stamp
-					      && m.timestamp_sample - _pilot_stamp < _manual_timeout_us;
+					      && m.timestamp - _pilot_stamp < _manual_timeout_us;
+		_pilot_generation = manual_generation;
 		if (!_running || !have_input || !input_continuous || !m.timestamp_sample
 		    || _guidance != Guidance::Pilot || !_modes.airborne()
 		    || previous_guidance != Guidance::Pilot || m.data_source != _source
@@ -1545,7 +1548,8 @@ private:
 			if (dz || dv) {
 				const bool recapture = !dz && dv == 1 && _h.impact_cut > _arm_time && _pilot_transfer
 						       && _pilot_transfer >= _h.impact_cut && _pilot_transfer <= l.timestamp_sample
-						       && _h.impact_cut < l.timestamp_sample && l.timestamp_sample - _h.impact_cut <= 250000;
+						       && _h.impact_cut < l.timestamp_sample
+						       && l.timestamp_sample - _h.impact_cut <= 250000 + kty::Timing::progress_limit_us;
 				_pilot_transfer = 0;
 				const bool shift = !recapture && dz <= 1 && dv <= 1 && (!dz || PX4_ISFINITE(l.delta_z))
 						   && (!dv || PX4_ISFINITE(l.delta_vz));
@@ -1945,6 +1949,7 @@ private:
 	uint64_t _log{};
 	uint32_t _pilot_rejects{}, _pair_rejects{}, _queue_gaps{}, _grid_faults[4]{};
 	uint32_t _gyro{}, _accel{};
+	unsigned _pilot_generation{};
 	uint64_t _pilot_transfer{};
 	uint8_t _reset{}, _xy{}, _vxy{}, _z{}, _vz{};
 };
