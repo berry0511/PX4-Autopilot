@@ -301,8 +301,17 @@ static int32_t init_timer_channels(uint8_t timer_index)
 	return channels_init_mask;
 }
 
+#if defined(CONFIG_MODULES_KTY_CONTROL) && defined(CONFIG_ARCH_CHIP_STM32H7)
+#include <lib/kty/DshotTrace.inc>
+#endif
 int up_dshot_init(uint32_t channel_mask, uint32_t bdshot_channel_mask, unsigned dshot_pwm_freq, bool edt_enable)
 {
+#if defined(CONFIG_MODULES_KTY_CONTROL) && defined(CONFIG_ARCH_CHIP_STM32H7)
+	kty_dshot_trace.epoch = kty_next(kty_dshot_trace.epoch);
+	kty_dshot_trace.requested = channel_mask;
+	kty_dshot_trace.bidirectional = bdshot_channel_mask;
+	kty_dshot_trace.initialized = -EINVAL;
+#endif
 	_dshot_frequency = dshot_pwm_freq;
 	_bdshot_channel_mask = bdshot_channel_mask;
 	_edt_enabled = edt_enable;
@@ -378,6 +387,9 @@ int up_dshot_init(uint32_t channel_mask, uint32_t bdshot_channel_mask, unsigned 
 		}
 	}
 
+#if defined(CONFIG_MODULES_KTY_CONTROL) && defined(CONFIG_ARCH_CHIP_STM32H7)
+	kty_dshot_trace.initialized = channels_init_mask;
+#endif
 	return channels_init_mask;
 }
 
@@ -407,6 +419,9 @@ static void dshot_start_timer_burst(uint8_t timer_index)
 		timer->dma_handle = stm32_dmachannel(io_timers[timer_index].dshot.dma_map_up);
 
 		if (timer->dma_handle == NULL) {
+#if defined(CONFIG_MODULES_KTY_CONTROL) && defined(CONFIG_ARCH_CHIP_STM32H7)
+			if (kty_tx) { kty_tx->timer[timer_index].state = KTY_DSHOT_NO_DMA; }
+#endif
 			PX4_WARN("DMA allocation for timer %u failed", timer_index);
 			_bdshot_cycle_complete[timer_index] = true;
 			return;
@@ -430,10 +445,16 @@ static void dshot_start_timer_burst(uint8_t timer_index)
 	// Trigger DMA. For BDShot after boot delay, use callback for capture setup.
 	if (timer->bidirectional && (hrt_absolute_time() > ESC_BOOT_DELAY_US)) {
 		perf_begin(burst_perf);
+#if defined(CONFIG_MODULES_KTY_CONTROL) && defined(CONFIG_ARCH_CHIP_STM32H7)
+		kty_dshot_start(timer_index, true);
+#endif
 		stm32_dmastart(timer->dma_handle, dma_burst_finished_callback, &timer->timer_index, false);
 
 	} else {
 		// Standard DShot or BDShot during boot - no capture needed
+#if defined(CONFIG_MODULES_KTY_CONTROL) && defined(CONFIG_ARCH_CHIP_STM32H7)
+		kty_dshot_start(timer_index, false);
+#endif
 		stm32_dmastart(timer->dma_handle, NULL, NULL, false);
 
 		if (timer->bidirectional) {
@@ -451,6 +472,15 @@ void up_dshot_trigger()
 {
 	for (int i = 0; i < MAX_IO_TIMERS; i++) {
 		if (!_bdshot_cycle_complete[i]) {
+#if defined(CONFIG_MODULES_KTY_CONTROL) && defined(CONFIG_ARCH_CHIP_STM32H7)
+			if (kty_tx) {
+				kty_tx->blocked_by = i + 1;
+
+				for (unsigned j = 0; j < MAX_IO_TIMERS; ++j) {
+					kty_tx->timer[j].state = KTY_DSHOT_BUSY;
+				}
+			}
+#endif
 			PX4_WARN("Cycle not complete, check system jitter!");
 			return;
 		}
@@ -460,6 +490,11 @@ void up_dshot_trigger()
 	uint8_t bdshot_timers_started = 0;
 
 	for (uint8_t i = 0; i < MAX_IO_TIMERS; i++) {
+#if defined(CONFIG_MODULES_KTY_CONTROL) && defined(CONFIG_ARCH_CHIP_STM32H7)
+		if (kty_tx && timer_configs[i].enabled && !timer_configs[i].initialized) {
+			kty_tx->timer[i].state = KTY_DSHOT_UNINITIALIZED;
+		}
+#endif
 		if (timer_configs[i].enabled && timer_configs[i].initialized) {
 			if (timer_configs[i].bidirectional) {
 				// Stagger between bidirectional timer bursts to prevent response frame overlap.
@@ -560,6 +595,9 @@ void dma_burst_finished_callback(DMA_HANDLE handle, uint8_t status, void *arg)
 
 	// Select the next capture channel
 	select_next_capture_channel(timer_index);
+#if defined(CONFIG_MODULES_KTY_CONTROL) && defined(CONFIG_ARCH_CHIP_STM32H7)
+	kty_bdshot_select(timer_index, timer_configs[timer_index].capture_channel, status);
+#endif
 
 	// Allocate DMA for currently selected capture_channel
 	uint8_t capture_channel = timer_configs[timer_index].capture_channel;
@@ -567,6 +605,9 @@ void dma_burst_finished_callback(DMA_HANDLE handle, uint8_t status, void *arg)
 
 	// If DMA handler is invalid, skip capture
 	if (timer->dma_handle == NULL) {
+#if defined(CONFIG_MODULES_KTY_CONTROL) && defined(CONFIG_ARCH_CHIP_STM32H7)
+		kty_bdshot_result(timer_index, KTY_BDSHOT_NO_DMA, NULL, hrt_absolute_time());
+#endif
 		PX4_WARN("failed to allocate dma for timer %u channel %u", timer_index, capture_channel);
 
 		// Restore the capture channel back to DshotInverted (was set to CaptureDMA above)
@@ -657,6 +698,11 @@ static void capture_complete_callback(void *arg)
 void process_capture_results(uint8_t timer_index, uint8_t channel_index)
 {
 	uint8_t output_channel = output_channel_from_timer_channel(timer_index, channel_index);
+#if defined(CONFIG_MODULES_KTY_CONTROL) && defined(CONFIG_ARCH_CHIP_STM32H7)
+	if (output_channel >= MAX_TIMER_IO_CHANNELS) {
+		kty_bdshot_result(timer_index, KTY_BDSHOT_NO_CHANNEL, NULL, hrt_absolute_time());
+	}
+#endif
 
 	if (output_channel >= MAX_TIMER_IO_CHANNELS) {
 		return;
@@ -679,6 +725,9 @@ void process_capture_results(uint8_t timer_index, uint8_t channel_index)
 	checksum = checksum ^ (checksum >> NIBBLES_SIZE);
 
 	if (payload > 0xFFFF || (checksum & 0xF) != 0xF) {
+#if defined(CONFIG_MODULES_KTY_CONTROL) && defined(CONFIG_ARCH_CHIP_STM32H7)
+		kty_bdshot_result(timer_index, KTY_BDSHOT_BAD_CRC, NULL, hrt_absolute_time());
+#endif
 		++read_fail_crc[output_channel];
 
 		if (_consecutive_failures[output_channel]++ > BDSHOT_OFFLINE_COUNT) {
@@ -706,6 +755,9 @@ void process_capture_results(uint8_t timer_index, uint8_t channel_index)
 
 	hrt_abstime now = hrt_absolute_time();
 
+#if defined(CONFIG_MODULES_KTY_CONTROL) && defined(CONFIG_ARCH_CHIP_STM32H7)
+	kty_bdshot_result(timer_index, KTY_BDSHOT_DECODED, &packet, now);
+#endif
 	switch (packet.type) {
 	case DSHOT_EDT_ERPM: {
 			_erpms[output_channel].erpm = packet.value;
@@ -951,6 +1003,13 @@ void dshot_motor_data_set(uint8_t channel, uint16_t data, bool telemetry)
 		packet |= ((checksum) & 0x0F);
 	}
 
+#if defined(CONFIG_MODULES_KTY_CONTROL) && defined(CONFIG_ARCH_CHIP_STM32H7)
+	if (kty_tx) {
+		kty_tx->lane[channel].timer = timer_index;
+		kty_tx->lane[channel].packet = packet;
+		kty_tx->lane[channel].packed = 1;
+	}
+#endif
 	const io_timers_channel_mapping_element_t *mapping = &io_timers_channel_mapping.element[timer_index];
 	uint8_t num_motors = mapping->channel_count_including_gaps;
 	uint8_t timer_channel = timer_io_channels[channel].timer_channel - mapping->lowest_timer_channel;

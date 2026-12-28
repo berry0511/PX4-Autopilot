@@ -35,6 +35,9 @@
 #include <px4_arch/io_timer.h>
 #include <px4_platform_common/sem.hpp>
 
+#if defined(CONFIG_MODULES_KTY_CONTROL) && defined(CONFIG_ARCH_CHIP_STM32H7)
+#include <lib/kty/DshotTrace.h>
+#endif
 ModuleBase::Descriptor DShot::desc{task_spawn, custom_command, print_usage};
 
 char DShot::_serial_port_path[20] {};
@@ -124,7 +127,13 @@ void DShot::Run()
 
 bool DShot::updateOutputs(float *outputs, unsigned num_outputs, unsigned num_control_groups_updated)
 {
+#if defined(CONFIG_MODULES_KTY_CONTROL) && defined(CONFIG_ARCH_CHIP_STM32H7)
+	kty_dshot_begin(_hardware_initialized && _motor_count);
+#endif
 	if (!_hardware_initialized || !_motor_count) {
+#if defined(CONFIG_MODULES_KTY_CONTROL) && defined(CONFIG_ARCH_CHIP_STM32H7)
+		kty_dshot_end();
+#endif
 		return false;
 	}
 
@@ -132,6 +141,9 @@ bool DShot::updateOutputs(float *outputs, unsigned num_outputs, unsigned num_con
 
 	for (unsigned i = 0; i < num_outputs; i++) {
 		hw_outputs[i] = static_cast<uint16_t>(lroundf(outputs[i]));
+#if defined(CONFIG_MODULES_KTY_CONTROL) && defined(CONFIG_ARCH_CHIP_STM32H7)
+		kty_dshot_map(i, motor_index_from_output(i), outputs[i], hw_outputs[i]);
+#endif
 	}
 
 	_esc_status.esc_armed_flags = esc_armed_mask(hw_outputs, num_outputs);
@@ -155,6 +167,9 @@ bool DShot::updateOutputs(float *outputs, unsigned num_outputs, unsigned num_con
 
 		// Send command if available
 		if (!_current_command.finished()) {
+#if defined(CONFIG_MODULES_KTY_CONTROL) && defined(CONFIG_ARCH_CHIP_STM32H7)
+			kty_dshot_commands();
+#endif
 			update_motor_commands(num_outputs);
 
 		} else {
@@ -166,6 +181,9 @@ bool DShot::updateOutputs(float *outputs, unsigned num_outputs, unsigned num_con
 	}
 
 	up_dshot_trigger();
+#if defined(CONFIG_MODULES_KTY_CONTROL) && defined(CONFIG_ARCH_CHIP_STM32H7)
+	kty_dshot_end();
+#endif
 
 	return true;
 }
