@@ -137,7 +137,17 @@ private:
 
 			mavlink_sys_status_t msg{};
 
-			if (health_report.can_arm_mode_flags & (1u << status.nav_state)) {
+			bool prearm_ok = health_report.can_arm_mode_flags & (1u << status.nav_state);
+#if defined(CONFIG_MODULES_KTY_CONTROL)
+
+			// Commander also checks attitude, control and allocation before arming.
+			if (status.arming_state != vehicle_status_s::ARMING_STATE_ARMED) {
+				prearm_ok = prearm_ok && status.pre_flight_checks_pass;
+			}
+
+#endif
+
+			if (prearm_ok) {
 				msg.onboard_control_sensors_health |= MAV_SYS_STATUS_PREARM_CHECK;
 			}
 
