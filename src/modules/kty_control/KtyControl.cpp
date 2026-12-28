@@ -1732,6 +1732,7 @@ private:
 		    && (m.timestamp_sample < _pilot_stamp || m.timestamp_sample - _pilot_stamp >= _manual_timeout_us
 			|| (m.timestamp >= _pilot_stamp && m.timestamp - _pilot_stamp >= _manual_timeout_us)))) {
 			_landing.interrupt();
+			_diagnostics.endWindow();
 		}
 
 		if (!_climb || _source != m.data_source) { _ramp_sequence = false; }
@@ -1739,6 +1740,7 @@ private:
 		_pilot_stamp = m.timestamp_sample;
 		if (_mode != previous_mode || _guidance != previous_guidance) {
 			_landing.interrupt();
+			_diagnostics.endWindow();
 			_ramp_sequence = false;
 			_trace.allocation_time = 0;
 			_modes.discardCommand();
