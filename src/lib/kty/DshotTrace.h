@@ -27,6 +27,7 @@ struct kty_dshot_lane {
 	uint8_t timer;
 	uint8_t assigned;
 	uint8_t packed;
+	uint8_t scaled_3d; // conversion path, even if the resulting code coincides
 };
 
 struct kty_dshot_timer {
@@ -88,6 +89,7 @@ extern "C" {
 extern volatile struct kty_dshot_trace kty_dshot_trace;
 void kty_dshot_begin(int ready);
 void kty_dshot_map(unsigned index, int motor, float input, uint16_t rounded);
+void kty_dshot_scaled_3d(unsigned index);
 void kty_dshot_commands(void);
 void kty_dshot_end(void);
 #ifdef __cplusplus

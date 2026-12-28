@@ -489,6 +489,9 @@ uint16_t DShot::calculate_output_value(uint16_t raw, int index)
 	// Reverse output if required
 	if (_3d_enabled || (_mixing_output.reversibleOutputs() & (1u << index))) {
 		output = convert_output_to_3d_scaling(raw);
+#if defined(CONFIG_MODULES_KTY_CONTROL) && defined(CONFIG_ARCH_CHIP_STM32H7)
+		kty_dshot_scaled_3d(index);
+#endif
 	}
 
 	output = math::min(output, DSHOT_MAX_THROTTLE);

@@ -40,6 +40,7 @@ void kty_dshot_begin(int ready)
 		// Payload fields are valid only under their corresponding flag.
 		kty_tx->lane[i].assigned = 0;
 		kty_tx->lane[i].packed = 0;
+		kty_tx->lane[i].scaled_3d = 0;
 	}
 
 	for (unsigned i = 0; i < MAX_IO_TIMERS; ++i) {
@@ -57,6 +58,13 @@ void kty_dshot_map(unsigned index, int motor, float input, uint16_t rounded)
 		lane->input = input;
 		lane->rounded = rounded;
 		lane->assigned = 1;
+	}
+}
+
+void kty_dshot_scaled_3d(unsigned index)
+{
+	if (kty_tx && index < MAX_TIMER_IO_CHANNELS) {
+		kty_tx->lane[index].scaled_3d = 1;
 	}
 }
 
