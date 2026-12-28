@@ -266,7 +266,9 @@ tilt limits. A speed setting is not a qualified flight envelope.
 
 Read by ID, not array position in the log. 743 and its first failure keep
 their existing meaning. 744 is best effort on the same latest-value topic,
-at most 50 Hz, avoiding the 8 ms on either side of the nominal 743 heartbeat.
+at most 50 Hz, avoiding 8 ms before and 24 ms after the nominal 743
+heartbeat. A slow consumer may still miss frames of either ID. The H743
+HITL build does not publish 744 so the handshake stays on 743 alone.
 There is no new actuator or logging configuration. Check sequence gaps and
 use the original sensor timestamps; a publish is not evidence of SD storage.
 

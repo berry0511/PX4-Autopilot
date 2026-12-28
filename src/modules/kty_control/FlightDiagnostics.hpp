@@ -121,7 +121,7 @@ public:
 		const bool ready = _ready;
 		_ready = false;
 
-		if ((!ready && !_repeats) || now < _next || now < heartbeat || now - heartbeat < 8000
+		if ((!ready && !_repeats) || now < _next || now < heartbeat || now - heartbeat < 24000
 		    || now - heartbeat >= 992000) { return; }
 
 		_next = now + 20000;

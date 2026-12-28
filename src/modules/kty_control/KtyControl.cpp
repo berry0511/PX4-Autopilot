@@ -585,9 +585,13 @@ private:
 		if (sample < _arm_time || sample > now || expired) {
 			_landing.interrupt();
 			++_commit_expired;
-			_diagnostics.rejected(_arm_time, now, _h.imu.timestamp_sample, _h.accel_end, _read_delay,
-					      _candidate_start, sample < _arm_time ? 1u : (sample > now ? 2u : 3u),
-					      _fresh_history, _commit_expired);
+			// Finish the existing skip/withdrawal decision before packing timestamps.
+			const auto record_rejection = [&]() {
+				_diagnostics.rejected(_arm_time, now, _h.imu.timestamp_sample, _h.accel_end, _read_delay,
+						      _candidate_start, sample < _arm_time ? 1u : (sample > now ? 2u : 3u),
+						      _fresh_history, _commit_expired);
+			};
+
 			if (!_first_failure) {
 				_failure_age = sample <= now ? float(now - sample) : -1.f;
 				_failure_compute = float(compute);
@@ -605,6 +609,7 @@ private:
 				_modes.rejectCandidate(_sent_throttle);
 				_trace.allocation_time = 0;
 				_air_skipped.fetch_add(1);
+				record_rejection();
 				return;
 			}
 
@@ -618,10 +623,12 @@ private:
 				_trace.allocation_time = 0;
 				_skipped_once = true;
 				_skipped.fetch_add(1);
+				record_rejection();
 				return;
 			}
 
 			stop(now);
+			record_rejection();
 			return;
 		}
 
@@ -973,7 +980,6 @@ private:
 		}
 
 		zeroOutput(hrt_absolute_time());
-		_diagnostics.flush(now, _log, _debug);
 #ifdef CONFIG_ARCH_BOARD_PX4_SITL
 		// Retain an independent wake for clear-only and disarmed duties.
 		uint64_t next = wake + kty::ObserverClock::period;
@@ -984,6 +990,10 @@ private:
 			next = _sent + kty::ObserverClock::progress_limit;
 		}
 		ScheduleAt(next);
+#if !defined(KTY_H743_HITL)
+		// Leave the HITL handshake's single-slot channel exclusive to 743.
+		_diagnostics.flush(hrt_absolute_time(), _log, _debug);
+#endif
 	}
 
 	// Only a genuinely new sample can start reacquisition. Never move _sent
