@@ -261,3 +261,38 @@ unscaled stick deadband leaves 90% on a single axis; diagonal demands
 are capped at the vector span. The same span scales stick error. This
 does not change vertical guidance, automatic navigation, braking or
 tilt limits. A speed setting is not a qualified flight envelope.
+
+### Vertical brake and commit diagnostics (debug_array 744, KTY_ZT1)
+
+Read by ID, not array position in the log. 743 and its first failure keep
+their existing meaning. 744 is best effort on the same latest-value topic,
+at most 50 Hz, avoiding the 8 ms on either side of the nominal 743 heartbeat.
+There is no new actuator or logging configuration. Check sequence gaps and
+use the original sensor timestamps; a publish is not evidence of SD storage.
+
+* [0] attempt sequence; [1] successful assisted pilot commands in this
+  capture window. If zero, **ignore all vertical fields**. Only successful
+  airborne assisted pilot commits from downward stick through 2.5 s after
+  the last downward input are sampled. This is not a full receiver log.
+  Split timestamps below are whole seconds and remaining microseconds.
+* [2:4] earlier IMU endpoint; [4:6] stick sample; [6] centred throttle;
+  [7] PX4 nav state; [8,9] actual HeightControl input command and resulting
+  mode (Position 0, Takeoff 1, Velocity 2, Lock 3, OffboardPosition 4,
+  OffboardVelocity 5, Continue 6). [10..13] up position, velocity, acceleration
+  and projected IMU acceleration in SI. [14..18] reference speed, commanded
+  speed, acceleration, error and boost in MAX units (cm, s).
+* [19..23] ESO hover %, ESO acceleration cm/s², height demand %, published
+  collective %, earlier allocator collective % (NaN if missing or undated).
+  [24..26] window min/max stick and max published collective. [27:29] first
+  observed down-to-neutral commit sample in window (0 if none); [29] count
+  of Lock requests. [43:45,45:47] allocator model tick and motor publication
+  time (not a physical motor measurement); [47:49] arm; [49:51] first
+  neutral stick sample; [51] age at commit check in us; [52] landing idle;
+  [53] reference height cm; [54:56] model tick; [56] ESO gain.
+* [30..42] independent latest reject record. Only valid when [57] > 0:
+  cumulative rejection count, reason (1 pre-arm, 2 future, 3 expired),
+  [32:34] check, [34:36] gyro end, [36:38] accel end, [38] history packet
+  stamp to read (us), [39] observer entry to check (us), [40] new history
+  read (0 cached), [41:43] reject arm. [57] repeats remaining including
+  this one. Deduplicate on rejection count and check time. Events may
+  coalesce; never attribute a repeat to a subsequent flight or commit.

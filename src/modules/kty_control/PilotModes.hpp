@@ -140,6 +140,7 @@ public:
 
 	// NED velocity intent for the completed allocation, not the
 	// filtered vertical velocity or the output of the tracker.
+	HeightControl::Command heightCommand() const { return _height_command; }
 	float allocationDown() const { return _allocation_down; }
 
 	bool step(Mode mode, const Pilot &pilot, const Nav &nav, QuadRateLoop::Sample s, double yaw,
@@ -469,6 +470,7 @@ public:
 			_allocation_down = NAN;
 
 			if (z && !s.stopped) {
+				_height_command = height.command;
 				_allocation_down = height.command == HeightControl::Command::Velocity
 						   ? static_cast<float>(-.01 * height.goal) : 0.f;
 			}
@@ -482,6 +484,7 @@ private:
 	bool _landing{}, _takeoff_interrupted{}, _velocity_only{};
 	double _yaw_goal{};
 	DirectLand _land{};
+	HeightControl::Command _height_command{};
 	float _allocation_down{NAN};
 	QuadRateLoop _loop{};
 	uint64_t _takeoff_stamp{};

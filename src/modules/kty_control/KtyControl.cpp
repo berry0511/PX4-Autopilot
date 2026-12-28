@@ -1,5 +1,6 @@
 #include <lib/kty/Timing.hpp>
 #include "PilotModes.hpp"
+#include "FlightDiagnostics.hpp"
 #include "../kty_estimator/PvtInput.hpp"
 #include <motion_planning/PositionSmoothing.hpp>
 #include <uORB/topics/position_setpoint_triplet.h>
@@ -288,6 +289,7 @@ private:
 
 	void stop(uint64_t now)
 	{
+		_diagnostics.endWindow();
 		_mission_brake = false;
 		_sent_hold = false;
 		_landing.interrupt();
@@ -583,6 +585,9 @@ private:
 		if (sample < _arm_time || sample > now || expired) {
 			_landing.interrupt();
 			++_commit_expired;
+			_diagnostics.rejected(_arm_time, now, _h.imu.timestamp_sample, _h.accel_end, _read_delay,
+					      _candidate_start, sample < _arm_time ? 1u : (sample > now ? 2u : 3u),
+					      _fresh_history, _commit_expired);
 			if (!_first_failure) {
 				_failure_age = sample <= now ? float(now - sample) : -1.f;
 				_failure_compute = float(compute);
@@ -683,6 +688,16 @@ private:
 #endif
 
 		if (_mode != Modes::Mode::Stabilized) { publishVerticalIntent(now, idle ? NAN : _modes.allocationDown()); }
+
+		if (_guidance == Guidance::Pilot && _mode != Modes::Mode::Stabilized && _trace.flight.airborne) {
+			const auto &l = _h.local;
+			_diagnostics.accepted(_arm_time, now, sample, _pilot_stamp, _diagnostic_stick, _nav_state,
+					      _modes.heightCommand(), _trace, l.z_valid ? -l.z : NAN, -l.vz,
+					      PX4_ISFINITE(l.az) ? -l.az : _h.up_acceleration, _h.up_acceleration,
+					      float(_sent_throttle), idle);
+		} else {
+			_diagnostics.endWindow();
+		}
 #if defined(KTY_SITL_RECEIPTS)
 		_probe_pub.publish(_landing_probe.observe(hrt_absolute_time(), sample, receipt.sequence, v.nav_state,
 				   _trace.vertical.hover));
@@ -958,6 +973,7 @@ private:
 		}
 
 		zeroOutput(hrt_absolute_time());
+		_diagnostics.flush(now, _log, _debug);
 #ifdef CONFIG_ARCH_BOARD_PX4_SITL
 		// Retain an independent wake for clear-only and disarmed duties.
 		uint64_t next = wake + kty::ObserverClock::period;
@@ -1097,6 +1113,7 @@ private:
 		// Later arrivals belong to the next slot. Age and ownership are
 		// still checked below and again before physical publication.
 		_queued = !resync && _history.updated();
+		_fresh_history = fresh;
 		_read_delay = read - _h.timestamp;
 		peak(_read_peak, _read_delay);
 		if (!fresh) { ++_holds; }
@@ -1796,6 +1813,7 @@ private:
 
 		if (_trace.allocation_time == s.time_us) {
 			_candidate_start = entered;
+			_diagnostic_stick = float(pilot.throttle);
 #if defined(KTY_SITL_RECEIPTS)
 			const bool descending = _guidance == Guidance::Land || _guidance == Guidance::RouteLand
 					       || _guidance == Guidance::Descend || _guidance == Guidance::InertialDescend
@@ -1843,6 +1861,9 @@ private:
 	uint8_t _source{};
 	bool _takeoff_stick{};
 	uint64_t _pilot_stamp{};
+	kty::FlightDiagnostics _diagnostics{};
+	float _diagnostic_stick{};
+	bool _fresh_history{};
 	uint64_t _candidate_start{}, _read_delay{};
 	float _failure_read{}, _failure_compute{}, _failure_age{};
 	px4::atomic<unsigned> _sensor_peak{0}, _read_peak{0}, _compute_peak{0}, _batch_peak{0}, _skipped{0}, _air_skipped{0};
