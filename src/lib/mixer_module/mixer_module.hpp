@@ -166,6 +166,12 @@ public:
 	const actuator_armed_s &armed() const { return _armed; }
 
 #if defined(CONFIG_MODULES_KTY_CONTROL)
+	// Same work item: the H7 driver opts in at init and returns evidence
+	// inline to its own mixer. A missing callback must not reuse a prior map.
+	void bindDshotLearning(uint32_t epoch) { _dshot_bound = true; _dshot_epoch = epoch; }
+	uint32_t dshotLearningEpoch() const { return _dshot_epoch; }
+	void recordDshotLearningMap(uint64_t mapping) { _dshot_learning_map = mapping; }
+
 	// Only PWMOut and PWMSim opt in. Track the last normal handoff,
 	// not a register write during an idle callback. Never alter has_updates.
 	uint32_t motorStopEdge(const float *outputs, unsigned count, uint32_t enabled, bool updated)
@@ -304,6 +310,9 @@ private:
 	actuator_armed_s _armed{};
 #if defined(CONFIG_MODULES_KTY_CONTROL)
 	bool _motor_fault{};
+	bool _dshot_bound{};
+	uint32_t _dshot_epoch{};
+	uint64_t _dshot_learning_map{};
 	uint32_t _sent_motors{};
 #endif
 

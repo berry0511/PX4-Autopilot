@@ -20,7 +20,7 @@ static uint32_t kty_next(uint32_t previous)
 	return previous == UINT32_MAX ? 1 : previous + 1;
 }
 
-void kty_dshot_begin(int ready)
+uint32_t kty_dshot_begin(int ready)
 {
 	volatile struct kty_dshot_trace *t = &kty_dshot_trace;
 	const uint32_t sequence = kty_next(t->calls);
@@ -48,6 +48,55 @@ void kty_dshot_begin(int ready)
 		kty_tx->timer[i].request_us = 0;
 		kty_tx->timer[i].state = ready ? KTY_DSHOT_UNUSED : KTY_DSHOT_NOT_READY;
 	}
+	return sequence;
+}
+
+// Never consume the latest ring entry asynchronously. Only this writer's
+// open call can witness the route; DMA requests do not prove ESC receipt.
+uint64_t kty_dshot_learning_map(uint32_t epoch, uint32_t sequence)
+{
+	const volatile struct kty_dshot_tx *tx = kty_tx;
+
+	if (!tx || !epoch || epoch != tx->epoch || epoch != kty_dshot_trace.epoch
+	    || !sequence || sequence != tx->sequence || sequence != kty_dshot_trace.calls
+	    || tx->committed || tx->commands || tx->blocked_by || !tx->begin_us
+	    || tx->initialized <= 0 || (uint32_t)tx->initialized != tx->requested) {
+		return 0;
+	}
+
+	uint32_t outputs = 0;
+	uint32_t motors = 0;
+	uint64_t mapping = 0;
+
+	for (unsigned i = 0; i < MAX_TIMER_IO_CHANNELS; ++i) {
+		const volatile struct kty_dshot_lane *lane = &tx->lane[i];
+
+		if (!lane->assigned || lane->motor < 0) {
+			if (lane->packed) { return 0; }
+
+			continue;
+		}
+
+		const unsigned motor = (unsigned)lane->motor;
+
+		if (motor >= 15 || (motors & (1u << motor)) || !lane->packed || lane->scaled_3d
+		    || lane->timer >= MAX_IO_TIMERS || !lane->rounded || (lane->packet >> 5) != lane->rounded + 48) {
+			return 0;
+		}
+
+		const volatile struct kty_dshot_timer *timer = &tx->timer[lane->timer];
+
+		if ((timer->state != KTY_DSHOT_STARTED && timer->state != KTY_DSHOT_STARTED_RX)
+		    || timer->start_us < tx->begin_us || timer->request_us < timer->start_us) {
+			return 0;
+		}
+
+		outputs |= 1u << i;
+		motors |= 1u << motor;
+		mapping |= (uint64_t)(motor + 1) << (4 * i);
+	}
+
+	return outputs == tx->requested ? mapping : 0;
 }
 
 void kty_dshot_map(unsigned index, int motor, float input, uint16_t rounded)

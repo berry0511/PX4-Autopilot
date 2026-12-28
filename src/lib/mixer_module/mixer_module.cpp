@@ -574,9 +574,13 @@ MixingOutput::limitAndUpdateOutputs(float outputs[MAX_ACTUATORS], bool has_updat
 
 	/* now return the outputs to the driver */
 #if defined(CONFIG_MODULES_KTY_CONTROL)
+	_dshot_learning_map = 0;
 	const bool success = _interface.updateOutputs(_current_output_value, _max_num_outputs, has_updates);
 
-	if (motors) { motors->recordOutput(mapping, mask, usable && !stop, success); }
+	if (motors) {
+		const bool routed = !_dshot_bound || (mapping && mapping == _dshot_learning_map);
+		motors->recordOutput(mapping, mask, usable && !stop && routed, success);
+	}
 
 	if (success) {
 #else

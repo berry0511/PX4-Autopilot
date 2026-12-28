@@ -128,7 +128,7 @@ void DShot::Run()
 bool DShot::updateOutputs(float *outputs, unsigned num_outputs, unsigned num_control_groups_updated)
 {
 #if defined(CONFIG_MODULES_KTY_CONTROL) && defined(CONFIG_ARCH_CHIP_STM32H7)
-	kty_dshot_begin(_hardware_initialized && _motor_count);
+	const uint32_t sequence = kty_dshot_begin(_hardware_initialized && _motor_count);
 #endif
 	if (!_hardware_initialized || !_motor_count) {
 #if defined(CONFIG_MODULES_KTY_CONTROL) && defined(CONFIG_ARCH_CHIP_STM32H7)
@@ -182,6 +182,7 @@ bool DShot::updateOutputs(float *outputs, unsigned num_outputs, unsigned num_con
 
 	up_dshot_trigger();
 #if defined(CONFIG_MODULES_KTY_CONTROL) && defined(CONFIG_ARCH_CHIP_STM32H7)
+	_mixing_output.recordDshotLearningMap(kty_dshot_learning_map(_mixing_output.dshotLearningEpoch(), sequence));
 	kty_dshot_end();
 #endif
 
@@ -1069,6 +1070,9 @@ void DShot::mixerChanged()
 		PX4_DEBUG("Motor mask: 0x%" PRIx32 ", BDShot motor mask: 0x%" PRIx32, _motor_mask, _bdshot_motor_mask);
 
 		up_dshot_init(_output_mask, _bdshot_output_mask, _dshot_frequency, _bdshot_edt_enabled);
+#if defined(CONFIG_MODULES_KTY_CONTROL) && defined(CONFIG_ARCH_CHIP_STM32H7)
+		_mixing_output.bindDshotLearning(kty_dshot_trace.epoch);
+#endif
 		up_dshot_arm(true);
 		_hardware_initialized = true;
 	}

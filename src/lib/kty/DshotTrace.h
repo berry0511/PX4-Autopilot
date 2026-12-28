@@ -87,7 +87,9 @@ struct kty_dshot_trace {
 extern "C" {
 #endif
 extern volatile struct kty_dshot_trace kty_dshot_trace;
-void kty_dshot_begin(int ready);
+uint32_t kty_dshot_begin(int ready);
+// Synchronous TX owner only, between begin/end. Zero means no learning evidence.
+uint64_t kty_dshot_learning_map(uint32_t epoch, uint32_t sequence);
 void kty_dshot_map(unsigned index, int motor, float input, uint16_t rounded);
 void kty_dshot_scaled_3d(unsigned index);
 void kty_dshot_commands(void);
