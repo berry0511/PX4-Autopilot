@@ -531,6 +531,7 @@ MixingOutput::limitAndUpdateOutputs(float outputs[MAX_ACTUATORS], bool has_updat
 	FunctionMotors *motors = nullptr;
 	uint64_t mapping = 0;
 	unsigned mask = 0;
+	// Exclude integer endpoints from fitting after lroundf; float sinks use the same conservative margin.
 	bool usable = _throttle_armed && !_armed.kill && !_armed.termination && !_armed.in_esc_calibration_mode
 		      && !_actuator_test.inTestMode() && _output_state == OutputLimitState::ON;
 	bool checked = false;
@@ -548,6 +549,7 @@ MixingOutput::limitAndUpdateOutputs(float outputs[MAX_ACTUATORS], bool has_updat
 
 		if (i >= 16 || !_functions[i] || (mask & (1u << lane)) || (_reverse_output_mask & (1u << i))
 		    || !PX4_ISFINITE(outputs[i]) || !PX4_ISFINITE(_current_output_value[i])
+		    || _current_output_value[i] < _min_value[i] + 0.5f || _current_output_value[i] >= _max_value[i] - 0.5f
 		    || fabsf(_current_output_value[i] - _disarmed_value[i]) < 0.5f || _min_value[i] >= _max_value[i]) {
 			usable = false;
 		}
