@@ -22,7 +22,7 @@ struct ImpactRecovery {
 	{
 		*this = {};
 		if (armed && armed < t && fix.device && fix.epoch && fix.epoch <= fix.time
-		    && fix.time && fix.time < t && t - fix.time <= 100000
+		    && fix.time >= armed && fix.time < t && t - fix.time <= 100000
 		    && predicted < -200. && fabs(predicted - fix.up) <= 100.) {
 			cut = t;
 			arm = armed;

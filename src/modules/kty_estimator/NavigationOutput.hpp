@@ -401,6 +401,7 @@ struct NavigationOutput {
 		}
 
 		if (vz && had_vz && (restart || repaired || !l.v_z_valid)) {
+			if (!repaired) { impact_sample = impact_cut = 0; }
 			l.delta_vz = vd - l.vz;
 			++l.vz_reset_counter;
 			reset = true;
@@ -494,7 +495,10 @@ struct NavigationOutput {
 			packet.timestamp = now;
 			packet.imu = *paired;
 			packet.epoch = session;
-			packet.impact_cut = repaired ? impact_cut : 0;
+			// A queue drain may skip the repair frame. Keep the reason with
+			// this reset only, never through another reset or a session change.
+			packet.impact_cut = impact_sample >= session && impact_cut >= session && sample >= impact_sample
+					    && sample - impact_sample <= Timing::progress_limit_us ? impact_cut : 0;
 			packet.clip_gyro_start = clip_gyro_start;
 			packet.clip_accel_start = clip_accel_start;
 			clip_gyro_start = clip_accel_start = 0;

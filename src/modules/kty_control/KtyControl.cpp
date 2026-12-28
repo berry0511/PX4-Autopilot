@@ -1409,6 +1409,7 @@ private:
 			}
 		}
 
+		const bool pilot_transition = _nav_state != v.nav_state || _nav_activation != v.nav_state_timestamp;
 		_nav_activation = v.nav_state_timestamp;
 		if (_nav_state != v.nav_state) { _ramp_sequence = false; }
 		_nav_state = v.nav_state;
@@ -1518,15 +1519,19 @@ private:
 
 		// Only a continuous, centred manual handover may replace a target that
 		// was seeded with the pre-repair vertical velocity.
-		if (!_running || !have_input || !m.timestamp_sample || m.timestamp_sample > now
+		const bool input_continuous = m.timestamp_sample >= _arm_time && m.timestamp_sample <= m.timestamp
+					      && m.timestamp <= now && now - m.timestamp_sample < _manual_timeout_us
+					      && _pilot_stamp && m.timestamp_sample >= _pilot_stamp
+					      && m.timestamp_sample - _pilot_stamp < _manual_timeout_us;
+		if (!_running || !have_input || !input_continuous || !m.timestamp_sample
 		    || _guidance != Guidance::Pilot || !_modes.airborne()
 		    || previous_guidance != Guidance::Pilot || m.data_source != _source
 		    || !(fabs(double(m.throttle)) <= Modes::neutral)
 		    || (v.nav_state != Status::NAVIGATION_STATE_ALTCTL && v.nav_state != Status::NAVIGATION_STATE_POSCTL)) {
 			_pilot_transfer = 0;
 		} else if (previous_mode == Modes::Mode::Stabilized) {
-			_pilot_transfer = v.nav_state_timestamp;
-		} else if (_pilot_transfer != v.nav_state_timestamp) {
+			_pilot_transfer = stamp;
+		} else if (pilot_transition) {
 			_pilot_transfer = 0;
 		}
 
@@ -1538,7 +1543,7 @@ private:
 			const uint8_t dv = l.vz_reset_counter - _vz;
 
 			if (dz || dv) {
-				const bool recapture = !dz && dv == 1 && _h.impact_cut > _arm_time
+				const bool recapture = !dz && dv == 1 && _h.impact_cut > _arm_time && _pilot_transfer
 						       && _pilot_transfer >= _h.impact_cut && _pilot_transfer <= l.timestamp_sample
 						       && _h.impact_cut < l.timestamp_sample && l.timestamp_sample - _h.impact_cut <= 250000;
 				_pilot_transfer = 0;
