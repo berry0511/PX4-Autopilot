@@ -1516,6 +1516,20 @@ private:
 			_route_entry = 0;
 		}
 
+		// Only a continuous, centred manual handover may replace a target that
+		// was seeded with the pre-repair vertical velocity.
+		if (!_running || !have_input || !m.timestamp_sample || m.timestamp_sample > now
+		    || _guidance != Guidance::Pilot || !_modes.airborne()
+		    || previous_guidance != Guidance::Pilot || m.data_source != _source
+		    || !(fabs(double(m.throttle)) <= Modes::neutral)
+		    || (v.nav_state != Status::NAVIGATION_STATE_ALTCTL && v.nav_state != Status::NAVIGATION_STATE_POSCTL)) {
+			_pilot_transfer = 0;
+		} else if (previous_mode == Modes::Mode::Stabilized) {
+			_pilot_transfer = v.nav_state_timestamp;
+		} else if (_pilot_transfer != v.nav_state_timestamp) {
+			_pilot_transfer = 0;
+		}
+
 		// Keep the previous counters current even for inactive axes.
 		_xy = l.xy_reset_counter;
 		_vxy = l.vxy_reset_counter;
@@ -1524,7 +1538,11 @@ private:
 			const uint8_t dv = l.vz_reset_counter - _vz;
 
 			if (dz || dv) {
-				const bool shift = dz <= 1 && dv <= 1 && (!dz || PX4_ISFINITE(l.delta_z))
+				const bool recapture = !dz && dv == 1 && _h.impact_cut > _arm_time
+						       && _pilot_transfer >= _h.impact_cut && _pilot_transfer <= l.timestamp_sample
+						       && _h.impact_cut < l.timestamp_sample && l.timestamp_sample - _h.impact_cut <= 250000;
+				_pilot_transfer = 0;
+				const bool shift = !recapture && dz <= 1 && dv <= 1 && (!dz || PX4_ISFINITE(l.delta_z))
 						   && (!dv || PX4_ISFINITE(l.delta_vz));
 				_modes.resetVertical(shift ? (dz ? l.delta_z : 0.f) : l.z,
 						     shift ? (dv ? l.delta_vz : 0.f) : l.vz, shift);
@@ -1922,6 +1940,7 @@ private:
 	uint64_t _log{};
 	uint32_t _pilot_rejects{}, _pair_rejects{}, _queue_gaps{}, _grid_faults[4]{};
 	uint32_t _gyro{}, _accel{};
+	uint64_t _pilot_transfer{};
 	uint8_t _reset{}, _xy{}, _vxy{}, _z{}, _vz{};
 };
 

@@ -65,6 +65,7 @@ struct NavigationOutput {
 	vehicle_odometry_s o{};
 	uint64_t epoch{}, reference{};
 	double reference_lat_rad{}, reference_lon_rad{};
+	uint64_t impact_sample{}, impact_cut{};
 	uint64_t clip_gyro_start{}, clip_accel_start{};
 	bool heading_aided{};
 	bool had_xy{}, had_z{}, had_vxy{}, had_vz{};
@@ -357,6 +358,7 @@ struct NavigationOutput {
 		const float vn = static_cast<float>(v(1) * .01);
 		const float ve = static_cast<float>(v(0) * .01);
 		const float vd = static_cast<float>(-v(2) * .01);
+		const bool repaired = impact_sample && sample == impact_sample;
 
 		// Derivatives of corrected outputs, never across an epoch or validity gap.
 		l.ax = l.ay = l.az = l.z_deriv = NAN;
@@ -369,7 +371,7 @@ struct NavigationOutput {
 				l.ay = (ve - l.vy) * hz;
 			}
 
-			if (vz && l.v_z_valid) {
+			if (vz && l.v_z_valid && !repaired) {
 				l.az = (vd - l.vz) * hz;
 			}
 
@@ -398,7 +400,7 @@ struct NavigationOutput {
 			reset = true;
 		}
 
-		if (vz && had_vz && (restart || !l.v_z_valid)) {
+		if (vz && had_vz && (restart || repaired || !l.v_z_valid)) {
 			l.delta_vz = vd - l.vz;
 			++l.vz_reset_counter;
 			reset = true;
@@ -492,6 +494,7 @@ struct NavigationOutput {
 			packet.timestamp = now;
 			packet.imu = *paired;
 			packet.epoch = session;
+			packet.impact_cut = repaired ? impact_cut : 0;
 			packet.clip_gyro_start = clip_gyro_start;
 			packet.clip_accel_start = clip_accel_start;
 			clip_gyro_start = clip_accel_start = 0;

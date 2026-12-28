@@ -23,6 +23,7 @@
 #include "NavigationErrors.hpp"
 #include "NavigationOutput.hpp"
 #include "NavigationCycle.hpp"
+#include "ImpactRecovery.hpp"
 #include <uORB/topics/vehicle_air_data.h>
 #include <uORB/topics/kty_imu.h>
 #include <uORB/topics/kty_flight_state.h>
@@ -1204,6 +1205,8 @@ private:
 				_accuracy[0][1] = g.s_variance_m_s;
 				slot.delay = kty::PvtInput::simulationDelay(g.timestamp_sample, g.timestamp);
 				slot.observe(p, now, _epoch, false, pvtAirborne(now), g.timestamp_sample);
+				_impact_quality = !g.system_error && g.jamming_state <= 1 && g.spoofing_state <= 1
+						  && g.epv <= 3.f && g.s_variance_m_s > 0.f && g.s_variance_m_s <= .5f;
 			}
 		}
 
@@ -1775,6 +1778,12 @@ private:
 				perf_count(_invalid);
 				return;
 			}
+			_impact = {};
+			if (finite_clip && imu.delta_velocity_clipping == vehicle_imu_s::CLIPPING_Z && !second && !joined
+			    && _output->l.v_z_valid) {
+				_impact.start(accel_stamp, impactArm(imu.timestamp_sample), impactFix(), _prediction.velocity(2));
+			}
+
 			_reject_tail = false;
 			_clip_tail = true;
 			_joined_clip = joined;
@@ -1863,6 +1872,7 @@ private:
 			_bias.zero();
 			_aided_updates = 0;
 			resetPrediction();
+			_impact = {};
 			_epoch = imu.timestamp_sample;
 			_steps = 0;
 			_alignment = matrix::Quatd{};
@@ -1923,6 +1933,7 @@ private:
 		// Trapezoid integration shares one boundary sample with the next window.
 		if (bad_force || quarantine) {
 			_motion.interrupt();
+			if (quarantine && !bad_force && _impact.cut) { _impact.cut = accel_stamp; }
 			_clip_accel_end = accel_stamp;
 			// Keep the rate tracker on the same validated gyro as the quaternion.
 			_restart = _restart || !_gyro.update(gyro, gyro_dt, _gain);
@@ -2187,6 +2198,29 @@ private:
 
 	// The same MAX bank owns prediction, delayed observations, Z then XY
 	// feedback and the single decimated history write. No GPS requirement for Z.
+	kty::ImpactRecovery _impact{};
+	bool _impact_quality{};
+
+	uint64_t impactArm(uint64_t sample)
+	{
+		actuator_armed_s a{};
+		return _north_arm.copy(&a) && a.timestamp && a.timestamp <= sample && sample - a.timestamp <= 1250000
+		       && a.armed && !a.kill && !a.termination && !a.force_motor_stop && !a.in_esc_calibration_mode
+		       ? a.armed_time : 0;
+	}
+
+	kty::ImpactRecovery::Fix impactFix() const
+	{
+		const auto &p = _positions[0];
+		// Receipt-only receivers cannot date a fix relative to a short quarantine.
+		if (!_impact_quality || !p.local_sample || p.local_sample > p.receipt || p.receipt != p.state.last
+		    || !p.result.xyz || _arms[0].configured() || !usablePvt(0)) {
+			return {};
+		}
+
+		return {p.local_sample, p.epoch, p.device, p.result.up};
+	}
+
 	bool navigate(uint64_t sample, double dt, double force_dt, const matrix::Quatd &attitude, const matrix::Vector3d &force)
 	{
 		auto &nav = *_errors;
@@ -2305,6 +2339,17 @@ private:
 			if (nav.z.index >= 0 && slot.result.xyz && !nav.vertical_origin) {
 				nav.altitude = slot.result.alt - _output->gps_offset(2) - _prediction.position(2);
 				nav.vertical_origin = true;
+			}
+		}
+
+		if (_impact.cut) {
+			const auto cut = _impact.cut;
+			if (nav.xy.index != 0 || nav.z.index < 0 || !_output->l.v_z_valid || _output->navigation_interrupted
+			    || _output->attitude_interrupted || sample > now || now - sample > kty::Timing::pair_age_us) {
+				_impact = {};
+			} else if (_impact.observe(sample, impactArm(sample), impactFix(), _prediction.velocity(2))) {
+				_output->impact_sample = sample;
+				_output->impact_cut = cut;
 			}
 		}
 
