@@ -144,7 +144,8 @@ public:
 
 	bool step(Mode mode, const Pilot &pilot, const Nav &nav, QuadRateLoop::Sample s, double yaw,
 		  QuadRateLoop::Trace &trace, uint64_t position_entry = 0,
-		  Guidance guidance = Guidance::Pilot, double height_cm = 0., bool finish_takeoff = false)
+		  Guidance guidance = Guidance::Pilot, double height_cm = 0., bool finish_takeoff = false,
+		  bool mission_brake = false)
 	{
 		// Only a bin missing XY from before acquisition belongs to
 		// Altitude history. Do not skip a valid, fresh allocation or
@@ -412,7 +413,7 @@ public:
 				height.command = HeightControl::Command::Takeoff;
 				height.goal = height_cm;
 
-			} else if (_landing || entering || _guidance == Guidance::Land
+			} else if ((mission_brake && guidance == Guidance::Hold) || _landing || entering || _guidance == Guidance::Land
 				   || _guidance == Guidance::Route || _guidance == Guidance::RouteLand
 				   || (guidance == Guidance::Hold && _guidance == Guidance::Takeoff && !finish_takeoff)) {
 				// Even if XY loss invalidated LAND's target, its last
@@ -433,7 +434,8 @@ public:
 			// A repeated MAX lock normally preserves a captured position.
 			// Cancel a Navigator climb through the existing braking branch;
 			// natural completion sends Continue, not Lock.
-			height.release_position = _guidance == Guidance::Takeoff && guidance != Guidance::Takeoff
+			height.release_position = ((mission_brake && guidance == Guidance::Hold)
+						   || (_guidance == Guidance::Takeoff && guidance != Guidance::Takeoff))
 						  && height.command == HeightControl::Command::Lock;
 
 			// A new LAND after a go-around must brake and capture again,

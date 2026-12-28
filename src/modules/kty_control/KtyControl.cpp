@@ -288,6 +288,7 @@ private:
 
 	void stop(uint64_t now)
 	{
+		_mission_brake = false;
 		_landing.interrupt();
 		if (_driving) {
 			for (auto &axis : _growth) { axis = {}; }
@@ -456,14 +457,61 @@ private:
 				       hold ? v.nav_state_timestamp : 0);
 	}
 
+	bool missionHandover(const Status &v, uint64_t now)
+	{
+		const auto mission = Status::NAVIGATION_STATE_AUTO_MISSION;
+		const auto other = v.nav_state == mission ? _nav_state : v.nav_state;
+		const bool reactivated = v.nav_state == _nav_state && v.nav_state_timestamp != _nav_activation;
+		if ((!reactivated && v.nav_state != mission && _nav_state != mission)
+		    || (other != Status::NAVIGATION_STATE_AUTO_RTL && other != Status::NAVIGATION_STATE_AUTO_LOITER && other != mission)) {
+			return false;
+		}
+
+		actuator_armed_s auth{};
+		return _driving && _advanced && _trace.flight.airborne && !_h.historical
+		       && !_skipped_once && !_resume_sample && !_ramp_sequence && !_landing.active(_arm_time)
+		       && _mode == Modes::Mode::Position && !v.accepts_offboard_setpoints
+		       && _armed.copy(&auth) && auth.armed_time == _arm_time && auth.authorization_timestamp
+		       && auth.authorization_timestamp <= _sent && _clock.valid(now) && !overdue(now);
+	}
+
 	void output(unsigned code, uint64_t now)
 	{
 		Status v{};
 
 		if (code || !_running || !_vehicle.copy(&v) || !running(v)
-		    || v.armed_time != _arm_time || v.nav_state != _nav_state) {
+		    || v.armed_time != _arm_time) {
 			stop(now);
 			return;
+		}
+
+		// A queued pair of transitions can restore the same mode before output.
+		const bool reactivated = v.nav_state_timestamp != _nav_activation
+					 && (_nav_state == Status::NAVIGATION_STATE_AUTO_RTL
+					     || _nav_state == Status::NAVIGATION_STATE_AUTO_LOITER
+					     || _nav_state == Status::NAVIGATION_STATE_AUTO_MISSION);
+
+		if (v.nav_state != _nav_state || reactivated) {
+			if (!missionHandover(v, now)) {
+				stop(now);
+				return;
+			}
+
+			// Only a common braking command can survive the switch. Drop
+			// a crossed route result without renewing the previous sample.
+			_landing.interrupt();
+
+			if (v.nav_state == Status::NAVIGATION_STATE_AUTO_MISSION
+			    || _nav_state == Status::NAVIGATION_STATE_AUTO_MISSION || reactivated) {
+				_mission_boundary = v.nav_state_timestamp;
+			}
+
+			if (_guidance != Guidance::Hold || _finish_takeoff) {
+				_modes.rejectCandidate(_sent_throttle);
+				_trace.allocation_time = 0;
+				_mission_brake = true;
+				return;
+			}
 		}
 
 		// Only the current result matters. An observer tick may have no new
@@ -584,6 +632,12 @@ private:
 		_stall_reported = false;
 		_sent = sample;
 		_sent_nav = v.nav_state;
+		// An observer-only tick or a rejected result cannot complete the brake.
+		if (_guidance == Guidance::Hold || (v.nav_state != Status::NAVIGATION_STATE_AUTO_MISSION
+						  && v.nav_state != Status::NAVIGATION_STATE_AUTO_RTL
+						  && v.nav_state != Status::NAVIGATION_STATE_AUTO_LOITER)) {
+			_mission_brake = false;
+		}
 		_sent_throttle = bound.published(_trace.throttle);
 		_modes.retainPublishedThrottle(_trace, _sent_throttle);
 		_skipped_once = false;
@@ -1137,7 +1191,10 @@ private:
 		// alone is insufficient: PrecLand can republish a prior LAND
 		// without refreshing the target's own timestamp. Likewise a
 		// cached TAKEOFF revision must not re-enter height control.
-		if (!v.nav_state_timestamp || _navigator_status.timestamp < v.nav_state_timestamp
+		// A retained Loiter or RTL target must not resurrect a task target across a mission boundary.
+		if (((v.nav_state == Status::NAVIGATION_STATE_AUTO_LOITER || v.nav_state == Status::NAVIGATION_STATE_AUTO_RTL)
+		     && sp.timestamp <= _mission_boundary)
+		    || !v.nav_state_timestamp || _navigator_status.timestamp < v.nav_state_timestamp
 		    || (v.nav_state != Status::NAVIGATION_STATE_AUTO_LOITER && sp.timestamp < v.nav_state_timestamp)) {
 			return false;
 		}
@@ -1291,7 +1348,8 @@ private:
 			}
 		}
 
-		const bool automatic = v.nav_state == Status::NAVIGATION_STATE_AUTO_TAKEOFF
+		const bool automatic = v.nav_state == Status::NAVIGATION_STATE_AUTO_MISSION
+				       || v.nav_state == Status::NAVIGATION_STATE_AUTO_TAKEOFF
 				       || v.nav_state == Status::NAVIGATION_STATE_AUTO_RTL
 				       || v.nav_state == Status::NAVIGATION_STATE_AUTO_LOITER
 				       || v.nav_state == Status::NAVIGATION_STATE_AUTO_LAND
@@ -1316,6 +1374,23 @@ private:
 		if (!v.timestamp || v.timestamp > now || !_configured) { return 3; }
 
 		peak(_sensor_peak, _h.timestamp - stamp);
+		if (_nav_state != v.nav_state || _nav_activation != v.nav_state_timestamp) {
+			if (v.nav_state == Status::NAVIGATION_STATE_AUTO_MISSION) {
+				_mission_brake = true;
+
+			} else if (_nav_state == v.nav_state && _nav_activation
+				   && (v.nav_state == Status::NAVIGATION_STATE_AUTO_RTL
+				       || v.nav_state == Status::NAVIGATION_STATE_AUTO_LOITER)) {
+				// The observer may have missed both edges of a quick round trip.
+				_mission_boundary = v.nav_state_timestamp;
+				_mission_brake = _mission_brake || _guidance != Guidance::Hold || _finish_takeoff;
+
+			} else if (_nav_state == Status::NAVIGATION_STATE_AUTO_MISSION) {
+				_mission_boundary = v.nav_state_timestamp;
+			}
+		}
+
+		_nav_activation = v.nav_state_timestamp;
 		if (_nav_state != v.nav_state) { _ramp_sequence = false; }
 		_nav_state = v.nav_state;
 		const auto previous_mode = _mode;
@@ -1340,6 +1415,13 @@ private:
 			} else if (previous_guidance != Guidance::Hold) {
 				_finish_takeoff = false;
 			}
+			break;
+		case Status::NAVIGATION_STATE_AUTO_MISSION:
+			// A triplet alone cannot prove mission ownership. Brake with the
+			// existing Hold controller; do not start a takeoff or follow it.
+			_finish_takeoff = false;
+			_mode = Modes::Mode::Position;
+			_guidance = Guidance::Hold;
 			break;
 		case Status::NAVIGATION_STATE_AUTO_RTL:
 			_mode = Modes::Mode::Position;
@@ -1511,7 +1593,7 @@ private:
 		const bool route_mode = v.nav_state == Status::NAVIGATION_STATE_AUTO_RTL
 					|| v.nav_state == Status::NAVIGATION_STATE_AUTO_LOITER;
 
-		if (flying && route_mode && _mode == Modes::Mode::Position
+		if (!_mission_brake && flying && route_mode && _mode == Modes::Mode::Position
 		    && !_landing.active(_arm_time) && routeTarget(v, l, now, nav)) {
 			_guidance = _triplet.current.type == position_setpoint_s::SETPOINT_TYPE_LAND ?
 				    Guidance::RouteLand : Guidance::Route;
@@ -1664,7 +1746,7 @@ private:
 			_modes.missingPilotRamp(_driving && _running && _climb && _ramp_sequence && !s.stopped, _sent_throttle);
 		}
 
-		if (!_modes.step(_mode, pilot, nav, s, yaw, _trace, _position_entry, _guidance, double(_height) * 100., _finish_takeoff)) { return false; }
+		if (!_modes.step(_mode, pilot, nav, s, yaw, _trace, _position_entry, _guidance, double(_height) * 100., _finish_takeoff, _mission_brake)) { return false; }
 
 		if (_trace.allocation_time == s.time_us) {
 			_candidate_start = entered;
@@ -1743,6 +1825,9 @@ private:
 	uint64_t _takeoff_entry{};
 	uint64_t _pad_target{};
 	bool _finish_takeoff{};
+	bool _mission_brake{};
+	uint64_t _nav_activation{};
+	uint64_t _mission_boundary{};
 #if defined(KTY_SITL_RECEIPTS)
 	kty::SitlLandingProbe _landing_probe{};
 	uORB::Publication<kty_landing_probe_s> _probe_pub{ORB_ID(kty_landing_probe)};
