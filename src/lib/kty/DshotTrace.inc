@@ -105,6 +105,7 @@ static void kty_bdshot_select(uint8_t timer, uint8_t channel, uint8_t status)
 	r->capture_begin_us = 0;
 	r->capture_enabled_us = 0;
 	r->bits = 0;
+	r->payload = 0;
 	r->tx_us = kty_outstanding[timer].start_us;
 	r->selected_us = hrt_absolute_time();
 	r->output = output_channel_from_timer_channel(timer, channel);
@@ -132,7 +133,10 @@ static void kty_bdshot_result(uint8_t timer, uint8_t result, const struct BDShot
 		// ambiguous EDT type zero, empty periods and failed DMA transfers.
 		if (out < MAX_TIMER_IO_CHANNELS && packet->type == DSHOT_EDT_ERPM
 		    && r->tx_sequence && r->epoch == kty_dshot_trace.epoch
-		    && (r->dma_status & DMA_STATUS_TCIF) && !(r->dma_status & DMA_STATUS_ERROR)
+		    && (r->dma_status & DMA_STATUS_TCIF)
+		    // On H7 DMA_STATUS_ERROR omits FIFO errors. Only TC with optional HT is unambiguous.
+		    && !(r->dma_status & ~DMA_STATUS_SUCCESS)
+		    && r->tx_us <= r->selected_us && r->selected_us <= r->capture_begin_us
 		    && r->capture_begin_us && r->capture_begin_us <= r->capture_enabled_us
 		    && r->capture_enabled_us <= now && r->bits >= 18 && r->bits <= 24
 		    && (r->payload & 0x1ff) && (!_edt_enabled || (r->payload & 0x100))) {
