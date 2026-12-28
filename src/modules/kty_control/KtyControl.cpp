@@ -464,7 +464,10 @@ private:
 	{
 		const bool mission = v.nav_state == Status::NAVIGATION_STATE_AUTO_MISSION;
 
-		if (_saw_mission && !mission) {
+		if (mission && !_saw_mission) {
+			_mission_brake = true;
+
+		} else if (_saw_mission && !mission) {
 			_mission_boundary = v.nav_state_timestamp;
 		}
 
