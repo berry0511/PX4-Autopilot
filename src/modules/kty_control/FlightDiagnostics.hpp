@@ -12,6 +12,19 @@ namespace kty
 class FlightDiagnostics
 {
 public:
+	// All boundaries are existing timestamps. No clock reads or new publications.
+	struct Stages {
+		uint64_t tick, read, entered, evaluated;
+		uint32_t generation;
+		bool fresh;
+	};
+
+	void observed(const QuadRateLoop::Trace &trace)
+	{
+		_missing += trace.drive_missing;
+		_reseed += !trace.drive_missing && !trace.drive_known;
+	}
+
 	void endWindow()
 	{
 		_until = 0;
@@ -22,7 +35,7 @@ public:
 
 	void accepted(uint64_t arm, uint64_t checked, uint64_t sample, uint64_t stick, float throttle,
 		      unsigned nav, HeightControl::Command command, const QuadRateLoop::Trace &trace,
-		      float position, float velocity, float acceleration, float imu, float sent, bool idle)
+		      float position, float velocity, float acceleration, float imu, float sent, bool idle, Stages stages = {})
 	{
 		if (arm != _arm) {
 			endWindow();
@@ -95,11 +108,24 @@ public:
 		d[53] = float(z.trajectory.value);
 		stamp(54, trace.allocation_time);
 		d[56] = float(trace.vertical.gain);
+		_success_extended = stages.tick && stages.tick == trace.allocation_time
+				    && std::isfinite(z.diagnostic_jerk);
+		if (_success_extended) {
+			_success[0] = float(trace.vertical.force);
+			_success[1] = float(trace.vertical_cosine);
+			_success[2] = float(z.diagnostic_jerk);
+			_success[3] = float(trace.predicted_drive);
+			_success[4] = float(_missing);
+			_success[5] = float(_reseed);
+			_success[6] = float(unsigned(trace.drive_missing) | (unsigned(trace.drive_known) << 1)
+					    | (unsigned(trace.causal_drive) << 2) | (unsigned(stages.fresh) << 3));
+			times(_success + 7, stages, checked);
+		}
 		_ready = true;
 	}
 
 	void rejected(uint64_t arm, uint64_t checked, uint64_t gyro, uint64_t accel, uint64_t read_delay,
-		      uint64_t entered, unsigned reason, bool fresh, unsigned total)
+		      uint64_t entered, unsigned reason, bool fresh, unsigned total, Stages stages = {})
 	{
 		// Latest event has its own arm and endpoints. Counter gaps reveal coalescing.
 		auto *d = _packet.data;
@@ -112,6 +138,12 @@ public:
 		d[39] = float(checked - entered);
 		d[40] = fresh ? 1.f : 0.f;
 		stamp(41, arm);
+		_reject_extended = stages.tick != 0;
+		if (_reject_extended) {
+			_reject[0] = float(stages.tick / 1000000);
+			_reject[1] = float(stages.tick % 1000000);
+			times(_reject + 2, stages, checked);
+		}
 		_repeats = 3;
 	}
 
@@ -132,19 +164,50 @@ public:
 		_packet.data[1] = ready ? float(_count) : 0.f;
 		_packet.data[57] = float(_repeats);
 
-		if (publisher.publish(_packet)) {
+		if (send(publisher, ready)) {
 			if (ready) { _count = 0; }
 			if (_repeats) { --_repeats; }
 		}
 	}
 
 private:
+	// Keep the wire copy off the nested observer/allocator stack. A mixed frame
+	// retains both original payloads. Never mutate a held rejection for a brake.
+	template<class Publisher>
+	__attribute__((noinline)) bool send(Publisher &publisher, bool ready)
+	{
+		if ((ready && !_repeats && _success_extended) || (!ready && _repeats && _reject_extended)) {
+			auto wire = _packet;
+			memcpy(wire.name, "KTY_ZT2", 8);
+			if (ready) {
+				memcpy(wire.data + 30, _success, sizeof(_success));
+			} else {
+				memcpy(wire.data + 2, _reject, sizeof(_reject));
+			}
+			return publisher.publish(wire);
+		}
+		return publisher.publish(_packet);
+	}
+
+	static void times(float *dst, const Stages &s, uint64_t checked)
+	{
+		dst[0] = float(s.entered - s.tick);
+		dst[1] = float(s.entered - s.read);
+		dst[2] = float(s.evaluated - s.entered);
+		dst[3] = float(checked - s.evaluated);
+		dst[4] = float(s.generation >> 16);
+		dst[5] = float(s.generation & 65535u);
+	}
+
 	void stamp(unsigned index, uint64_t us)
 	{
 		_packet.data[index] = float(us / 1000000);
 		_packet.data[index + 1] = float(us % 1000000);
 	}
 
+	float _success[13]{}, _reject[8]{};
+	uint16_t _missing{}, _reseed{};
+	bool _success_extended{}, _reject_extended{};
 	debug_array_s _packet{};
 	uint64_t _next{}, _arm{}, _until{};
 	unsigned _count{}, _sequence{}, _repeats{};

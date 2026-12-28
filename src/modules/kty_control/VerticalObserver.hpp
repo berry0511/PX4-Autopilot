@@ -74,6 +74,10 @@ public:
 		return true;
 	}
 
+	// Diagnostic access to the predictor before phase two, never a control input.
+	double predictedDrive() const { return _drive; }
+	bool driveKnown() const { return _drive_known; }
+
 	// Phase 2: accept the completed allocation, including a held output on divider ticks.
 	bool feedback(double thrust, double cosine, bool valid_input = true)
 	{

@@ -206,6 +206,8 @@ public:
 		RateObserver::Estimate axes[3]{};
 		double notch_hz[3][2]{}; // tracked centers; high bands may be bypassed
 		VerticalObserver::Estimate vertical{};
+		double predicted_drive{}, vertical_cosine{};
+		bool drive_known{}, causal_drive{}, drive_missing{};
 		matrix::Vector3d filtered_acceleration{};
 #ifdef KTY_PX4_ALLOCATION
 		Applied allocation{};
@@ -647,6 +649,12 @@ private:
 #ifdef KTY_PX4_ALLOCATION
 		_drive_completion = missing ? 0 : _held.completed;
 #endif
+		frame.predicted_drive = _vertical.predictedDrive();
+		frame.drive_known = _vertical.driveKnown();
+		frame.drive_missing = missing;
+		frame.causal_drive = causal_drive;
+		frame.vertical_cosine = s.cosine;
+
 		if (!_vertical.feedback(_held.collective, s.cosine, !missing)) {
 			return invalidate();
 		}

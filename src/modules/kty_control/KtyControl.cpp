@@ -496,6 +496,12 @@ private:
 
 	void output(unsigned code, uint64_t now)
 	{
+		const uint64_t evaluated = now;
+		const auto stages = [&]() {
+			return kty::FlightDiagnostics::Stages{_clock.tick(), _h.timestamp + _read_delay, _candidate_start,
+							     evaluated, _generation, _fresh_history};
+		};
+
 		Status v{};
 
 		if (code || !_running || !_vehicle.copy(&v) || !running(v)
@@ -589,7 +595,7 @@ private:
 			const auto record_rejection = [&]() {
 				_diagnostics.rejected(_arm_time, now, _h.imu.timestamp_sample, _h.accel_end, _read_delay,
 						      _candidate_start, sample < _arm_time ? 1u : (sample > now ? 2u : 3u),
-						      _fresh_history, _commit_expired);
+						      _fresh_history, _commit_expired, stages());
 			};
 
 			if (!_first_failure) {
@@ -701,7 +707,7 @@ private:
 			_diagnostics.accepted(_arm_time, now, sample, _pilot_stamp, _diagnostic_stick, _nav_state,
 					      _modes.heightCommand(), _trace, l.z_valid ? -l.z : NAN, -l.vz,
 					      PX4_ISFINITE(l.az) ? -l.az : _h.up_acceleration, _h.up_acceleration,
-					      float(_sent_throttle), idle);
+					      float(_sent_throttle), idle, stages());
 		} else {
 			_diagnostics.endWindow();
 		}
@@ -874,6 +880,7 @@ private:
 			} else {
 				// Only an observer advanced on this tick can supply a command.
 				output(code, hrt_absolute_time());
+				if (_advanced) { _diagnostics.observed(_trace); }
 			}
 		}
 

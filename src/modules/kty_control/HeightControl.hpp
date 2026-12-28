@@ -39,6 +39,7 @@ public:
 		Command mode{Command::Position}; // next update
 		AngleTracker::Jet trajectory{};
 		double velocity{}, acceleration{}, boost{}, error{}, throttle{};
+		double diagnostic_jerk{NAN}; // absent on ground/ramp paths
 	};
 
 	// Enter height hold in flight without re-running the ground takeoff ramp.
@@ -216,6 +217,7 @@ public:
 		const auto vel = AngleTracker::response(2., dv > 0. ? 250. : 200., {dv, feed - eso.acceleration, 0., 0.});
 		out.acceleration = vel.value + feed;
 		const double jerk = vel.first + pos.second + _ref.third;
+		out.diagnostic_jerk = jerk;
 
 		// Source keeps a signed float timer, clearing on a sign reversal.
 		if (dv > 7. && _duration >= 0.f) {

@@ -262,7 +262,7 @@ are capped at the vector span. The same span scales stick error. This
 does not change vertical guidance, automatic navigation, braking or
 tilt limits. A speed setting is not a qualified flight envelope.
 
-### Vertical brake and commit diagnostics (debug_array 744, KTY_ZT1)
+### Vertical brake and commit diagnostics (debug_array 744, KTY_ZT1 or KTY_ZT2)
 
 Read by ID, not array position in the log. 743 and its first failure keep
 their existing meaning. 744 is best effort on the same latest-value topic,
@@ -298,3 +298,29 @@ use the original sensor timestamps; a publish is not evidence of SD storage.
   read (0 cached), [41:43] reject arm. [57] repeats remaining including
   this one. Deduplicate on rejection count and check time. Events may
   coalesce; never attribute a repeat to a subsequent flight or commit.
+
+KTY_ZT2 (same 744 packet size, scheduler and ID) extends **only** the
+unused half of an unmixed publication copy. Always test [1] and [57]
+before decoding either half. Mixed reports, missing stage metadata and
+non-finite brake jerk stay ZT1. Old names never imply extensions.
+
+* Success only ([1]>0, [57]=0): [30] vertical ESO predicted force cm/s²
+  with prior drive and prior valid feedback cosine; [31] current
+  HeightControl cosine (NOT the cosine inside [30]); [32] complete demand
+  jerk cm/s³; [33] drive % before this feedback. Use [30] directly.
+  [34,35] missing and drive reseed counts before this observer step,
+  modulo 65536 since module start, including observer-only steps.
+  [36] bits 0..3: missing now, drive known before feedback, prior drive
+  time causal to a new acceleration, fresh history. These flags alone
+  do not prove a gain change. [37..42] six timing fields below.
+* Reject only ([1]=0, [57]>0): [2:4] original model tick, [4..9] six
+  timing fields of that rejection, not the later retry. The legacy
+  reject arm, check, reason, history freshness and repeat rules remain.
+* Timing fields: observer entry minus tick, entry minus history read,
+  output entry minus observer entry, final check minus output entry (us),
+  history generation high/low 16 bits. The last two durations sum to
+  entry-to-check; the first two overlap. Wall time includes interrupts;
+  not CPU time, allocator completion, or direct evidence of preemption.
+  No added timer reads. Not all suppressed slots reach output. No
+  per-axis feedback timestamps, attribution of individual task switches,
+  motor delivery or guaranteed sampling are implied.
