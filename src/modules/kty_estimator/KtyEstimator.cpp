@@ -1407,6 +1407,39 @@ private:
 		processImu();
 	}
 
+	using Loss = kty_attitude_loss_s;
+
+	// Diagnostics only. Never read the clock or affect an acceptance decision.
+	void rememberLoss(const vehicle_imu_s &imu, uint64_t accel, uint8_t reason, uint16_t conditions,
+			  bool bad = false)
+	{
+		if (!_output || !_output->last_public) { return; }
+
+		auto &d = _output->pending_loss;
+
+		if (d.timestamp_sample == _output->last_public) { return; }
+
+		d = {};
+		d.timestamp_sample = _output->last_public;
+		d.reason = reason;
+		d.conditions = conditions;
+		d.gyro_end = imu.timestamp_sample;
+		d.accel_end = accel;
+		d.accel_clipping = imu.delta_velocity_clipping;
+		d.gyro_clipping = imu.delta_angle_clipping;
+		const auto recent = [&imu](uint64_t t) {
+			return t && imu.timestamp_sample > t && imu.timestamp_sample - t < 100000;
+		};
+		d.previous_bad = uint8_t(recent(_last_clip) + recent(_prior_clip));
+
+		if (bad) {
+			const bool contiguous = _clip_accel_end && _last_clip == _last.timestamp_sample
+						&& imu.timestamp_sample > _last_clip && imu.timestamp_sample - _last_clip == imu.delta_angle_dt
+						&& accel > imu.delta_velocity_dt && accel - imu.delta_velocity_dt == _clip_accel_end;
+			d.consecutive_bad = contiguous ? uint8_t(1 + _diagnostic_run) : 1;
+		}
+	}
+
 	void processImu()
 	{
 		stepImu();
@@ -1651,6 +1684,8 @@ private:
 #endif
 
 			if (invalid_packet) {
+				rememberLoss(imu, accel_stamp, Loss::PACKET, (packet.data_gap ? Loss::DATA_GAP : 0)
+					     | (sequence_gap ? Loss::SEQUENCE_GAP : 0));
 				_raw_gap.fetch_add(1);
 				_restart = true;
 				perf_count(_invalid);
@@ -1689,6 +1724,8 @@ private:
 		    || !imu.delta_velocity_dt || imu.delta_velocity_dt > max_age_us
 		    || imu.delta_angle_clipping
 		    || !delta.isAllFinite()) {
+			rememberLoss(imu, accel_stamp, Loss::INPUT, (rejected_tail ? Loss::REJECTED_TAIL : 0)
+				     | (_reselect ? Loss::RESELECT : 0), bad_force);
 			_restart = true;
 			perf_count(_invalid);
 			return;
@@ -1739,6 +1776,12 @@ private:
 		if (_clip_accel_end && (expired || queue_gap || calibration || time_gap
 					|| imu.timestamp_sample - _last.timestamp_sample != imu.delta_angle_dt
 					|| accel_stamp <= imu.delta_velocity_dt || accel_stamp - imu.delta_velocity_dt != _clip_accel_end)) {
+			rememberLoss(imu, accel_stamp, Loss::CONTINUITY,
+				     (expired ? Loss::EXPIRED : 0) | (queue_gap ? Loss::QUEUE_GAP : 0)
+				     | (calibration ? Loss::CALIBRATION : 0) | (time_gap ? Loss::TIME_GAP : 0)
+				     | (imu.timestamp_sample - _last.timestamp_sample != imu.delta_angle_dt ? Loss::GYRO_BREAK : 0)
+				     | (accel_stamp <= imu.delta_velocity_dt || accel_stamp - imu.delta_velocity_dt != _clip_accel_end
+					? Loss::ACCEL_BREAK : 0), bad_force);
 			_clip_accel_end = 0;
 			_restart = true;
 			perf_count(_invalid);
@@ -1774,6 +1817,13 @@ private:
 			    || _restart || queue_gap || calibration || time_gap || _initialization != tilt_aligned
 			    || imu.timestamp_sample - _last.timestamp_sample != imu.delta_angle_dt
 			    || exhausted || (repeated && !second && (!finite_clip || !_last_finite_clip))) {
+				rememberLoss(imu, accel_stamp, Loss::BAD_FORCE,
+					     (exhausted ? Loss::EXHAUSTED : 0) | (joined ? Loss::JOINED : 0)
+					     | (queue_gap ? Loss::QUEUE_GAP : 0) | (calibration ? Loss::CALIBRATION : 0)
+					     | (time_gap ? Loss::TIME_GAP : 0)
+					     | (imu.timestamp_sample - _last.timestamp_sample != imu.delta_angle_dt ? Loss::GYRO_BREAK : 0)
+					     | (!second && !joined && accel_stamp - imu.delta_velocity_dt != _previous_acc_end
+						? Loss::ACCEL_BREAK : 0), true);
 				_restart = true;
 				perf_count(_invalid);
 				return;
@@ -1787,6 +1837,7 @@ private:
 			_reject_tail = false;
 			_clip_tail = true;
 			_joined_clip = joined;
+			_diagnostic_run = second ? 2 : 1;
 			_prior_clip = _last_clip;
 			_last_clip = imu.timestamp_sample;
 			_last_finite_clip = finite_clip;
@@ -1797,6 +1848,8 @@ private:
 		}
 
 		if (_restart || queue_gap || calibration || time_gap) {
+			rememberLoss(imu, accel_stamp, Loss::EPOCH, (queue_gap ? Loss::QUEUE_GAP : 0)
+				     | (calibration ? Loss::CALIBRATION : 0) | (time_gap ? Loss::TIME_GAP : 0));
 			_clip_tail = false;
 			_joined_clip = false;
 			_previous_acc_end = _clip_accel_end = 0;
@@ -1937,6 +1990,7 @@ private:
 			_clip_accel_end = accel_stamp;
 			// Keep the rate tracker on the same validated gyro as the quaternion.
 			_restart = _restart || !_gyro.update(gyro, gyro_dt, _gain);
+			if (_restart) { rememberLoss(imu, accel_stamp, Loss::PROPAGATION, 0); }
 			_last = imu;
 			perf_count(_invalid);
 			return;
@@ -1994,6 +2048,7 @@ private:
 		_previous_acc_end = accel_stamp;
 		_previous_acc = rotated;
 		_last = imu;
+		if (_restart) { rememberLoss(imu, accel_stamp, Loss::PROPAGATION, 0); }
 		perf_count(_restart ? _invalid : _accepted);
 	}
 
@@ -2762,6 +2817,7 @@ private:
 	uint64_t _previous_acc_end{}, _clip_accel_end{};
 	bool _clip_tail{}, _reject_tail{}, _joined_clip{};
 	uint64_t _last_clip{}, _prior_clip{};
+	uint8_t _diagnostic_run{};
 	bool _last_finite_clip{};
 	float _gain{}, _mag_gain{};
 	kty::MagneticInputs _fields{};

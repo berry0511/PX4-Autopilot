@@ -39,13 +39,26 @@ struct NavigationOutput {
 	{
 		interruptAttitude();
 
-		if (last_public && loss.publish(kty_attitude_loss_s{now, last_public})) {
+		if (!last_public) { return; }
+
+		if (pending_loss.timestamp_sample != last_public) {
+			pending_loss = {};
+			pending_loss.timestamp_sample = last_public;
+		}
+
+		// As before, a retry uses the current publication time. Keep the
+		// original diagnostic cause until success or a new public attitude.
+		pending_loss.timestamp = now;
+
+		if (loss.publish(pending_loss)) {
 			last_public = 0;
+			pending_loss = {};
 		}
 	}
 
 	const bool vehicle_enabled;
 	uint64_t last_public{};
+	kty_attitude_loss_s pending_loss{};
 	uint64_t published_epoch{}; // Only the public attitude sink confirms a completed start.
 	uORB::Publication<kty_attitude_loss_s> loss{ORB_ID(kty_attitude_loss)};
 	uORB::Publication<kty_control_history_s> history{ORB_ID(kty_control_history)};

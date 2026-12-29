@@ -686,6 +686,18 @@ private:
 		reportFlight(hrt_absolute_time(), sample);
 		if (_guidance == Guidance::Pilot && _pilot_record.timestamp_sample == sample && now >= _next_pilot_record) {
 			_next_pilot_record = now + 50000;
+			// The candidate is committed. Never substitute a requested differential
+			// for missing allocation evidence, or label it a motor measurement.
+			auto &d = _pilot_record;
+			const auto &feedback = _trace.allocation;
+			d.yaw_target_rate = float(_trace.tracking.rate(2));
+			d.yaw_target_accel = float(_trace.tracking.acceleration(2));
+			d.yaw_rate_estimate = float(_trace.axes[2].rate);
+			d.yaw_disturbance = float(_trace.axes[2].filtered);
+			d.yaw_effectiveness = float(_trace.effectiveness(2));
+			d.yaw_request = float(_trace.request(2));
+			d.yaw_feedback_time = feedback.missing ? 0 : feedback.completed;
+			d.yaw_feedback = d.yaw_feedback_time ? float(feedback.realized(2)) : NAN;
 			_pilot_record.timestamp = hrt_absolute_time();
 			_pilot_status.publish(_pilot_record);
 		}
@@ -1847,6 +1859,7 @@ private:
 				d.wind_joined_pairs = _wind.joinedPairs();
 				d.roll = float(pilot.roll);
 				d.pitch = float(pilot.pitch);
+				d.yaw_stick = float(pilot.yaw);
 				d.mode = static_cast<uint8_t>(_mode);
 				d.heading_aided = _h.local.heading_good_for_control;
 				d.yaw_enu_rad = float(yaw);
