@@ -793,6 +793,7 @@ private:
 
 		if (_fields.blocked & (1u << 1)) { _mag_peak.clear(); }
 
+		_mag_peak.expire(now, kty::Timing::progress_limit_us);
 		_mag_peak.report(d);
 		_mag_debug.publish(d);
 	}
@@ -940,13 +941,14 @@ private:
 			const auto corrected = _frames.correction.rotateVector(field);
 			const double residual = atan2(corrected(1), corrected(0));
 			const double prior_angle = slot.last_angle;
-			const double prior_width = slot.high - slot.low;
+			const double prior_low = slot.low, prior_high = slot.high;
 			slot.updateScore(residual, field.norm(), dt);
 
 			if (i == 1 && !(_fields.blocked & (1u << 1))) {
+				const double diff = residual - prior_angle;
+				const double expansion = kty::MagneticPeak::growth(diff, prior_low, prior_high, dt);
 				_mag_peak.observe(sample, gyro_us, accel_us, slot.sample.device_id, slot.sample.calibration_count,
-						  slot.tracker.value, _alignment, residual - prior_angle,
-						  (slot.high - slot.low) - prior_width * (1. - .8 * dt));
+						  slot.tracker.value, _alignment, diff, expansion);
 				scored_peak_slot = true;
 			}
 
@@ -1460,6 +1462,7 @@ private:
 	void processImu()
 	{
 		stepImu();
+		if (_restart || _reselect) { _mag_peak.clear(); }
 		// Hard faults can be followed by indefinitely invalid or absent input.
 		if (_restart && _output) { _output->withdrawAttitude(hrt_absolute_time()); }
 	}
@@ -1770,6 +1773,7 @@ private:
 						      || imu.accel_calibration_count != _last.accel_calibration_count);
 
 		if (switched) {
+			_mag_peak.clear();
 			// The online gyro residual belongs to the prior physical unit.
 			// Keep the attitude, navigation filters and flight epoch.
 			_bias.zero();
@@ -2003,6 +2007,7 @@ private:
 #endif
 		// Trapezoid integration shares one boundary sample with the next window.
 		if (bad_force || quarantine) {
+			_mag_peak.clear();
 			_motion.interrupt();
 			if (quarantine && !bad_force && _impact.cut) { _impact.cut = accel_stamp; }
 			_clip_accel_end = accel_stamp;
@@ -2537,6 +2542,7 @@ private:
 		const double ratio = length / static_cast<double>(CONSTANTS_ONE_G);
 
 		if (!(length > 0.)) {
+			_mag_peak.clear();
 			resetPrediction();
 			return;
 		}
@@ -2578,6 +2584,7 @@ private:
 		const bool first_scan = _output && _output->vehicle_enabled
 					&& (!_frames.initial_scan_done || _output->published_epoch != _epoch);
 		if (first_scan && !readyForScan(integral, seed_force)) {
+			_mag_peak.clear();
 			return;
 		}
 

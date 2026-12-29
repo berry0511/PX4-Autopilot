@@ -19,6 +19,24 @@ public:
 		_peak = 0;
 	}
 
+	// Same half-turn convention as MagneticInputs::Slot::updateScore.
+	static double angle(double diff)
+	{
+		return diff > M_PI || diff < -M_PI ? matrix::wrap_pi(diff) : diff;
+	}
+
+	static double growth(double delta, double low, double high, double dt)
+	{
+		const double rate = angle(delta) * (1. / dt);
+		const double excess = rate > high ? rate - high : (rate < low ? low - rate : 0.);
+		return (1. - .8 * dt) * excess;
+	}
+
+	void expire(uint64_t now, uint64_t allowed)
+	{
+		if (_last && (now < _last || now - _last > allowed)) { clear(); }
+	}
+
 	void observe(uint64_t sample, uint32_t gyro, uint32_t accel, uint32_t device, uint8_t calibration,
 		     const V &field, const Q &alignment, double delta, double expansion)
 	{
@@ -68,9 +86,9 @@ public:
 			return;
 		}
 
-		const double field = matrix::wrap_pi(atan2(b(1), b(0)) - atan2(a(1), a(0)));
+		const double field = angle(atan2(b(1), b(0)) - atan2(a(1), a(0)));
 		constexpr double deg = 180. / M_PI;
-		d.peak_rate = float(matrix::wrap_pi(_delta) * deg * 1.e6 / _gyro_us);
+		d.peak_rate = float(angle(_delta) * deg * 1.e6 / _gyro_us);
 		d.peak_field = float(field * deg * 1.e6 / _gyro_us);
 		d.expansion = float(_expansion * deg);
 		d.gyro_us = _gyro_us;
