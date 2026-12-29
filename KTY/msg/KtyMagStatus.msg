@@ -37,3 +37,11 @@ float32 imu_jerk_xy # cm/s^3
 float32 pvt_jerk_xy # cm/s^3
 uint32 motion_updates # qualified steps since estimator startup
 uint64 last_motion_sample # most recent qualified IMU time, not an aid validity flag
+
+# Slot index 1, largest positive rate-envelope expansion since prior report.
+uint64 peak_sample # [us] IMU sample; 0 invalid, not the magnetometer timestamp
+float32 peak_rate # [deg/s] signed total used by direction scoring
+float32 peak_field # [deg/s] signed tracker-only delta at fixed current tilt
+float32 expansion # [deg/s] increase relative to unforced envelope decay
+uint16 gyro_us # [us] current scoring interval
+uint16 prior_accel_us # [us] previous acceleration integration interval

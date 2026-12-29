@@ -3,6 +3,7 @@
 #include <lib/kty/Timing.hpp>
 #include "AidedTilt.hpp"
 #include "MagneticInputs.hpp"
+#include "MagneticPeak.hpp"
 #include "HeadingNotice.hpp"
 #include <uORB/topics/kty_mag_status.h>
 #include <uORB/topics/actuator_armed.h>
@@ -790,6 +791,9 @@ private:
 			}
 		}
 
+		if (_fields.blocked & (1u << 1)) { _mag_peak.clear(); }
+
+		_mag_peak.report(d);
 		_mag_debug.publish(d);
 	}
 
@@ -881,12 +885,13 @@ private:
 	}
 
 	// Magnetic residuals stay in the pre-absolute frame.
-	void trackHeading([[maybe_unused]] uint64_t sample, double dt)
+	void trackHeading(uint64_t sample, double dt, uint32_t gyro_us, uint32_t accel_us)
 	{
 		kty::HeadingSelection::Source sources[kty::HeadingSelection::count]{};
 		unsigned mask = 0;
 
 		double previous[3]{};
+		bool scored_peak_slot = false;
 
 		for (int i = 0; i < 3; ++i) {
 			auto &slot = _fields.slots[i];
@@ -934,11 +939,23 @@ private:
 
 			const auto corrected = _frames.correction.rotateVector(field);
 			const double residual = atan2(corrected(1), corrected(0));
+			const double prior_angle = slot.last_angle;
+			const double prior_width = slot.high - slot.low;
 			slot.updateScore(residual, field.norm(), dt);
+
+			if (i == 1 && !(_fields.blocked & (1u << 1))) {
+				_mag_peak.observe(sample, gyro_us, accel_us, slot.sample.device_id, slot.sample.calibration_count,
+						  slot.tracker.value, _alignment, residual - prior_angle,
+						  (slot.high - slot.low) - prior_width * (1. - .8 * dt));
+				scored_peak_slot = true;
+			}
+
 			sources[i] = {slot.score, residual};
 			previous[i] = slot.last_angle;
 			mask |= 1u << i;
 		}
+
+		if (!scored_peak_slot) { _mag_peak.clear(); }
 
 		if (!_frames.initial_scan_done) {
 			// MS_AttitudeHeading 0x3194: no retry, including the no-magnetometer path.
@@ -1918,6 +1935,7 @@ private:
 			_gyro = {};
 			_acc_change = {};
 			_fields.reset();
+			_mag_peak.clear();
 			_initialization = 0;
 			_health = {};
 			_position_selection = {};
@@ -2567,7 +2585,7 @@ private:
 		// Consume this tick's heading, but project heading inputs with the prior tilt.
 		updateNorth(imu.delta_angle_dt * 1.e-6);
 		refineNorth(sample, dt, (_frames.correction * _alignment * integral).rotateVector(specific_frd));
-		trackHeading(sample, imu.delta_angle_dt * 1.e-6);
+		trackHeading(sample, imu.delta_angle_dt * 1.e-6, imu.delta_angle_dt, imu.delta_velocity_dt);
 		_slot.store(_frames.selection.selected);
 
 		if (coldStart()) {
@@ -2821,6 +2839,7 @@ private:
 	bool _last_finite_clip{};
 	float _gain{}, _mag_gain{};
 	kty::MagneticInputs _fields{};
+	kty::MagneticPeak _mag_peak{};
 	int _mag_count{1};
 	uORB::Subscription _mag_sub[4]{
 		{ORB_ID(vehicle_magnetometer), 0}, {ORB_ID(vehicle_magnetometer), 1},
