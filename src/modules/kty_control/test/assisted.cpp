@@ -17,6 +17,7 @@ static void fly(double hover, bool position, bool descend, int phase)
 {
 	Modes modes;
 	modes.setManualSpeed(1.f, 1.f); // fixed reference fixture
+	modes.setPilotRates(1.f, 1.f, 90.f);
 	PlantFeedback plant;
 	Loop::Sample sample{};
 	Loop::Trace trace{};

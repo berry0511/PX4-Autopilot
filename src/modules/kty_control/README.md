@@ -27,7 +27,8 @@ without selecting descent. A new TAKEOFF transition can start a new ramp;
 reacquiring horizontal measurements is not a new request.
 In flight DirectLand brakes, then tracks the unnudged PX4 FlightTaskAuto
 landing speed profile (MPC_LAND_ALT1/2/3, MPC_LAND_SPEED, MPC_LAND_CRWL,
-MPC_Z_VEL_MAX_DN). Only a valid bottom distance enables crawl. Otherwise
+MPC_Z_VEL_MAX_DN). The high leg also respects MPC_Z_V_AUTO_DN without
+lowering the existing base/crawl speeds. Only a valid bottom distance enables crawl. Otherwise
 the shared function uses height above home or the local vertical origin.
 DESCEND with vertical feedback uses MPC_LAND_SPEED; without a vertical
 reference it targets a downward acceleration, not a guaranteed speed.
@@ -253,6 +254,14 @@ arm, no change to commands, mode or arming. This is not a safety interlock.
 KTY_ESO / KTY_HITL data[57] when data[25] != 12: bits 0..2 latched
 roll/pitch/yaw warnings, 3 density usable, 4 voltage usable and enabled,
 5 learning environment unsettled. Failure 12 retains age in this slot.
+
+ALTCTL/POSCTL manual climb and descent use MPC_Z_VEL_MAX_UP/DN as
+positive spans (m/s). MAX subtracts the centered 0.1 deadband without
+rescaling: the KTY defaults 5/4 yield +4.5/-3.6 m/s at full travel.
+The tracker still caps upward intent at 5 m/s. Manual yaw rate uses
+MPC_MAN_Y_MAX (deg/s, KTY default 90) without deadband subtraction;
+zero requests yaw lock. These are commands, not guaranteed body speeds.
+Check saved overrides before use. No new parameter or rate-loop tuning.
 
 POSCTL manual horizontal speed uses the lesser of MPC_VEL_MANUAL and
 MPC_XY_VEL_MAX, refreshed on parameter updates. A zero or unavailable

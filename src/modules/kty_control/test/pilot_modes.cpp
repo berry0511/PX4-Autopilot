@@ -8,6 +8,19 @@ int main()
 	using Modes = kty::PilotModes;
 	using Loop = kty::QuadRateLoop;
 	Modes m;
+	// The default-config KTY airframe uses MAX spans, not a renormalized
+	// post-deadband stick. A saved parameter replaces each span separately.
+	m.setPilotRates(5.f, 4.f, 90.f);
+	assert(fabs(m.climbGoal(1.) - 450.) < 1.e-5 && fabs(m.climbGoal(-1.) + 360.) < 1.e-5);
+	assert(m.climbGoal(Modes::neutral) == 0. && m.climbGoal(-Modes::neutral) == 0.);
+	assert(fabs(m.yawGoal(-1.) - M_PI_2) < 1.e-8);
+	m.setPilotRates(3.f, 1.5f, 60.f);
+	m.setPilotRates(NAN, -1.f, INFINITY);
+	assert(fabs(m.climbGoal(.5) - 120.) < 1.e-5 && fabs(m.climbGoal(-.5) + 60.) < 1.e-5);
+	assert(fabs(m.yawGoal(.5) + M_PI / 6.) < 1.e-8);
+	m.setPilotRates(8.f, 4.f, 0.f);
+	assert(m.climbGoal(1.) == 500. && m.yawGoal(1.) == 0.);
+	m.setPilotRates(5.f, 4.f, 90.f);
 	Loop::Trace trace{};
 	Loop::Sample s{};
 	s.cosine = 1.;

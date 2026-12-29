@@ -1198,6 +1198,12 @@ private:
 		}
 
 		_modes.setManualSpeed(manual, limit);
+
+		float up{NAN}, down{NAN}, yaw_rate{NAN};
+		param_get(param_find("MPC_Z_VEL_MAX_UP"), &up);
+		param_get(param_find("MPC_Z_VEL_MAX_DN"), &down);
+		param_get(param_find("MPC_MAN_Y_MAX"), &yaw_rate);
+		_modes.setPilotRates(up, down, yaw_rate);
 	}
 
 	void updateRouteLimits()
@@ -1704,11 +1710,14 @@ private:
 				const bool valid_home = _home.copy(&home) && home.valid_alt && PX4_ISFINITE(home.z);
 				const float bottom = l.dist_bottom_valid && PX4_ISFINITE(l.dist_bottom) ? l.dist_bottom : NAN;
 				const float height = flight_task::distanceToGround(bottom, l.z, valid_home, home.z);
+				// MPC_Z_VEL_MAX_DN is shared with manual control. Do not
+				// accelerate the high leg of LAND when raising the pilot span.
+				const float profile_max = math::min(_land_max, math::max(_auto_down, math::max(_land_speed, _land_crawl)));
 				const float planned = flight_task::landingSpeed(height, bottom, _land_high, _land_low,
-						      _land_near, _land_speed, _land_max, _land_crawl);
+						      _land_near, _land_speed, profile_max, _land_crawl);
 				// Single-precision interpolation at the upper endpoint may
 				// overshoot the valid maximum and invalidate DirectLand.
-				nav.down_speed = math::constrain(planned, math::min(_land_speed, _land_crawl), _land_max);
+				nav.down_speed = math::constrain(planned, math::min(_land_speed, _land_crawl), profile_max);
 			}
 		}
 

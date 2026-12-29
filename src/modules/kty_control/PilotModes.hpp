@@ -49,6 +49,26 @@ public:
 
 	double speed_cm_s{};
 
+	// Update on parameter notification, never from the fast stick path.
+	// Retain the previous setting for an invalid axis. Unconfigured standalone
+	// callers start with the legacy span until the first parameter snapshot.
+	void setPilotRates(float up, float down, float yaw_deg_s)
+	{
+		if (up >= .5f && up <= 8.f) { _up_cm_s = 100. * double(up); }
+		if (down >= .5f && down <= 4.f) { _down_cm_s = 100. * double(down); }
+		if (yaw_deg_s >= 0.f && yaw_deg_s <= 400.f) { _yaw_rad_s = double(yaw_deg_s) * (M_PI / 180.); }
+	}
+
+	double climbGoal(double throttle) const
+	{
+		const double climb = stick(throttle);
+		// HeightControl::Velocity saturates at +500/-400 cm/s. The land
+		// detector must see the same intent, including for PX4 UP > 5.
+		return fmin(500., climb * (climb > 0. ? _up_cm_s : _down_cm_s));
+	}
+
+	double yawGoal(double yaw) const { return -yaw * _yaw_rad_s; }
+
 	struct Nav {
 		double north{}, east{}, vn{}, ve{}, down{}, vd{}, ad{}; // local NED, SI
 		bool xy{}, z{};
@@ -230,8 +250,8 @@ public:
 		t.motion_enu = nav.motion_enu;
 		const double pitch = z ? stick(pilot.pitch) : pilot.pitch;
 		const double roll = z ? stick(pilot.roll) : pilot.roll;
-		t.yaw_command = fabs(pilot.yaw) > (z ? neutral : .05) ? AngleTracker::YawCommand::Rate : AngleTracker::YawCommand::Lock;
-		t.angles = {roll * M_PI / 6., pitch * M_PI / 6., -pilot.yaw * M_PI / 2.};
+		t.yaw_command = _yaw_rad_s > 0. && fabs(pilot.yaw) > (z ? neutral : .05) ? AngleTracker::YawCommand::Rate : AngleTracker::YawCommand::Lock;
+		t.angles = {roll * M_PI / 6., pitch * M_PI / 6., yawGoal(pilot.yaw)};
 		t.pre_rp = t.pre_yaw = s.airborne;
 		HeightControl::Input height{};
 		// A late bin cannot consume a pilot edge or the first Z lock.
@@ -247,11 +267,11 @@ public:
 			height.acceleration = -100. * nav.ad;
 			height.home = height.goal = -100. * _anchor_down;
 
-			const double climb = stick(pilot.throttle);
+			const double climb = climbGoal(pilot.throttle);
 
 			if (fabs(climb) > 0.) {
 				height.command = HeightControl::Command::Velocity;
-				height.goal = 100. * climb;
+				height.goal = climb;
 				if (due) {
 					_moving = true;
 					_lock_skip = 0;
@@ -480,6 +500,7 @@ public:
 	}
 
 private:
+	double _up_cm_s{100.}, _down_cm_s{100.}, _yaw_rad_s{M_PI / 2.};
 	Guidance _guidance{Guidance::Pilot};
 	bool _landing{}, _takeoff_interrupted{}, _velocity_only{};
 	double _yaw_goal{};
