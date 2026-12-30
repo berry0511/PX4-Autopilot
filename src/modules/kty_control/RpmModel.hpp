@@ -1,6 +1,7 @@
 #pragma once
 #include <cmath>
 #include <cstdint>
+#include <cstring>
 
 namespace kty
 {
@@ -94,8 +95,9 @@ class RpmModel
 		const uint64_t r = p.decoded_us;
 		if (!(base >= .004f && base <= .5f) || !map || p.output >= 4 || !p.paired || !p.drive ||
 		    p.result != 4 || !p.poll_sequence || !p.tx_sequence || !p.epoch || !p.tx_us || r <= p.tx_us ||
-		    r - p.tx_us > 1000 || p.motor < 1 || p.motor > 4 || p.motor != ((map >> (4 * p.output)) & 15) ||
-		    p.payload > 4095 || p.dma_status != 0x30 || (p.bits != 19 && p.bits != 20)) {
+		    r - p.tx_us > 1000 || p.motor < 1 || p.motor > 4 ||
+		    unsigned(p.motor) != ((unsigned(map) >> (4 * p.output)) & 15u) || p.payload > 4095 ||
+		    p.dma_status != 0x30 || (p.bits != 19 && p.bits != 20)) {
 			return reject();
 		}
 		if (now && (map != mapping || p.epoch != epoch || p.poll_sequence != poll + 1 ||
@@ -117,7 +119,7 @@ class RpmModel
 				return reject();
 			}
 		} else if (p.rpm_sequence || p.packet_type > 14 || p.packet_type % 2 ||
-			   p.packet_type != (p.payload >> 8) || (p.payload & 255) != p.value) {
+			   p.packet_type != (p.payload >> 8) || int(p.payload & 255) != p.value) {
 			return reject();
 		}
 		if (!now) {
@@ -184,18 +186,18 @@ class RpmModel
 			}
 		}
 		m.prediction_tau = prediction;
-		if (!read(m, stamp, 1, base)) {
+		if (!(read(m, stamp, 1, base) > 0.f)) {
 			m.prediction_tau = 0.f;
 		}
 	}
 	// Read anew on every observer tick. A stopped producer cannot renew a sample.
 	template <class Model> static float read(const Model &m, uint64_t stamp, uint64_t armed, float configured)
 	{
-		return armed && m.epoch && m.configured_tau == configured && m.prediction_tau >= .8f * configured &&
-			       m.prediction_tau < configured && m.evidence_start_us >= armed &&
-			       m.evidence_start_us <= m.oldest_rpm_us && m.oldest_rpm_us <= m.decoded_us &&
-			       m.decoded_us - m.evidence_start_us >= 2 * window && m.decoded_us <= m.timestamp &&
-			       m.timestamp <= stamp && stamp - m.decoded_us <= max_gap &&
+		return armed && m.epoch && !std::memcmp(&m.configured_tau, &configured, sizeof(configured)) &&
+			       m.prediction_tau >= .8f * configured && m.prediction_tau < configured &&
+			       m.evidence_start_us >= armed && m.evidence_start_us <= m.oldest_rpm_us &&
+			       m.oldest_rpm_us <= m.decoded_us && m.decoded_us - m.evidence_start_us >= 2 * window &&
+			       m.decoded_us <= m.timestamp && m.timestamp <= stamp && stamp - m.decoded_us <= max_gap &&
 			       stamp - m.oldest_rpm_us <= max_lane_gap
 			   ? m.prediction_tau
 			   : 0.f;

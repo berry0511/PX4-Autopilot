@@ -149,3 +149,4 @@ can add 24.31 cm rebound vs paired configured baseline. No flight release.
 Pending: model delay ambiguity, fallback transients, independent review,
 real-time budget, yaw and actual thrust evidence. See G87/axes evidence.
 Build correction: explicit promotion for the bounds check; same numeric comparison.
+The model and observer require bit-identical configured float parameters.
