@@ -170,3 +170,12 @@ feedforward, RPM fallback, heading or ESC changes. Test with conflicting
 navigation derivative and resets. Research only: switch-phase rebound,
 descent yaw, heading loss and actual ESC temperature remain unqualified.
 See flight-1230/common009; task 5183123533b94de08c3a8605bbb6971e.
+
+### 2026-12-30 · magnetic history wait continuity
+A fresh, previously aligned magnetic vector now drives the normal tracking
+step while the next report awaits its gyro history endpoint. No artificial
+sample renewal, delay offset, threshold or 15 s heading timeout change.
+Dual-rate wait, expiry and recovery tests and 006/009 host comparisons
+cover the change. The earlier slow field bias counterexample remains open;
+no claim of flight readiness or physical interference rejection. No ESC
+or yaw control changes. See flight-1230/maglive, task 5183123533b94de08c3a8605bbb6971e.

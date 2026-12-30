@@ -65,6 +65,11 @@ struct MagneticInputs {
 				// Retry this report without renewing the previous measurement.
 				if (history && !history->magneticRotation(next->timestamp_sample, past)) {
 					pending_stamp = next->timestamp_sample;
+					// Only propagate a previously accepted, still-fresh vector.
+					// Never advance the measurement stamp while waiting for history.
+					if (sample.timestamp_sample && !stale && !tracker.update(measured, dt, gain)) {
+						*this = {};
+					}
 					return;
 				}
 
@@ -325,7 +330,7 @@ struct MagneticInputs {
 				continue;
 			}
 
-			slots[i].stale = false;
+			slots[i].stale = old.timestamp_sample && (old.timestamp_sample > now || now - old.timestamp_sample > 250000);
 			slots[i].update(match, relative, dt, gain, history);
 			// Pending history cannot renew the age of a held observation.
 			const auto held = slots[i].sample.timestamp_sample;

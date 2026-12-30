@@ -4,8 +4,62 @@
 #include <cassert>
 #include <cstdio>
 
+// A new report on an unwritten half tick must have the same TD4 effect
+// as an ordinary hold, until its own sample orientation is available.
+static void check_wait(uint64_t step)
+{
+	const double dt = double(step) * 1.e-6;
+	kty::GyroHistory history{};
+	kty::MagneticInputs fields{};
+	fields.ids[1] = 42;
+	auto &m = fields.reports[0];
+	auto &s = fields.slots[1];
+	const uint64_t start = 1000000;
+
+	for (unsigned n = 1; n <= 32; ++n) {
+		const auto now = start + n * step;
+		history.push(now, {});
+
+		if (n == 2 || n == 4 || n == 17) {
+			m.device_id = 42;
+			m.timestamp_sample = now - (n == 17 ? 100 : 0);
+			m.magnetometer_ga[0] = .4f;
+			m.magnetometer_ga[1] = n == 2 ? 0.f : (n == 4 ? .2f : -.2f);
+		}
+
+		auto expected = s.tracker;
+		const auto held = s.measured;
+		fields.update({}, now, dt, .5, &history);
+
+		if (n == 17) {
+			assert(s.pending_stamp == now - 100 && s.sample.timestamp_sample == start + 4 * step);
+			assert(!s.stale && (s.measured - held).norm() < 1.e-14);
+			assert(expected.update(held, dt, .5));
+			assert((s.tracker.value - expected.value).norm() < 1.e-14);
+
+		} else if (n == 18) {
+			assert(!s.pending_stamp && s.sample.timestamp_sample == now - step - 100);
+			assert(s.measured(1) < 0.);
+			assert(expected.update(s.measured, dt, .5));
+			assert((s.tracker.value - expected.value).norm() < 1.e-14);
+		}
+	}
+
+	const auto accepted = s.sample.timestamp_sample;
+	const auto before = s.tracker.value;
+	m.timestamp_sample = accepted + 250001;
+	fields.update({}, m.timestamp_sample, dt, .5, &history);
+	assert(s.stale && s.pending_stamp == m.timestamp_sample && s.sample.timestamp_sample == accepted);
+	assert((s.tracker.value - before).norm() < 1.e-14);
+	++m.calibration_count;
+	fields.update({}, m.timestamp_sample, dt, .5, &history);
+	assert(!s.sample.timestamp_sample);
+}
+
 int main()
 {
+	check_wait(1250);
+	check_wait(4000);
 	kty::GyroHistory history{};
 	history.push(1000, {});
 	history.push(2000, {});

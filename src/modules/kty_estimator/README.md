@@ -496,6 +496,12 @@ QGC plain STATUSTEXT supplements Commander events: sustained aid loss,
 actual failsafe exit from pilot position to altitude or descend, stable
 recovery. These messages do not change control or navigation validity.
 
+While a new report waits for gyro history, the tracker takes one ordinary
+hold step on the last accepted inertial vector if that sample is still
+fresh. The pending vector is not fused and cannot renew the accepted
+stamp. Once history covers the new sample, its own rotation is applied.
+This does not compensate for unknown sensor-to-UART delay.
+
 For slot 1, score_ticks counts scoring calls, wait_ticks the subset with
 a fresh prior observation and a pending history lookup, wait_expansions
 positive expansions in that subset, and wait_losses transitions from slot
