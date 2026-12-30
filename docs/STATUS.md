@@ -161,3 +161,12 @@ withdrawal during braking previously increased rebound by up to 24.31 cm
 in a single-axis study. Yaw swing and unverified thermal protection remain
 open. Require paired fallback, cross-airframe and independent checks before
 any qualification. Evidence: flight-1230/after009, task 5183123533b94de08c3a8605bbb6971e.
+
+### 2026-12-30 · paired vertical acceleration (009 continuation)
+Assisted height error consumes the vertical ESO's paired up acceleration,
+not corrected velocity differences. Same source as a design rule, not
+equivalence to the proprietary measurement filter. No new tuning, trajectory,
+feedforward, RPM fallback, heading or ESC changes. Test with conflicting
+navigation derivative and resets. Research only: switch-phase rebound,
+descent yaw, heading loss and actual ESC temperature remain unqualified.
+See flight-1230/common009; task 5183123533b94de08c3a8605bbb6971e.

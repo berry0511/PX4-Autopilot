@@ -293,7 +293,11 @@ use the original sensor timestamps; a publish is not evidence of SD storage.
   [7] PX4 nav state; [8,9] actual HeightControl input command and resulting
   mode (Position 0, Takeoff 1, Velocity 2, Lock 3, OffboardPosition 4,
   OffboardVelocity 5, Continue 6). [10..13] up position, velocity, acceleration
-  and projected IMU acceleration in SI. [14..18] reference speed, commanded
+  and projected IMU acceleration in SI. [12] remains the navigation
+  derivative (IMU fallback if nonfinite) for comparison. The height error
+  now uses [13], the same gravity-compensated sample as the vertical ESO,
+  converted once to up-positive cm/s^2. Not the ESO output or a new filter.
+  [14..18] reference speed, commanded
   speed, acceleration, error and boost in MAX units (cm, s).
 * [19..23] ESO hover %, ESO acceleration cm/s², height demand %, published
   collective %, earlier allocator collective % (NaN if missing or undated).

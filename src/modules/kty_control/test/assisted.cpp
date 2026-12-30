@@ -44,7 +44,8 @@ static void fly(double hover, bool position, bool descend, int phase)
 		sample.up_acceleration = accel;
 		nav.down = -.01 * z;
 		nav.vd = -.01 * speed;
-		nav.ad = -.01 * accel;
+		// Deliberately disagree with the paired IMU, including a reset gap.
+		nav.ad = tick % 5 ? -.01 * accel + 2. : NAN;
 		const auto mode = position != (tick >= at(8600) && tick < at(12200)) ? Mode::Position : Mode::Altitude;
 		const bool translate = mode == Mode::Position && (tick >= at(9000) && tick < at(9500));
 		assert(modes.step(mode, {0., translate ? .4 : 0., 0., throttle}, nav, sample, M_PI_2, trace));
@@ -65,7 +66,7 @@ static void fly(double hover, bool position, bool descend, int phase)
 			kty::HeightControl::Input h{};
 			h.position = -100. * nav.down;
 			h.velocity = -100. * nav.vd;
-			h.acceleration = -100. * nav.ad;
+			h.acceleration = accel;
 			if (fabs(throttle) > .1) {
 				h.command = Command::Velocity;
 				h.goal = 100. * Modes::stick(throttle);
@@ -76,6 +77,7 @@ static void fly(double hover, bool position, bool descend, int phase)
 			}
 			assert(reference.advance(h, trace.vertical, 1., in_flight, previous, .07f, expected));
 			assert(trace.height.mode == expected.mode);
+			assert(fabs(trace.height.error - expected.error) < 1.e-8);
 			assert(fabs(trace.height.trajectory.value - expected.trajectory.value) < 1.e-8);
 			assert(fabs(trace.height.throttle - expected.throttle) < 1.e-8);
 			in_flight = trace.flight.airborne;

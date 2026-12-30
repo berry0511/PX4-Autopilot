@@ -271,7 +271,9 @@ public:
 			height.velocity_only = nav.velocity_only;
 			height.position = nav.velocity_only ? double(NAN) : -100. * nav.down;
 			height.velocity = -100. * nav.vd;
-			height.acceleration = -100. * nav.ad;
+			// MAX uses the control acceleration for both the vertical ESO and
+			// height error. It is already gravity compensated, up-positive, cm/s^2.
+			height.acceleration = s.up_acceleration;
 			height.home = height.goal = -100. * _anchor_down;
 
 			const double climb = climbGoal(pilot.throttle);

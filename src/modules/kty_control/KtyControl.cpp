@@ -1620,9 +1620,9 @@ private:
 		if (!q.isAllFinite() || fabs(q.norm_squared() - 1.) > .001) { return 6; }
 
 		q.normalize();
-		// The first velocity difference after a reset is undefined. The
-		// vertical IMU projection belongs to this same paired observation.
-		const float down_accel = PX4_ISFINITE(l.az) ? l.az : -_h.up_acceleration;
+		// Corrected velocity differences can include navigation corrections.
+		// Use the paired IMU projection; l.az remains a diagnostic only.
+		const float down_accel = -_h.up_acceleration;
 		const bool velocity = l.v_z_valid && PX4_ISFINITE(l.vz) && PX4_ISFINITE(down_accel);
 		const bool vertical = velocity && l.z_valid && PX4_ISFINITE(l.z);
 		Modes::Nav nav{l.x, l.y, l.vx, l.vy, l.z, l.vz, down_accel, l.xy_valid && l.v_xy_valid, vertical};

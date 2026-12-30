@@ -93,6 +93,7 @@ static void center(Modes::Mode mode, double climb)
 
 	for (unsigned i = 0; i < 400; ++i) {
 		nav.ad = i >= 20 ? -1. : 0.;
+		s.up_acceleration = -100. * nav.ad;
 		s.applied.collective = i >= 20 ? 40. : 0.;
 		step(1., 100);
 	}
