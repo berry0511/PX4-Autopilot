@@ -384,4 +384,8 @@ older than 30 ms, rearm across the evidence window or missing allocation.
 Revocation is at detection, not instantaneous detection of a wire fault:
 the worker runs every 4 ms. KtyPilotStatus.prediction_tau records seconds
 selected on sampled pilot ticks; KTY_ESO[43] remains configured lag.
-Independent qualification of yaw, transient fallback and CPU is pending.
+In airborne Altitude/Position, neutral and down stick are not ground idle.
+They can use a qualified fit. Stabilized low stick, ground, landing idle,
+historical ticks and missing allocation remain excluded. Never hold a
+stale fit through braking. Independent qualification of yaw, transient
+fallback and CPU is pending; this is not cleared for flight.

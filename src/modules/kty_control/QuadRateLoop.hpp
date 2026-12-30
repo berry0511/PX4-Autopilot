@@ -638,7 +638,9 @@ private:
 
 		// Choose once for R/P/Y/Z. No last-good hold, even during braking.
 		constexpr double dt_prediction = 1. / Timing::observer_hz;
-		const bool use_rpm = airborne && !s.stopped && !s.idle && !s.observer_only && !missing
+		// The caller filters stabilized low stick. Recheck flight after touchdown detection.
+		const bool use_rpm = airborne && (!_detect || _flight.flags().airborne)
+				     && !s.stopped && !s.late_bin && !s.observer_only && !missing
 				     && s.rpm_tau >= .8f * float(_model.tau) && double(s.rpm_tau) < _model.tau
 				     && double(s.rpm_tau) >= dt_prediction;
 		frame.prediction_tau = use_rpm ? double(s.rpm_tau) : _model.tau;

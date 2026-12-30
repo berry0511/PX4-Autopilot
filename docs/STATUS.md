@@ -150,3 +150,14 @@ Pending: model delay ambiguity, fallback transients, independent review,
 real-time budget, yaw and actual thrust evidence. See G87/axes evidence.
 Build correction: explicit promotion for the bounds check; same numeric comparison.
 The model and observer require bit-identical configured float parameters.
+
+### 2026-12-30 · sess009 RPM eligibility candidate
+2de14eb51b logged the configured lag throughout ten descent releases.
+Both checks had reused an assisted stick condition as an in-flight idle
+veto. Separate model eligibility from ground idle; preserve stabilized
+low stick, landing, history and invalid-input exclusions. No trajectory,
+feedforward, IMU, magnetic threshold or ESC changes. Experimental only:
+withdrawal during braking previously increased rebound by up to 24.31 cm
+in a single-axis study. Yaw swing and unverified thermal protection remain
+open. Require paired fallback, cross-airframe and independent checks before
+any qualification. Evidence: flight-1230/after009, task 5183123533b94de08c3a8605bbb6971e.

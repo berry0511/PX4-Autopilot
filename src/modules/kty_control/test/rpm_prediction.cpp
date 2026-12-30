@@ -1,4 +1,4 @@
-#include "../QuadRateLoop.hpp"
+#include "../PilotModes.hpp"
 #include "../RpmModel.hpp"
 #include <cassert>
 #include <cstdio>
@@ -31,6 +31,57 @@ int main()
 		bad = m;
 		bad.prediction_tau = NAN;
 		assert(!Fit::read(bad, m.timestamp, 1, base));
+		using Modes = kty::PilotModes;
+		using Mode = Modes::Mode;
+		for (Mode mode : {Mode::Altitude, Mode::Position, Mode::Stabilized}) {
+			for (double stick : {-1., -.5, 0., Modes::neutral, 1.}) {
+				Loop::Sample probe{};
+				probe.idle = Modes::idleStick(mode == Mode::Stabilized, stick);
+				const bool expected = mode != Mode::Stabilized || stick >= -.8;
+				assert(Modes::mayReadRpm(mode, probe, true, false) == expected);
+				assert(!Modes::mayReadRpm(mode, probe, false, false));
+				assert(!Modes::mayReadRpm(mode, probe, true, true));
+				probe.stopped = true;
+				assert(!Modes::mayReadRpm(mode, probe, true, false));
+				probe.stopped = false;
+				probe.late_bin = true;
+				assert(!Modes::mayReadRpm(mode, probe, true, false));
+				probe.late_bin = false;
+				probe.observer_only = true;
+				assert(!Modes::mayReadRpm(mode, probe, true, false));
+			}
+		}
+
+		// Exercise the actual flight detector, assisted stick semantics and both RPM gates.
+		for (Mode mode : {Mode::Altitude, Mode::Position}) {
+			Modes pilot;
+			Modes::Nav nav{};
+			nav.z = nav.xy = true;
+			Loop::Sample in{};
+			Loop::Trace trace{};
+			in.dynamics.tau = base;
+			in.cosine = in.applied.scale = 1.;
+			constexpr unsigned hz = Time::observer_hz;
+
+			for (unsigned i = 0; i < 4 * hz; ++i) {
+				const double stick = i < hz ? 0. : i < 2 * hz ? .5 : i < 3 * hz ? -.75 : 0.;
+				in.time_us += Time::period_us;
+				in.idle = Modes::idleStick(false, stick);
+				in.applied.collective = i < hz ? 0. : 40.;
+				in.up_acceleration = i >= hz && i < 2 * hz ? 100. : 0.;
+				nav.ad = -.01 * in.up_acceleration;
+				const bool flying = pilot.airborne();
+				const bool lost = i == 2 * hz + 5 || i == 3 * hz + 5;
+				in.applied.missing = i == 2 * hz + 10;
+				in.rpm_tau = Modes::mayReadRpm(mode, in, flying, false) && !lost ? fit : 0.f;
+				assert(pilot.step(mode, {0., 0., 0., stick}, nav, in, 0., trace));
+				if (i < hz) { assert(!pilot.airborne()); }
+				if (i >= 2 * hz) { assert(flying && pilot.airborne()); }
+				const bool use = flying && !lost && !in.applied.missing;
+				assert(trace.prediction_tau == (use ? fit : base));
+			}
+		}
+
 		Loop loop;
 		Loop::Sample s{};
 		Loop::Target t{};

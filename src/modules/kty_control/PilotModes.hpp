@@ -26,6 +26,13 @@ public:
 		return manual ? throttle < static_cast<double>(-.8f) : throttle <= neutral;
 	}
 
+	// In assisted flight idleStick means "not commanding a climb", not stopped motors.
+	static bool mayReadRpm(Mode mode, const QuadRateLoop::Sample &s, bool flying, bool landing_idle)
+	{
+		return flying && !landing_idle && !s.stopped && !s.late_bin && !s.observer_only
+		       && (!s.idle || mode == Mode::Altitude || mode == Mode::Position);
+	}
+
 	// Deadband-removed sticks. Use one physical velocity span for both
 	// the requested speed and the M32 error in 50-unit stick coordinates.
 	static void velocityIntent(HorizontalControl::Input &horizontal, double yaw, double pitch, double roll,

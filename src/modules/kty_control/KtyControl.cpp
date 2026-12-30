@@ -1849,7 +1849,7 @@ private:
 		_native.feedback(s, entered);
 
 		// Never cache a last good fit, including during braking or recovery.
-		if (!s.stopped && !s.late_bin && !s.idle && _modes.airborne() && !_landing.active(_arm_time)) {
+		if (Modes::mayReadRpm(_mode, s, _modes.airborne(), _landing.active(_arm_time))) {
 			kty_rpm_model_s model{};
 			if (_rpm_model.copy(&model)) {
 				s.rpm_tau = kty::RpmModel::read(model, hrt_absolute_time(), _arm_time, float(s.dynamics.tau));
