@@ -67,10 +67,49 @@ public:
 		_calibration = calibration;
 	}
 
+	// Count only ticks actually scored. Selection is committed later in the tick.
+	void scored(uint64_t stamp, uint64_t pending, uint64_t history, uint64_t accepted, int selected,
+		    double low, double high, double next_low, double next_high, double score, double expansion)
+	{
+		++_ticks;
+
+		if (pending) {
+			++_waits;
+			_wait_expansions += expansion > 0.;
+		}
+
+		if (_peak && stamp == _peak) {
+			_pending = pending;
+			_history = history;
+			_accepted = accepted;
+			_before_id = selected;
+			_after_id = -1;
+			_low = low;
+			_high = high;
+			_next_low = next_low;
+			_next_high = next_high;
+			_score = score;
+		}
+	}
+
+	void selected(uint64_t stamp, bool waiting, int before, int after)
+	{
+		_losses += waiting && before == 1 && after < 0;
+		if (_peak && stamp == _peak) { _after_id = after; }
+	}
+
 	template<typename Report>
 	void report(Report &d)
 	{
 		// Preserve the preceding vector across ordinary publication boundaries.
+		d.score_ticks = _ticks;
+		d.wait_ticks = _waits;
+		d.wait_losses = _losses;
+		d.wait_expansions = _wait_expansions;
+		_ticks = _waits = _losses = _wait_expansions = 0;
+		d.peak_pending = d.peak_history = d.peak_accepted = 0;
+		d.peak_selected_before = d.peak_selected_after = -1;
+		d.peak_low_before = d.peak_high_before = d.peak_low_after = d.peak_high_after = d.peak_score = NAN;
 		d.peak_sample = 0;
 		d.peak_rate = d.peak_field = d.expansion = NAN;
 		d.gyro_us = d.prior_accel_us = 0;
@@ -93,10 +132,24 @@ public:
 		d.expansion = float(_expansion * deg);
 		d.gyro_us = _gyro_us;
 		d.prior_accel_us = _prior_us;
+		d.peak_pending = _pending;
+		d.peak_history = _history;
+		d.peak_accepted = _accepted;
+		d.peak_selected_before = _before_id;
+		d.peak_selected_after = _after_id;
+		d.peak_low_before = float(_low * deg);
+		d.peak_high_before = float(_high * deg);
+		d.peak_low_after = float(_next_low * deg);
+		d.peak_high_after = float(_next_high * deg);
+		d.peak_score = float(_score);
 		d.peak_sample = stamp;
 	}
 
 private:
+	uint32_t _ticks{}, _waits{}, _losses{}, _wait_expansions{};
+	uint64_t _pending{}, _history{}, _accepted{};
+	int8_t _before_id{-1}, _after_id{-1};
+	double _low{}, _high{}, _next_low{}, _next_high{}, _score{};
 	uint64_t _last{}, _peak{};
 	V _previous{}, _before{}, _after{};
 	Q _alignment{};

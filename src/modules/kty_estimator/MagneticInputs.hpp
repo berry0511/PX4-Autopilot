@@ -17,7 +17,7 @@ struct MagneticInputs {
 		matrix::Vector3d measured{};
 		double last_angle{}, last_strength{.6}, score{-1000.};
 		double strength_rate{};
-		uint64_t score_timestamp_sample{};
+		uint64_t score_timestamp_sample{}, pending_stamp{}; // history miss on this update only
 		double low{-10.}, high{10.};
 		bool initialized{}, stale{};
 
@@ -43,6 +43,8 @@ struct MagneticInputs {
 		void update(const vehicle_magnetometer_s *next, const matrix::Quatd &relative, double dt, double gain,
 			    const GyroHistory *history = nullptr)
 		{
+			pending_stamp = 0;
+
 			if (!next || !matrix::Vector3f{next->magnetometer_ga}.isAllFinite()) {
 				if (sample.timestamp_sample) {
 					*this = {};
@@ -62,6 +64,7 @@ struct MagneticInputs {
 				// The half-rate history may still be one write behind.
 				// Retry this report without renewing the previous measurement.
 				if (history && !history->magneticRotation(next->timestamp_sample, past)) {
+					pending_stamp = next->timestamp_sample;
 					return;
 				}
 
@@ -317,6 +320,7 @@ struct MagneticInputs {
 			// Freeze short gaps; never score or select an expired sample.
 			// Preserve the original two-second history budget for reacquisition.
 			if (match && now - match->timestamp_sample > 250000) {
+				slots[i].pending_stamp = 0;
 				slots[i].stale = true;
 				continue;
 			}

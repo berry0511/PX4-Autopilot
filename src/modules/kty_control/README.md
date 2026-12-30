@@ -339,3 +339,32 @@ non-finite brake jerk stay ZT1. Old names never imply extensions.
   No added timer reads. Not all suppressed slots reach output. No
   per-axis feedback timestamps, attribution of individual task switches,
   motor delivery or guaranteed sampling are implied.
+
+### H743 TIM1 RPM diagnostics
+
+kty_rpm is a passive lp_default worker started on the physical KTY H743
+profile. It does not run on INS2, command motors, enable telemetry, or own
+the native driver. It takes one bounded flat single-core critical snapshot
+at a time from the existing TIM1 rings. It never reads a partially committed
+record or keeps a pointer into the rings. esc_status group time and speed
+are insufficient to identify a new per-lane packet. Use kty_rpm_trace
+(merge "kty_rpm_trace 0 0" manually if the SD profile already exists).
+At 400 polls/s expect about 40 kB/s before logger overhead. Monitor losses,
+logger write rate, scheduling jitter and RAM on the board before use.
+
+Output is zero-based physical, motor one-based logical. Only paired means
+TX evidence matched. Require drive separately for a normal quad group.
+Discard gaps, stale sequence numbers and mismatched epochs. The logger
+can also lose packets. Idle stop words without active drive are thinned
+to one per second per output. packet_type and payload are meaningful only
+for result KTY_BDSHOT_DECODED (4). Type 2 is a temperature byte, not
+independent thermal proof. For fresh normalized speed require nonzero
+rpm_sequence, type zero and a canonical period; value is eRPM/100.
+Mechanical RPM needs a verified pole count. No ESC sample clock is implied.
+
+The optional finite apparent_tau_ms event estimates the 20-80% response
+of an isolated large code step between stable speed plateaus. Apparent
+delay includes host and acquisition timing. This limited diagnostic
+does not establish true motor lag, voltage or temperature validity; it
+does not authorize a gain or T change. Normal flying may produce no steps.
+Never command a maneuver for this observer. Do not use it as a controller.

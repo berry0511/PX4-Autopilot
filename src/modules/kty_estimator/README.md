@@ -495,3 +495,14 @@ fault always takes precedence. Filter the array by ID before differencing.
 QGC plain STATUSTEXT supplements Commander events: sustained aid loss,
 actual failsafe exit from pilot position to altitude or descend, stable
 recovery. These messages do not change control or navigation validity.
+
+For slot 1, score_ticks counts scoring calls, wait_ticks the subset with
+a fresh prior observation and a pending history lookup, wait_expansions
+positive expansions in that subset, and wait_losses transitions from slot
+1 to no source in that subset. These counts reset on report, not on a
+source switch. A lost report loses its window. peak_* fields freeze at
+the strongest retained positive expansion: accepted, pending (0 if none)
+and latest gyro-history stamps, before/after angular envelopes, score and
+source IDs. A pending lookup can also indicate a hole, not just a late
+history write. Group by peak_sample, not by the later publication timestamp.
+No snapshot implies causal attribution or a new navigation validity rule.

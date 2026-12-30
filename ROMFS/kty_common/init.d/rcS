@@ -439,6 +439,13 @@ then
 	. ${R}etc/init.d/rc.kty_apps
 	unset KTY_EST_ARGS
 fi
+if [ "$KTY_STARTED" = yes ]
+then
+	if ! kty_rpm start
+	then
+		echo "WARN [kty] RPM diagnostics unavailable"
+	fi
+fi
 if [ $KTY_STARTED != yes ]
 then
 	echo "ERROR [kty] maintenance only: check board, airframe and module startup"

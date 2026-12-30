@@ -893,6 +893,7 @@ private:
 
 		double previous[3]{};
 		bool scored_peak_slot = false;
+		const int selection_before = _frames.selection.selected;
 
 		for (int i = 0; i < 3; ++i) {
 			auto &slot = _fields.slots[i];
@@ -949,6 +950,9 @@ private:
 				const double expansion = kty::MagneticPeak::growth(diff, prior_low, prior_high, dt);
 				_mag_peak.observe(sample, gyro_us, accel_us, slot.sample.device_id, slot.sample.calibration_count,
 						  slot.tracker.value, _alignment, diff, expansion);
+				const auto *latest = _history ? _history->latest() : nullptr;
+				_mag_peak.scored(sample, slot.pending_stamp, latest ? latest->time_us : 0, slot.sample.timestamp_sample,
+						 selection_before, prior_low, prior_high, slot.low, slot.high, slot.score, expansion);
 				scored_peak_slot = true;
 			}
 
@@ -975,6 +979,10 @@ private:
 		const bool connected = _frames.dao_connected;
 #endif
 		[[maybe_unused]] const double delta = _frames.step(sources, dt, false, slam, previous, td, mask);
+
+		if (scored_peak_slot) {
+			_mag_peak.selected(sample, _fields.slots[1].pending_stamp != 0, selection_before, _frames.selection.selected);
+		}
 
 		for (int i = 0; i < 3; ++i) {
 			if (mask & (1u << i)) {

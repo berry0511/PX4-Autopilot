@@ -47,3 +47,13 @@ endif()
 
 # Keep IEEE checks and FP semantics; optimize only these control-path translation units.
 target_compile_options(modules__kty_control PRIVATE -O3)
+
+# Passive raw telemetry only on the physical TIM1 quad profile.
+if(PX4_CONFIG STREQUAL "micoair_h743-v2_kty" AND CONFIG_DRIVERS_DSHOT)
+	px4_add_module(
+		MODULE modules__kty_rpm
+		MAIN kty_rpm
+		SRCS KtyRpm.cpp
+		DEPENDS px4_work_queue
+	)
+endif()
