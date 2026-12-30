@@ -66,8 +66,14 @@ feedback by wire ID and map to the recorded divider tick. Response fitting
 consumes at most one causal gyro endpoint per allocated step. A cached
 reading alone is not an additional learning event. A single pending reply
 may wait up to two control periods for a later gyro endpoint, without
-extending drive prediction. A missing allocation breaks adjacency. Vertical
-gain updates require a new acceleration endpoint after the preceding drive.
+extending drive prediction. A missing allocation breaks adjacency.
+The vertical predictor freezes drive through a gap. On reacquisition it
+uses a single update with weight min(1, max(1, missed ticks) * dt / lag).
+One missed step preserves normal smoothing; after one lag of missing
+model time the previous reseed behavior is unchanged. This is a KTY
+interpolation, not a measurement of motor state or a change to freshness.
+A confirmed stop immediately after a gap still clears the frozen drive.
+Vertical gain updates require a new acceleration endpoint after the preceding drive.
 Skip missed deadlines; do not catch up. Reanchor after a skipped step
 without banking a command. While processing input, three control periods
 plus the age limit without publication revoke via the timing fault path.
@@ -317,7 +323,7 @@ non-finite brake jerk stay ZT1. Old names never imply extensions.
   with prior drive and prior valid feedback cosine; [31] current
   HeightControl cosine (NOT the cosine inside [30]); [32] complete demand
   jerk cm/s³; [33] drive % before this feedback. Use [30] directly.
-  [34,35] missing and drive reseed counts before this observer step,
+  [34,35] missing and feedback reacquisition counts before this observer step,
   modulo 65536 since module start, including observer-only steps.
   [36] bits 0..3: missing now, drive known before feedback, prior drive
   time causal to a new acceleration, fresh history. These flags alone

@@ -655,7 +655,7 @@ private:
 		frame.causal_drive = causal_drive;
 		frame.vertical_cosine = s.cosine;
 
-		if (!_vertical.feedback(_held.collective, s.cosine, !missing)) {
+		if (!_vertical.feedback(_held.collective, s.cosine, !missing, s.stopped)) {
 			return invalidate();
 		}
 

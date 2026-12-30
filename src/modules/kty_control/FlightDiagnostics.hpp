@@ -22,7 +22,7 @@ public:
 	void observed(const QuadRateLoop::Trace &trace)
 	{
 		_missing += trace.drive_missing;
-		_reseed += !trace.drive_missing && !trace.drive_known;
+		_reacquired += !trace.drive_missing && !trace.drive_known;
 	}
 
 	void endWindow()
@@ -116,7 +116,7 @@ public:
 			_success[2] = float(z.diagnostic_jerk);
 			_success[3] = float(trace.predicted_drive);
 			_success[4] = float(_missing);
-			_success[5] = float(_reseed);
+			_success[5] = float(_reacquired);
 			_success[6] = float(unsigned(trace.drive_missing) | (unsigned(trace.drive_known) << 1)
 					    | (unsigned(trace.causal_drive) << 2) | (unsigned(stages.fresh) << 3));
 			times(_success + 7, stages, checked);
@@ -206,7 +206,7 @@ private:
 	}
 
 	float _success[13]{}, _reject[8]{};
-	uint16_t _missing{}, _reseed{};
+	uint16_t _missing{}, _reacquired{};
 	bool _success_extended{}, _reject_extended{};
 	debug_array_s _packet{};
 	uint64_t _next{}, _arm{}, _until{};

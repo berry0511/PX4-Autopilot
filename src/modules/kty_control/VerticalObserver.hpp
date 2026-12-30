@@ -79,7 +79,7 @@ public:
 	bool driveKnown() const { return _drive_known; }
 
 	// Phase 2: accept the completed allocation, including a held output on divider ticks.
-	bool feedback(double thrust, double cosine, bool valid_input = true)
+	bool feedback(double thrust, double cosine, bool valid_input = true, bool stopped = false)
 	{
 		if (!_pending || !(thrust >= 0. && thrust <= 100. && cosine > 0. && cosine <= 1.)) {
 			return invalidate();
@@ -88,10 +88,23 @@ public:
 		// Unknown allocation is not zero thrust. Freeze model and gain;
 		// acceleration correction remains live from the inertial sample.
 		if (valid_input) {
-			if (!_drive_known) { _drive = thrust; }
-			_drive += _alpha * (thrust - _drive);
+			// One missed tick still uses the normal lag step. Fade stale
+			// state with missing model time / lag; retain the old reseed at
+			// one lag or on a confirmed stop. Never replay missing commands.
+			if (!_drive_known && (stopped || _gap >= 1.)) {
+				_drive = thrust;
+
+			} else {
+				_drive += fmax(_alpha, _gap) * (thrust - _drive);
+			}
+
+			_gap = 0.;
 			_cosine = cosine;
+
+		} else {
+			_gap = fmin(1., _gap + _alpha);
 		}
+
 		_drive_known = valid_input;
 		_pending = false;
 		return true;
@@ -105,7 +118,7 @@ private:
 	}
 
 	static constexpr double gravity = 980.665;
-	double _dt{}, _p{}, _alpha{}, _drive{}, _cosine{1.};
+	double _dt{}, _p{}, _alpha{}, _gap{}, _drive{}, _cosine{1.};
 	double _gain{}, _rate{}, _second{}, _third{}, _model{};
 	ObserverSection _filter{};
 	bool _ready{}, _pending{}, _drive_known{true};
