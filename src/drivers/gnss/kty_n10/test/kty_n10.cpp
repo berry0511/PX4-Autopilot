@@ -58,6 +58,19 @@ int main()
 	assert(!parser.report(p, 103, g));
 	p.iTOW = 604800000;
 	assert(!parser.report(p, 104, g));
+	for (int n = 0; n < 4; ++n) {
+		auto v = p;
+		v.iTOW = 500;
+		if (n == 0) { v.vAcc = 0; }
+		if (n == 1) { v.hMSL = INT32_MIN; }
+		if (n == 2) { v.velD = INT32_MIN; }
+		if (n == 3) { v.height = INT32_MIN; }
+		kty::N10Parser check;
+		assert(check.report(v, 104, g) && !g.vel_ned_valid && !g.fix_type);
+		check.observation(v, g.vel_ned_valid, raw);
+		assert(raw.fix_type == 3 && (raw.flags & 1));
+	}
+
 	p.iTOW = 100;
 	p.hAcc = UINT32_MAX;
 	assert(parser.report(p, 105, g) && !g.vel_ned_valid && g.fix_type == 0);

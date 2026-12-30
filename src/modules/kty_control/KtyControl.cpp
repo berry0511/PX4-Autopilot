@@ -478,6 +478,22 @@ private:
 		_saw_mission = mission;
 	}
 
+	static bool pilotState(uint8_t nav)
+	{
+		return nav == Status::NAVIGATION_STATE_STAB || nav == Status::NAVIGATION_STATE_ALTCTL
+		       || nav == Status::NAVIGATION_STATE_POSCTL;
+	}
+
+	// Only discard a crossed pilot calculation. Never publish it as a
+	// command for the new mode or renew the previous commit timestamp.
+	bool crossedPilot(const Status &v, uint64_t now)
+	{
+		return pilotState(_nav_state) && pilotState(v.nav_state) && _driving && _sent
+		       && _trace.flight.airborne && !_h.historical && !_skipped_once && !_resume_sample
+		       && !_ramp_sequence && !_landing.active(_arm_time) && !v.accepts_offboard_setpoints
+		       && _clock.valid(now) && !overdue(now);
+	}
+
 	bool missionHandover(const Status &v, uint64_t now)
 	{
 		const auto mission = Status::NAVIGATION_STATE_AUTO_MISSION;
@@ -521,6 +537,14 @@ private:
 					     || _nav_state == Status::NAVIGATION_STATE_AUTO_MISSION);
 
 		if (v.nav_state != _nav_state || reactivated) {
+			if (crossedPilot(v, now)) {
+				_modes.discardCommand();
+				_trace.allocation_time = 0;
+				_landing.interrupt();
+				_diagnostics.endWindow();
+				return;
+			}
+
 			if (!missionHandover(v, now)) {
 				stop(now);
 				return;
@@ -1026,8 +1050,11 @@ private:
 		Status v{};
 		if (!_driving || _resume_sample || !_modes.airborne()
 		    || _h.historical || _history.updated() || _h.epoch != _epoch
-		    || _h.attitude.quat_reset_counter != _reset || _h.local.xy_reset_counter != _xy
-		    || _h.local.z_reset_counter != _z || _h.local.vz_reset_counter != _vz
+		    || _h.attitude.quat_reset_counter != _reset
+		    || (_nav_state != Status::NAVIGATION_STATE_STAB && _nav_state != Status::NAVIGATION_STATE_ALTCTL
+			&& _h.local.xy_reset_counter != _xy)
+		    || (_nav_state != Status::NAVIGATION_STATE_STAB
+			&& (_h.local.z_reset_counter != _z || _h.local.vz_reset_counter != _vz))
 		    || imu.gyro_device_id != _gyro || imu.accel_device_id != _accel
 		    || imu.gyro_calibration_count != _gc || imu.accel_calibration_count != _ac
 		    || !_vehicle.copy(&v) || v.armed_time != _arm_time || !running(v) || v.nav_state != _nav_state

@@ -856,7 +856,7 @@ private:
 	}
 
 	// The absolute heading refinement is independent of magnetic aid
-	// selection. Neither a motion update nor its absence changes admission.
+	// selection. Motion restores health, never the magnetic aid timestamp.
 	void refineNorth(uint64_t sample, double dt, const matrix::Vector3d &specific)
 	{
 		const auto &track = _position_tracks[0];
@@ -1289,7 +1289,8 @@ private:
 			if (gap) { ++_z_log.pvt_gaps; }
 			const auto prior = slot.state.last;
 			const uint64_t now = hrt_absolute_time();
-			slot.observe(packet, now, _epoch, false, pvtAirborne(now));
+			// Physical N10 uses the MAX M10 trust distances, not generic Ublox.
+			slot.observe(packet, now, _epoch, false, pvtAirborne(now), 0, true);
 			if (slot.state.last != prior && slot.state.last == packet.timestamp) {
 				_accuracy[0][0] = static_cast<float>(packet.h_acc_mm) * .001f;
 				_accuracy[0][1] = static_cast<float>(packet.s_acc_mm_s) * .001f;
@@ -1790,7 +1791,7 @@ private:
 
 		// Up to two adjacent bad force windows may share one quarantine.
 		// This is not an attitude fallback: publish nothing for either window.
-		// At most two bad windows per rolling 100 ms. A separated second
+		// Do not count a recovered finite clip as part of a new gap. A separated
 		// event requires two finite clips. A clip on the first recovery
 		// window shares the original gap only with contiguous endpoints.
 		const bool quarantine = _clip_tail;
@@ -1826,7 +1827,13 @@ private:
 					    && _output->clip_accel_start == _previous_acc_end;
 			const bool finite_clip = imu.delta_velocity_clipping && velocity.isAllFinite();
 			const bool repeated = _last_clip && imu.timestamp_sample - _last_clip < 100000;
-			const bool exhausted = _prior_clip && imu.timestamp_sample - _prior_clip < 100000;
+			// Do not retire a recovered, published attitude because of
+			// the count of earlier isolated accelerometer events. Never
+			// extend an unfinished quarantine or admit a nonfinite value.
+			const bool recovered = finite_clip && _last_finite_clip && !quarantine && !recovering
+					       && _output && _output->last_public == _last.timestamp_sample
+					       && _output->published_epoch == _epoch && _last.timestamp_sample > _last_clip;
+			const bool exhausted = !recovered && _prior_clip && imu.timestamp_sample - _prior_clip < 100000;
 
 			// Clip, shared endpoint, clip: neither the contaminated tail
 			// nor the second clip is an observation. The dual-clock check

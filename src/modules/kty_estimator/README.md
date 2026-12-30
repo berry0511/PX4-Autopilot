@@ -52,8 +52,10 @@ gains, estimator, selector, simulated measurement or sensor drivers. See Tools/k
 Do not fly. Keep the native land detector. Accept only the selected device pair;
 restart on broken continuity, gyro faults, calibration or source changes.
 Bounded acceleration clipping skips the contaminated and shared-endpoint
-windows without claiming new measurements. Two separated finite clips
-are allowed within 100 ms; a third revokes the epoch. The control clock
+windows without claiming new measurements. A finite acceleration clip after a clean, published attitude in the
+same epoch starts an independent quarantine. The count limit still applies
+to unfinished or unconfirmed recovery; the contaminated windows and
+their common endpoints remain unusable. The control clock
 independently enforces progress. A cached magnetometer sample stays at
 its sampled orientation, not the current gyro angle; expiry is unchanged.
 On asynchronous paired IMUs weight the net acceleration by its integration
@@ -235,6 +237,15 @@ A missing or unassigned UART supplies no observations. The
 profile uses standard ground accuracy limits on every target (3500 mm).
 Flight-state sampling on SITL is diagnostic only. No simulator-only
 retention threshold, substitute control authority or landing decision.
+On physical AC62 N10 the receiver follows M10 trust floors (cm):
+XY 150, ordinary Z 150 and precise Z as reported. Do not force the
+primary slot: MAX selection and hysteresis use both trust and residuals.
+Baro trust/long trust remain 300/50. Fresh timestamps do not by
+themselves detect frozen readings when no independent source exists.
+A malformed vertical component retires the KTY Z seed and integration
+without erasing a valid XY fix. KTY raw fix flags describe XY eligibility;
+check vertical fields separately. The public sensor_gps full-fix and
+velocity validity contract has not changed.
 Read valid separately from xyz: the latter is the requested dimension,
 not fix availability. Trust distances are cm, velocities ENU cm/s.
 No height is integrated before the first vertical seed; the original
@@ -452,6 +463,12 @@ report by PX4. The native MAVLink position messages cannot transmit these
 individual validity flags; zero on the wire is not proof of zero motion.
 
 ### Product heading continuity (all KTY targets)
+
+Qualified IMU/PVT motion corrections restore MAX yaw health using their
+existing weight (MS_AttitudeHeading +1afe..1b40); magnetic re-selection
+alone does not reset health. This does not update last magnetic aid time,
+bypass age checks or replace missing magnetic observations.
+
 A fresh, selected, seeded, positive-health magnetic source is required for
 initial acquisition. The public heading flag reports current aid, not just
 a propagated quaternion. No historical tuple or repeated timestamp renews

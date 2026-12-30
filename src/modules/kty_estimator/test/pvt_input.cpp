@@ -163,6 +163,26 @@ int main()
 	feed(19200000);
 	feed(20400000);
 	assert(s.result.available && s.result.xyz && s.result.alt == 4532.);
+	for (int n = 0; n < 4; ++n) {
+		auto xyz = s;
+		auto packet = p;
+		packet.timestamp = 20500000;
+		packet.v_acc_mm = 900;
+		if (n == 0) { packet.v_acc_mm = UINT32_MAX; }
+		if (n == 1) { packet.v_acc_mm = 0; }
+		if (n == 2) { packet.altitude_msl_mm = INT32_MIN; }
+		if (n == 3) { packet.velocity_ned_mm_s[2] = INT32_MIN; }
+		xyz.observe(packet, packet.timestamp, 1, false, true, 0, true);
+		assert(xyz.result.available && !xyz.result.xyz && !xyz.state.seeded && xyz.local.initialized);
+		assert(!xyz.result.precise && xyz.state.prev == 0.);
+		packet = p;
+		packet.v_acc_mm = 900;
+		packet.timestamp = 20600000;
+		xyz.observe(packet, packet.timestamp, 1, false, true, 0, true);
+		assert(xyz.result.available && xyz.result.xyz && xyz.result.alt == 4532.);
+		assert(xyz.result.xy == 150. && xyz.result.z == 150.);
+	}
+
 	// A short outage does not expire the receiver. An isolated six-metre
 	// jump cannot establish a new translation or reset vertical history.
 	p.latitude_e7 = 540;

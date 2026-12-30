@@ -143,20 +143,25 @@ public:
 		g.vel_d_m_s = p.velD * .001f;
 		g.vel_m_s = p.gSpeed * .001f;
 		g.cog_rad = remainderf(p.headMot * 1.745329252e-7f, 6.283185307f);
-		const bool valid = (p.flags & 1) && p.fixType == 3 && p.numSV >= 4
-				   && p.lat >= -900000000 && p.lat <= 900000000
-				   && p.lon >= -1800000000 && p.lon <= 1800000000
-				   && p.hAcc && p.vAcc && p.hAcc != UINT32_MAX && p.vAcc != UINT32_MAX
-				   && p.sAcc != UINT32_MAX && p.hMSL != INT32_MIN && p.height != INT32_MIN
-				   && p.velN != INT32_MIN && p.velE != INT32_MIN && p.velD != INT32_MIN
-				   && p.gSpeed >= 0 && !(p.reserved2 & 1);
+		const bool valid = horizontal(p) && p.vAcc && p.vAcc != UINT32_MAX
+				   && p.hMSL != INT32_MIN && p.height != INT32_MIN && p.velD != INT32_MIN;
 		g.fix_type = valid ? 3 : 0;
 		g.vel_ned_valid = valid;
 		return true;
 	}
 
-	// Preserve the integer observations, but do not let a rejected fix
-	// qualify on the KTY path. The byte dump retains the original flags.
+	// A bad vertical component must not erase a valid XY fix. The
+	// public sensor_gps report above still requires all components.
+	static bool horizontal(const N10Pvt &p)
+	{
+		return (p.flags & 1) && p.fixType == 3 && p.numSV >= 4
+		       && p.lat >= -900000000 && p.lat <= 900000000
+		       && p.lon >= -1800000000 && p.lon <= 1800000000
+		       && p.hAcc && p.hAcc != UINT32_MAX && p.sAcc != UINT32_MAX
+		       && p.velN != INT32_MIN && p.velE != INT32_MIN
+		       && p.gSpeed >= 0 && !(p.reserved2 & 1);
+	}
+
 	template<class Raw>
 	static void observation(const N10Pvt &p, bool valid, Raw &raw)
 	{
@@ -171,8 +176,9 @@ public:
 		raw.v_acc_mm = p.vAcc;
 		raw.s_acc_mm_s = p.sAcc;
 		raw.pdop_raw = valid && p.pDOP ? p.pDOP : UINT16_MAX;
-		raw.fix_type = valid ? p.fixType : 0;
-		raw.flags = valid ? p.flags : 0;
+		const bool xy = horizontal(p);
+		raw.fix_type = xy ? p.fixType : 0;
+		raw.flags = xy ? p.flags : 0;
 		raw.num_sv = p.numSV;
 		raw.has_pvt = true;
 	}

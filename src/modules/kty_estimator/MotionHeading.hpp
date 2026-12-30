@@ -39,6 +39,13 @@ public:
 		weight = residual = imu_rate = pvt_rate = 0.;
 	}
 
+	// MS_AttitudeHeading +1afe..1b40: reward the qualified motion
+	// correction, not a magnetometer re-selection or a held yaw.
+	static float recover(float health, double gain_value, double dt)
+	{
+		return fminf(100.f, static_cast<float>(double(health) + (50. * dt) * fmin(1.5, gain_value)));
+	}
+
 	static double gain(double a, double b)
 	{
 		if (!(a > 30. && b > 30.) || !std::isfinite(a) || !std::isfinite(b)) { return 0.; }
@@ -145,6 +152,7 @@ public:
 		frames.motion_enu = remainder(frames.motion_enu + delta, 2. * M_PI);
 		frames.absolute = HeadingFrames::up(delta) * frames.absolute;
 		frames.absolute.normalize();
+		frames.health = recover(frames.health, weight, dt);
 		++updates;
 		last_update = now;
 	}
