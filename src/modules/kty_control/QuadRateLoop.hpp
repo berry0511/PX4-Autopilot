@@ -639,8 +639,8 @@ private:
 		// Choose once for R/P/Y/Z. No last-good hold, even during braking.
 		constexpr double dt_prediction = 1. / Timing::observer_hz;
 		const bool use_rpm = airborne && !s.stopped && !s.idle && !s.observer_only && !missing
-				     && s.rpm_tau >= .8f * float(_model.tau) && s.rpm_tau < _model.tau
-				     && s.rpm_tau >= dt_prediction;
+				     && s.rpm_tau >= .8f * float(_model.tau) && double(s.rpm_tau) < _model.tau
+				     && double(s.rpm_tau) >= dt_prediction;
 		frame.prediction_tau = use_rpm ? double(s.rpm_tau) : _model.tau;
 		const double alpha_prediction = dt_prediction * (1. / frame.prediction_tau);
 		for (auto &axis : _axes) { axis.setPredictionAlpha(alpha_prediction); }
