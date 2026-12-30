@@ -43,7 +43,9 @@ public:
 		}
 
 		const bool down = throttle < -float(PilotModes::neutral);
-		if (down) { _until = checked + 2500000; }
+		// Capture either direction. Keep the existing down-to-neutral
+		// timestamp fields specific to descent for older log readers.
+		if (down || throttle > float(PilotModes::neutral)) { _until = checked + 2500000; }
 
 		if (!_until || checked > _until) {
 			endWindow();

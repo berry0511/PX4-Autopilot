@@ -286,8 +286,11 @@ use the original sensor timestamps; a publish is not evidence of SD storage.
 
 * [0] attempt sequence; [1] successful assisted pilot commands in this
   capture window. If zero, **ignore all vertical fields**. Only successful
-  airborne assisted pilot commits from downward stick through 2.5 s after
-  the last downward input are sampled. This is not a full receiver log.
+  airborne assisted pilot commits are sampled, from either vertical stick
+  direction outside the deadband through 2.5 s after the last such input.
+  The release timestamps [27:29] and [49:51] remain descent-only. Bracket
+  climb release using [6] and [8,9] with the sample times [2:4] and [4:6];
+  do not assume every stick edge was logged. This is not a full receiver log.
   Split timestamps below are whole seconds and remaining microseconds.
 * [2:4] earlier IMU endpoint; [4:6] stick sample; [6] centred throttle;
   [7] PX4 nav state; [8,9] actual HeightControl input command and resulting
