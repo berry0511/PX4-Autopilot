@@ -167,8 +167,8 @@ public:
 		return outer ? bound_epoch : 0;
 	}
 
-	// Receiver integration stays in MSL. Offer only relative changes to
-	// the local observer, starting on a fresh XYZ report after baro capture.
+	// Keep MSL inside the receiver. Establish a local offset only on
+	// a new eligible XYZ measurement, independently of other Z slots.
 	void relativeZ(bool ready, double up)
 	{
 		if (!ready || !z || !outer || !std::isfinite(up)) {

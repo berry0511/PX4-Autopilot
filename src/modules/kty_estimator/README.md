@@ -30,17 +30,22 @@ certification. Persistent low field is not a software-recoverable condition.
 H743-v2 multicopter
 bench startup invokes -b, publishing KTY navigation with fresh magnetic aid.
 Vehicle outputs (H743 -b and SITL -v) use the existing NavigationCycle, calibrated vehicle_air_data,
-and qualified PVT for horizontal positioning. Z is relative to the initial
-barometric sample, not MSL. Require increasing device-bound samples, valid
-pressure and the initial wide Z capture from baro (slot 4). Once acquired,
-an active, fresh XYZ PVT slot can compete through MAX VerticalSelection;
-only changes relative to that slot's first paired height are observed.
-A switch cannot authorize Z without the current barometric reference.
-The spread check for initial capture stays in VerticalSelection. The separate
-offset stability flag does not revoke an already selected wide source.
-Reset on sample age >250 ms, device/calibration change or a >2 m single-step
-discontinuity.
-Reacquisition establishes a new local Z datum. GPS is not needed for Z.
+and qualified PVT for horizontal positioning. Local Z uses relative changes, not
+raw MSL. Either a valid barometer (slot 4) or an eligible XYZ PVT
+(slot 6/7) can initiate capture, continue or return independently. A
+new slot aligns to the current local Up estimate (zero on cold start).
+Only a new paired XYZ report can establish its offset, never a cached
+report. Receiver eligibility, age and epoch checks remain in force.
+The spread check for
+initial capture stays in VerticalSelection. A rejected pressure sample
+(including a same-session step >2 m) never advances the accepted timestamp
+or resets the vertical bank. Expiry (>250 ms), a gap, device or calibration
+change retires the barometer slot, not an independent active Z source.
+The first replacement pressure sample sets a local offset, not a correction;
+another valid sample and normal observer eligibility are still required.
+baro_resets counts pressure slot resets, not loss of vertical navigation.
+With no eligible wide Z, withdraw Z and VZ and require cold recapture.
+GPS is not needed for Z.
 MSL metadata still needs a separate qualified GNSS altitude anchor. Horizontal uncertainty uses the receiver
 accuracy and innovation with antenna offset/velocity correction. No new
 gains, estimator, selector, simulated measurement or sensor drivers. See Tools/kty/N10.md.

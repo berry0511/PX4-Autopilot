@@ -61,6 +61,30 @@ int main()
 	gate.observe(peer, slot, 1, &past, .00125, errors.gains, 201);
 	assert(peer.channel.group == 2 && !peer.stability.axis[2].present);
 
+	// An independent XYZ report establishes local Up without baro.
+	// Holding a report must not re-zero it against a later prediction.
+	p.stamp = 300;
+	gate.update(300, p);
+	gate.relativeZ(true, 50.);
+	assert(gate.xy && gate.z);
+	gate.update(301, p);
+	gate.relativeZ(true, 99.);
+	peer = {};
+	gate.observe(peer, slot, 1, &past, .00125, errors.gains, 301);
+	assert(peer.channel.group == 3 && fabs(peer.channel.position.value(2) - 50.) < .01);
+
+	// After loss, a cached report alone cannot create a new offset.
+	gate.relativeZ(false, 0.);
+	gate.update(302, p);
+	gate.relativeZ(true, 99.);
+	assert(gate.xy && !gate.z);
+	p.stamp = 400;
+	gate.update(400, p);
+	gate.relativeZ(true, 99.);
+	peer = {};
+	gate.observe(peer, slot, 2, &past, .00125, errors.gains, 400);
+	assert(peer.channel.group == 3 && fabs(peer.channel.position.value(2) - 99.) < .01);
+
 	// Measured midpoint between two actual gyro writes, including
 	// quaternion sign reversal. Reject holes and unbracketed samples.
 	GyroHistory align{};

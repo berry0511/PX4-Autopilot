@@ -2229,9 +2229,8 @@ private:
 		_interval = 0.;
 		_gate[2] = {};
 		_peer[2] = {};
-		_cycle.vertical = {};
-		_errors->accumulated(2) = 0.;
-		_errors->vertical_origin = false;
+		// This is only slot 4. The shared datum belongs to the active
+		// vertical bank, not to the lifetime of a single pressure sensor.
 	}
 
 	uint64_t updateBaro()
@@ -2247,27 +2246,36 @@ private:
 		// Use one post-copy time for expiry and this navigation cycle.
 		const auto now = hrt_absolute_time();
 
-		if (_air.timestamp_sample && now - _air.timestamp_sample > 250000) { resetBaro(); }
+		const bool expired = _air.timestamp_sample && (now < _air.timestamp_sample || now - _air.timestamp_sample > 250000);
+		const bool valid = updated && a.baro_device_id && a.timestamp_sample >= _epoch
+				   && a.timestamp_sample > _air.timestamp_sample && a.timestamp_sample <= a.timestamp
+				   && a.timestamp <= now && now - a.timestamp_sample <= 250000
+				   && a.baro_pressure_pa > 0.f && PX4_ISFINITE(a.baro_pressure_pa)
+				   && PX4_ISFINITE(a.baro_alt_meter);
 
-		if (!updated) { return now; }
+		if (!valid) {
+			// No new correction. Do not advance the accepted sample clock.
+			if (expired) { resetBaro(); }
 
-		if (!a.baro_device_id || !a.timestamp_sample || a.timestamp_sample < _epoch
-		    || a.timestamp_sample > a.timestamp || a.timestamp > now || now - a.timestamp_sample > 250000
-		    || !(a.baro_pressure_pa > 0.f) || !PX4_ISFINITE(a.baro_pressure_pa)
-		    || !PX4_ISFINITE(a.baro_alt_meter) || a.timestamp_sample <= _air.timestamp_sample) {
-			resetBaro();
 			return now;
 		}
 
 		if (_air.timestamp_sample && (a.baro_device_id != _air.baro_device_id
 		    || a.calibration_count != _air.calibration_count
-		    || fabsf(a.baro_alt_meter - _air.baro_alt_meter) > 2.f)) {
+		    || a.timestamp_sample - _air.timestamp_sample > 250000)) {
 			resetBaro();
+
+		} else if (_air.timestamp_sample && fabsf(a.baro_alt_meter - _air.baro_alt_meter) > 2.f) {
+			// A suspect observation is not a new datum or a loss of every
+			// vertical source. Keep only the bounded, original sample.
+			if (expired) { resetBaro(); }
+
+			return now;
 		}
 
 		if (!_baro_start) {
 			_baro_start = a.timestamp_sample;
-			_baro_zero = a.baro_alt_meter;
+			_baro_zero = double(a.baro_alt_meter) - (_cycle.vertical.acquired ? _prediction.position(2) * .01 : 0.);
 		} else {
 			_interval = (a.timestamp_sample - _air.timestamp_sample) * 1.e-6;
 		}
@@ -2337,12 +2345,16 @@ private:
 		_gate[2].updateZ(now, p, kty::GlobalPvtGate::Source::Relative);
 		_cycle.observe(4, _gate[2], _peer[2], _slot_data[2], _baro_start, nav, hz, now);
 
+		const bool baro = _gate[2].outer && _peer[2].stability.axis[2].present;
+		const bool acquired = _cycle.vertical.acquired;
+
 		for (unsigned i = 0; i < 2; ++i) {
 			auto &gate = _gate[i];
 			const auto session = gate.updateReceiver(_positions[i], _arms[i], _peer[i], now);
 			const bool usable = session && usablePvt(i);
-			gate.relativeZ(usable && _cycle.vertical.acquired && _gate[2].outer
-				       && _peer[2].stability.axis[2].present, _prediction.position(2));
+			// XYZ and baro are independent wide sources. Pair a new
+			// receiver datum to local Up, never to the barometer slot.
+			gate.relativeZ(usable, _prediction.position(2));
 			_cycle.observe(6 + i, gate, _peer[i], _slot_data[i], usable ? session : 0, nav, hz, now);
 		}
 
@@ -2352,11 +2364,18 @@ private:
 		// stability latch set. Publish only its current, selected correction.
 		const auto &vertical = _cycle.vertical;
 		const int source = vertical.primary;
-		const bool qualified = source == 4 || ((source == 6 || source == 7) && _gate[source - 6].z
+		const bool qualified = (source == 4 && baro) || ((source == 6 || source == 7) && _gate[source - 6].z
 				       && _peer[source - 6].stability.axis[2].present);
-		const bool baro_ready = result.z.correct && _gate[2].outer && vertical.acquired
-					&& qualified && _peer[2].stability.axis[2].present;
-		nav.z.index = baro_ready ? source : -1;
+		nav.z.index = result.z.correct && vertical.acquired && qualified ? source : -1;
+
+		if (acquired && !vertical.acquired) {
+			// Last eligible Z source lost. Do not carry a provisional
+			// replacement barometer offset or bias into cold acquisition.
+			_cycle.vertical = {};
+			nav.accumulated(2) = 0.;
+			nav.vertical_origin = false;
+			_baro_zero = _air.baro_alt_meter;
+		}
 
 		auto &z = _z_log;
 		if (!z.steps) {
@@ -2461,6 +2480,7 @@ private:
 		if (_errors) {
 			_errors->reset();
 			resetBaro();
+			_cycle.vertical = {};
 			_cycle.horizontal = {};
 			for (int i = 0; i < 2; ++i) {
 				_gate[i] = {};
