@@ -44,7 +44,7 @@ int main()
 	if (!due) { assert((held.realized - out.allocation.realized).norm() < 1.e-12); }
 	constexpr double lag = Time::observer_hz * double(.07f);
 	assert(fabs(out.axes[0].power - held.realized(0) * 5.5 * .8 / lag) < 1.e-12);
-	assert(fabs(out.axes[2].power - held.realized(2) * .8) < 1.e-12);
+	assert(fabs(out.axes[2].power - held.realized(2) * .8 / lag) < 1.e-12);
 	assert(fabs(out.vertical.force - held.collective * 10. / lag) < 1.e-10);
 	s.applied = {};
 	assert(!loop.step(s, t, out) && !out.allocation_time);

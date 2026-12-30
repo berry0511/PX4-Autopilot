@@ -23,3 +23,4 @@ float32 yaw_disturbance         # [rad/s^2] filtered ESO disturbance
 float32 yaw_effectiveness       # effective gain including slope, environment and response
 float32 yaw_request             # differential request, internal units before allocation
 float32 yaw_feedback            # previous allocated differential, NaN if missing, not measured thrust
+float32 prediction_tau # seconds, R/P/Y/Z ESO prediction actually selected for this tick

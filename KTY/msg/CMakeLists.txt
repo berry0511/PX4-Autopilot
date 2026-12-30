@@ -24,7 +24,7 @@ set(kty_messages
 	KtyGnssPvt.msg
 )
 if(CONFIG_MODULES_KTY_CONTROL)
-	list(APPEND kty_messages KtyAllocationReceipt.msg KtyPilotStatus.msg KtyHoldTransition.msg KtyRpmTrace.msg)
+	list(APPEND kty_messages KtyAllocationReceipt.msg KtyPilotStatus.msg KtyHoldTransition.msg KtyRpmTrace.msg KtyRpmModel.msg)
 endif()
 if(KTY_SITL_RECEIPTS)
 	list(APPEND kty_messages KtyControlReceipt.msg KtyEstimatorReceipt.msg KtyLandingProbe.msg)

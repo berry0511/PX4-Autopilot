@@ -53,10 +53,10 @@ int main()
 		const double alpha = 1. / (Time::observer_hz * tau);
 		assert(fabs(trace.vertical.force / trace.vertical.gain - 40. * alpha) < 1.e-8);
 		for (int i = 0; i < 3; ++i) {
-			assert(fabs(trace.axes[i].power / baseline.gain(i) - (i == 2 ? 1. : alpha)) < 1.e-8);
+			assert(fabs(trace.axes[i].power / baseline.gain(i) - alpha) < 1.e-8);
 		}
 	}
-	puts("PASS reference: roll/pitch/vertical share motor lag, yaw retains one tick");
+	puts("PASS reference: roll/pitch/yaw/vertical share configured motor lag");
 
 	// Compare height inversion on both sides of an XY assistance change.
 	for (double lag : {.04, .07}) {

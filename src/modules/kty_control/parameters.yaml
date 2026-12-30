@@ -31,10 +31,10 @@ parameters:
       reboot_required: true
     KTY_MOT_TAU:
       description:
-        short: Motor time constant for roll, pitch and height (s)
+        short: Configured motor lag for roll, pitch, yaw and height (s)
         long: |
-          Applies with or without configured inertia. Yaw observation
-          uses one sample; all three response fits use this motor lag.
+          All four predictors immediately use this lag without a valid RPM fit.
+          Response fits and inverse dynamics retain their configured model.
       type: float
       default: 0.07
       min: 0.004

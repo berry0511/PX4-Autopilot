@@ -143,6 +143,7 @@ public:
 		Applied applied{};
 		const Applied *learning{}; // valid only for this step; never drives prediction
 		Dynamics dynamics{};
+		float rpm_tau{}; // fresh seconds for this tick only; zero revokes
 		bool geometry_changed{};
 		uint64_t time_us{}; // periodic model tick
 		uint64_t accel_end{};
@@ -198,6 +199,7 @@ public:
 		}
 
 		FlightState::Flags flight{};
+		double prediction_tau{};
 		matrix::Vector3d effectiveness{};
 		HorizontalControl::Output horizontal{};
 		matrix::Vector2<double> tilt_goal{}; // tracker input; diagnostics only
@@ -259,7 +261,7 @@ public:
 		_phase = 0;
 		_angle_mode = angle_mode;
 		RateObserver::Profile roll{}, pitch{}, yaw = RateObserver::Profile::yaw(Timing::observer_hz);
-		roll.lag = pitch.lag = _model.tau;
+		roll.lag = pitch.lag = yaw.lag = _model.tau;
 		roll.effectiveness = _model.gain(0);
 		pitch.effectiveness = _model.gain(1);
 		yaw.effectiveness = _model.gain(2);
@@ -520,8 +522,7 @@ private:
 				// Only learn the residual. Do not learn a voltage change twice
 				// or use the environment of a later observer tick.
 				const double slope = data.environment * _model.slope(data.collective * .01);
-				// All physical rotors lag, including differential yaw. The
-				// separate yaw ESO's one-tick reference is not motor dynamics.
+				// Response fitting and inverse dynamics retain the configured model.
 				const double alpha = -expm1(-dt / _model.tau);
 				for (int i = 0; i < 3; ++i) {
 					_response[i].observe(s.gyro(i), data.realized(i) * _model.gain(i) * slope, alpha, dt);
@@ -634,6 +635,16 @@ private:
 
 			_hover = frame.vertical.hover;
 		}
+
+		// Choose once for R/P/Y/Z. No last-good hold, even during braking.
+		constexpr double dt_prediction = 1. / Timing::observer_hz;
+		const bool use_rpm = airborne && !s.stopped && !s.idle && !s.observer_only && !missing
+				     && s.rpm_tau >= .8f * float(_model.tau) && s.rpm_tau < _model.tau
+				     && s.rpm_tau >= dt_prediction;
+		frame.prediction_tau = use_rpm ? double(s.rpm_tau) : _model.tau;
+		const double alpha_prediction = dt_prediction * (1. / frame.prediction_tau);
+		for (auto &axis : _axes) { axis.setPredictionAlpha(alpha_prediction); }
+		_vertical.setPredictionAlpha(alpha_prediction);
 
 		matrix::Vector3d applied_scale = ratio * _scale;
 #ifdef KTY_PX4_ALLOCATION

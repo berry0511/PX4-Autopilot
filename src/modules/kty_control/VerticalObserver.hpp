@@ -79,6 +79,9 @@ public:
 	bool driveKnown() const { return _drive_known; }
 
 	// Phase 2: accept the completed allocation, including a held output on divider ticks.
+	// Common dt/T set by QuadRateLoop before phase two. Preserve observer state.
+	void setPredictionAlpha(double alpha) { _alpha = alpha; }
+
 	bool feedback(double thrust, double cosine, bool valid_input = true, bool stopped = false)
 	{
 		if (!_pending || !(thrust >= 0. && thrust <= 100. && cosine > 0. && cosine <= 1.)) {

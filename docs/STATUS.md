@@ -137,3 +137,14 @@ parameters, magnetic admission, or the horizontal propagation horizon.
 Added timing and source diagnostics. Hardware causality, field interference,
 height bias, stick response and first XY dropout still require evidence.
 Do not timestamp an alignment from a quarantined tick; only retain completed tilt samples. Reject fallback across reset, quarantine and recovery.
+
+### 2026-12-30 · G87 local experiment, not flight-qualified
+A rejected: no change to braking, feedforward, capture or inverse laws.
+B: continuous four-channel TIM1 fit feeds R/P/Y/Z ESO prediction only.
+Yaw fallback now uses configured lag instead of one tick. Invalid feedback
+returns to configuration immediately, with no last-good hold. On 006,
+35,838 of 109,686 packets qualified in host replay. 40 dual-rate host
+checks passed. In synthetic 800 Hz descent trials, loss during braking
+can add 24.31 cm rebound vs paired configured baseline. No flight release.
+Pending: model delay ambiguity, fallback transients, independent review,
+real-time budget, yaw and actual thrust evidence. See G87/axes evidence.

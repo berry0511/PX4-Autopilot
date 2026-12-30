@@ -150,12 +150,10 @@ the existing vertical ESO only with live interior allocations in free flight.
 This does not estimate inertia or CG. No velocity envelope increase: M32
 velocity demand is scaled to the selected 1 m/s envelope. Convert both
 measured and requested cm/s to the original 30 cm/s per error unit before
-computing the radial tilt limit. The native 15 m/s scale is not commanded. Angular R/P prediction
-and inverse dynamics use motor lag. Yaw retains the reference single tick.
-Both profiles validate and use KTY_MOT_TAU for roll, pitch, the vertical
-observer and height inverse, including after assisted mode changes. The
-same physical lag is used for the three incremental fits, not for yaw
-observation. Existing nondefault values now also apply with zero inertias.
+computing the radial tilt limit. The native 15 m/s scale is not commanded. All four ESO predictors use a common lag.
+KTY_MOT_TAU remains the configured lag for inverse dynamics and response
+fits and the fallback for all four observers, including yaw (formerly
+one tick). The yaw inverse law is unchanged. Existing nondefault values now also apply with zero inertias.
 Check stored values before migration. Invalid lag rejects configuration.
 
 Three zero inertias select the reference baseline KTY_B_ROLL,
@@ -236,8 +234,7 @@ endpoints once. Native reversible configuration is not evidence that MAX
 supports reversed flight. The X500 and SIH retain their specified output spans.
 Physical learning uses the derivative including full travel; the zero-inertia
 reference gain is already in the compensated domain. Do not identify inertia
-or pure delay from the fitted multiplier. The yaw observer retains the one-tick
-reference; yaw response fitting models rotor lag just like roll and pitch.
+or pure delay from the fitted multiplier. Yaw response fitting models configured rotor lag just like roll and pitch.
 A one-tick fit is not equivalent and missed a growing physical yaw case.
 
 KTY_VREF is the calibrated **pack** voltage at the base effectiveness, not
@@ -342,7 +339,7 @@ non-finite brake jerk stay ZT1. Old names never imply extensions.
 
 ### H743 TIM1 RPM diagnostics
 
-kty_rpm is a passive lp_default worker started on the physical KTY H743
+kty_rpm is an lp_default worker started on the physical KTY H743
 profile. It does not run on INS2, command motors, enable telemetry, or own
 the native driver. It takes one bounded flat single-core critical snapshot
 at a time from the existing TIM1 rings. It never reads a partially committed
@@ -372,3 +369,19 @@ delay includes host and acquisition timing. This limited diagnostic
 does not establish true motor lag, voltage or temperature validity; it
 does not authorize a gain or T change. Normal flying may produce no steps.
 Never command a maneuver for this observer. Do not use it as a controller.
+
+The separate nonqueued kty_rpm_model is an experimental prediction input.
+On H743 the TIM1 worker checks the whole map, sequence, DMA, drive and
+canonical speed or EDT evidence. It fits squared speed versus squared
+drive with one poll delay on a grid relative to KTY_MOT_TAU. Each 4 s
+window needs >=300 fresh speeds per output, positive correlation with
+R² >0.90, >5% residual improvement, and agreement across lanes and two
+windows. Only faster responses in the tested range qualify. Blend 2/3
+toward the estimate, bounded below by 80% of configured lag. No claim of
+thrust measurement. The observer reads one snapshot per live tick: no
+hold on bad data, loss of producer (>10 ms since decode), any lane
+older than 30 ms, rearm across the evidence window or missing allocation.
+Revocation is at detection, not instantaneous detection of a wire fault:
+the worker runs every 4 ms. KtyPilotStatus.prediction_tau records seconds
+selected on sampled pilot ticks; KTY_ESO[43] remains configured lag.
+Independent qualification of yaw, transient fallback and CPU is pending.

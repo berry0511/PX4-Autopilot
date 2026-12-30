@@ -1,5 +1,9 @@
 #include "RpmCapture.hpp"
 #include "RpmShadow.hpp"
+#include "RpmModel.hpp"
+#include <parameters/param.h>
+#include <uORB/Publication.hpp>
+#include <uORB/topics/kty_rpm_model.h>
 #include <px4_platform_common/module.h>
 #include <px4_platform_common/micro_hal.h>
 #include <px4_platform_common/px4_work_queue/ScheduledWorkItem.hpp>
@@ -43,6 +47,12 @@ public:
 			}
 		}
 
+		float tau{};
+		const param_t handle = param_find("KTY_MOT_TAU");
+		if (handle != PARAM_INVALID && param_get(handle, &tau) == 0) {
+			p->_model.configure(tau);
+		}
+		p->_estimate.advertise();
 		p->_cursor = kty_dshot_trace.polls[0];
 		desc.object.store(p);
 		desc.task_id = task_id_is_work_queue;
@@ -62,7 +72,7 @@ public:
 
 	int print_status() override
 	{
-		PX4_INFO("TIM1 diagnostics only: polls %u, skipped %u, publish failures %u, steps %u",
+		PX4_INFO("TIM1 RPM: polls %u, skipped %u, publish failures %u, steps %u",
 			 _seen.load(), _lost.load(), _errors.load(), _steps.load());
 		return PX4_OK;
 	}
@@ -71,6 +81,8 @@ private:
 	void Run() override
 	{
 		if (should_exit()) {
+			_model.invalidate();
+			publishModel();
 			ScheduleClear();
 			exit_and_cleanup(desc);
 			return;
@@ -81,6 +93,7 @@ private:
 		uint32_t left = Capture::distance(_cursor, latest);
 
 		if (left > KTY_DSHOT_DEPTH) {
+			_model.invalidate();
 			_lost.fetch_add(left - KTY_DSHOT_DEPTH);
 			_cursor = latest > KTY_DSHOT_DEPTH ? latest - KTY_DSHOT_DEPTH :
 				  UINT32_MAX - (KTY_DSHOT_DEPTH - latest);
@@ -99,6 +112,7 @@ private:
 			if (!ok) {
 				if (seq == latest) { break; } // give in-flight capture another pass
 
+				_model.invalidate();
 				_lost.fetch_add(1);
 				_cursor = seq;
 				continue;
@@ -110,6 +124,7 @@ private:
 			d.skipped = _lost.load();
 			d.publish_errors = _errors.load();
 			const uint16_t map = capture.validate(d);
+			_model.input(d, map);
 			_shadow.update(d, map);
 
 			if (PX4_ISFINITE(d.apparent_tau_ms)) { _steps.fetch_add(1); }
@@ -124,8 +139,19 @@ private:
 
 			if (!_pub[d.output < 4 ? d.output : 0].publish(d)) { _errors.fetch_add(1); }
 		}
+
+		publishModel();
 	}
 
+	void publishModel()
+	{
+		kty_rpm_model_s m{};
+		_model.snapshot(m, hrt_absolute_time());
+		if (!_estimate.publish(m)) { _errors.fetch_add(1); }
+	}
+
+	kty::RpmModel _model{};
+	uORB::Publication<kty_rpm_model_s> _estimate{ORB_ID(kty_rpm_model)};
 	kty::RpmShadow _shadow{};
 	// Logger reads at most one queued sample per instance and iteration.
 	uORB::PublicationMulti<kty_rpm_trace_s> _pub[4] {

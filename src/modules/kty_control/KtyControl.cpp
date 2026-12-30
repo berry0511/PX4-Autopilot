@@ -1,5 +1,7 @@
 #include <lib/kty/Timing.hpp>
 #include "PilotModes.hpp"
+#include "RpmModel.hpp"
+#include <uORB/topics/kty_rpm_model.h>
 #include "FlightDiagnostics.hpp"
 #include "../kty_estimator/PvtInput.hpp"
 #include <motion_planning/PositionSmoothing.hpp>
@@ -690,6 +692,7 @@ private:
 			// for missing allocation evidence, or label it a motor measurement.
 			auto &d = _pilot_record;
 			const auto &feedback = _trace.allocation;
+			d.prediction_tau = float(_trace.prediction_tau);
 			d.yaw_target_rate = float(_trace.tracking.rate(2));
 			d.yaw_target_accel = float(_trace.tracking.acceleration(2));
 			d.yaw_rate_estimate = float(_trace.axes[2].rate);
@@ -1845,6 +1848,14 @@ private:
 					      {specific(1), specific(0), -specific(2)}, {up(1), up(0), -up(2)}, _pair_start, _pair_split);
 		_native.feedback(s, entered);
 
+		// Never cache a last good fit, including during braking or recovery.
+		if (!s.stopped && !s.late_bin && !s.idle && _modes.airborne() && !_landing.active(_arm_time)) {
+			kty_rpm_model_s model{};
+			if (_rpm_model.copy(&model)) {
+				s.rpm_tau = kty::RpmModel::read(model, hrt_absolute_time(), _arm_time, float(s.dynamics.tau));
+			}
+		}
+
 		if (s.applied.missing && _guidance == Guidance::Pilot && _mode != Modes::Mode::Stabilized) {
 			_modes.missingPilotRamp(_driving && _running && _climb && _ramp_sequence && !s.stopped, _sent_throttle);
 		}
@@ -1884,6 +1895,7 @@ private:
 		return true;
 	}
 
+	uORB::Subscription _rpm_model{ORB_ID(kty_rpm_model)};
 	uORB::Publication<kty_pilot_status_s> _pilot_status{ORB_ID(kty_pilot_status)};
 	kty_pilot_status_s _pilot_record{};
 	uint64_t _next_pilot_record{};
