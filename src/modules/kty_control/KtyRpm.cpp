@@ -4,7 +4,7 @@
 #include <px4_platform_common/micro_hal.h>
 #include <px4_platform_common/px4_work_queue/ScheduledWorkItem.hpp>
 #include <drivers/drv_hrt.h>
-#include <uORB/Publication.hpp>
+#include <uORB/PublicationMulti.hpp>
 #include <uORB/topics/kty_rpm_trace.h>
 
 #if !defined(CONFIG_BUILD_FLAT) || defined(CONFIG_SMP)
@@ -17,17 +17,33 @@ public:
 	static Descriptor desc;
 	KtyRpm() : ScheduledWorkItem(MODULE_NAME, px4::wq_configurations::lp_default) {}
 
+	~KtyRpm() override
+	{
+		// Queued PublicationMulti instances otherwise stay advertised on stop.
+		for (auto &pub : _pub) {
+			if (pub.advertised()) { pub.unadvertise(); }
+		}
+	}
+
 	static int spawn(int argc, char **)
 	{
 		if (argc != 1) { return PX4_ERROR; }
 
 		auto *p = new KtyRpm;
 
-		if (!p || !p->hasWorkQueue() || !p->_pub.advertise()) {
+		if (!p || !p->hasWorkQueue()) {
 			delete p;
 			return PX4_ERROR;
 		}
 
+		for (int i = 0; i < 4; ++i) {
+			if (p->_pub[i].get_instance() != i) {
+				delete p;
+				return PX4_ERROR;
+			}
+		}
+
+		p->_cursor = kty_dshot_trace.polls[0];
 		desc.object.store(p);
 		desc.task_id = task_id_is_work_queue;
 		p->ScheduleOnInterval(4000);
@@ -106,12 +122,16 @@ private:
 				_idle[d.output] = d.timestamp + 1000000;
 			}
 
-			if (!_pub.publish(d)) { _errors.fetch_add(1); }
+			if (!_pub[d.output < 4 ? d.output : 0].publish(d)) { _errors.fetch_add(1); }
 		}
 	}
 
 	kty::RpmShadow _shadow{};
-	uORB::Publication<kty_rpm_trace_s> _pub{ORB_ID(kty_rpm_trace)};
+	// Logger reads at most one queued sample per instance and iteration.
+	uORB::PublicationMulti<kty_rpm_trace_s> _pub[4] {
+		{ORB_ID(kty_rpm_trace)}, {ORB_ID(kty_rpm_trace)},
+		{ORB_ID(kty_rpm_trace)}, {ORB_ID(kty_rpm_trace)}
+	};
 	px4::atomic<unsigned> _seen{0}, _lost{0}, _errors{0}, _steps{0};
 	uint32_t _cursor{};
 	uint64_t _idle[4]{};

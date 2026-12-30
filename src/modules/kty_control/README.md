@@ -348,7 +348,11 @@ the native driver. It takes one bounded flat single-core critical snapshot
 at a time from the existing TIM1 rings. It never reads a partially committed
 record or keeps a pointer into the rings. esc_status group time and speed
 are insufficient to identify a new per-lane packet. Use kty_rpm_trace
-(merge "kty_rpm_trace 0 0" manually if the SD profile already exists).
+(merge "kty_rpm_trace 0 N" for N = 0,1,2,3 if an SD profile already
+exists). Instances follow physical output; malformed output IDs go to
+instance 0 for diagnostics only. Merge by epoch and poll_sequence before
+checking for gaps; the native logger consumes one message per instance
+per iteration, so avoid multiplexing 400 polls/s on one subscription.
 At 400 polls/s expect about 40 kB/s before logger overhead. Monitor losses,
 logger write rate, scheduling jitter and RAM on the board before use.
 

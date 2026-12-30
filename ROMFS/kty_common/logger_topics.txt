@@ -8,3 +8,6 @@ kty_vertical_status 0 0
 kty_attitude_loss 0 0
 kty_pilot_status 0 0
 kty_rpm_trace 0 0
+kty_rpm_trace 0 1
+kty_rpm_trace 0 2
+kty_rpm_trace 0 3
