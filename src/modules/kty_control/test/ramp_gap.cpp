@@ -185,8 +185,47 @@ static void takeoff(bool limited)
 	printf("PASS %u Hz takeoff limited=%d: four missing allocations held; no zero or catch-up\n", Time::control_hz, int(limited));
 }
 
+static void retry()
+{
+	using Modes = kty::PilotModes;
+	using G = Modes::Guidance;
+	Modes modes;
+	Modes::Nav nav{};
+	nav.z = nav.takeoff_selected = true;
+	Loop::Trace out{};
+	Loop::Sample s{};
+	s.cosine = 1.;
+	s.time_us = 1000000;
+	auto run = [&](G g, uint64_t target) {
+		nav.takeoff_stamp = target;
+		nav.xy = g != G::VerticalHold;
+		for (unsigned i = 0; i < Time::control_divisor; ++i) {
+			s.time_us += Time::period_us;
+			assert(modes.step(nav.xy ? Modes::Mode::Position : Modes::Mode::Altitude,
+					  {}, nav, s, 0., out, 0, g, 50.));
+		}
+		assert(out.allocation_time == s.time_us);
+		return modes.heightCommand();
+	};
+	using Cmd = kty::HeightControl::Command;
+	assert(run(G::Takeoff, 1000000) == Cmd::Takeoff);
+	run(G::VerticalHold, 0);
+	const auto lost = s.time_us;
+	run(G::Hold, 0);
+	assert(run(G::Takeoff, 1000000) != Cmd::Takeoff);
+	assert(run(G::Takeoff, 1000001) != Cmd::Takeoff);
+	assert(run(G::Takeoff, lost + 1) == Cmd::Takeoff);
+	run(G::VerticalHold, 0);
+	const auto during_loss = s.time_us + 1;
+	run(G::VerticalHold, 0);
+	assert(!modes.acceptsGroundTarget(lost + 1));
+	assert(modes.acceptsGroundTarget(during_loss));
+	assert(run(G::Takeoff, during_loss) == Cmd::Takeoff);
+}
+
 int main()
 {
+	retry();
 	switchSource();
 	relockRamp();
 	resumeBoundary();

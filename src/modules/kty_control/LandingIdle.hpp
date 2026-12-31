@@ -44,21 +44,16 @@ struct LandingIdle {
 	bool active(uint64_t arm) const { return captured_at && arm == epoch; }
 	// A mode change, neutral stick, or stale demand alone must not
 	// re-enable differential thrust on the ground.
-	bool release(uint64_t arm, uint64_t sample, uint64_t demand)
+	bool freshDemand(uint64_t arm, uint64_t sample, uint64_t demand) const
 	{
-		if (!active(arm) || demand <= captured_at || demand > sample) { return false; }
-		*this = {};
-		return true;
+		return active(arm) && demand > captured_at && demand <= sample;
 	}
 
-	// A new PX4 ground report after idle capture is independent of
-	// the observer's potentially persistent airborne flag at idle.
-	bool resting(uint64_t sample, const vehicle_land_detected_s &land) const
+	bool release(uint64_t arm, uint64_t sample, uint64_t demand)
 	{
-		return captured_at && land.timestamp > captured_at && land.timestamp <= sample
-		       && sample - land.timestamp < 1250000 && land.at_rest && land.landed && land.maybe_landed
-		       && land.ground_contact && land.has_low_throttle && !land.freefall
-		       && !land.vertical_movement && !land.horizontal_movement && !land.rotational_movement;
+		if (!freshDemand(arm, sample, demand)) { return false; }
+		*this = {};
+		return true;
 	}
 
 	void interrupt() { last = since = 0; }

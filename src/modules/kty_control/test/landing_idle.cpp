@@ -176,19 +176,9 @@ int main()
 		if (!fault) {
 			hold.interrupt();
 			assert(hold.update(4000000, arm, 0, 0, {}, false, false, 90., 2., 3.));
-			auto rest = d;
-			rest.at_rest = true;
-			assert(!hold.resting(4000000, rest));
-			rest.timestamp = 3800000;
-			assert(hold.resting(4000000, rest));
-			assert(!hold.resting(3799999, rest) && !hold.resting(5050000, rest));
-			rest.at_rest = false;
-			assert(!hold.resting(4000000, rest));
-			rest.at_rest = rest.freefall = true;
-			assert(!hold.resting(4000000, rest));
-			rest.freefall = false;
-			rest.vertical_movement = true;
-			assert(!hold.resting(4000000, rest));
+			// Old mode entry, new Navigator target; no second rest report.
+			assert(!hold.freshDemand(arm, 4000000, touchdown));
+			assert(hold.freshDemand(arm, 4000000, 3900000));
 			auto retry = hold;
 			assert(!retry.release(arm, 4000000, 0));
 			assert(!retry.release(arm, 4000000, touchdown));

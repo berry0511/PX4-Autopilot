@@ -202,3 +202,21 @@ does not prove adaptation. No field proves ESC delivery. See CycleTrace.hpp.
 Host output A/B, synthetic ULog and queue fault tests: engineering report
 acfly-1231/g90b10cdb/p0. Actual deadline, RPM freshness and storage margins
 remain unverified; climb, rebound and yaw issues open. No hardware authorization.
+
+## 2026-12-31 / restriction review, local candidate from 1072004edf
+
+Y2: use configured ascent span through manual intent and velocity tracking
+(unchanged MAX deadband: full stick 4.5 at 5, 7.2 at 8 m/s).
+Offboard, position and automatic rate limits are separate. Y3: HITL/SIH
+IMU and mag publication modes are defaults only. No propulsion change.
+R1/R2: use the actual Navigator target revision for post-interruption retry
+and equal-idle release. A new authorized request after idle can reset
+persistent airborne state on PX4 landed, without a second stillness test.
+R3: accept finite positive relative takeoff targets below 10 cm. This
+does not change Navigator completion logic or guarantee liftoff.
+Targeted ramp_gap, pilot_modes, height_lock and landing_idle passed host
+tests at 250/800 Hz. No hardware operation or qualification.
+R6: independent GNSS height and partial estimator output are retained.
+Do not forward invalid altitude into vehicle_global_position: native
+consumers (including MAVLink integer conversion) require separate review.
+No changes to Navigator, native consumers, Y1, Y4, R4 or R5.

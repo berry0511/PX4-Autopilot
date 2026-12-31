@@ -69,9 +69,7 @@ public:
 	double climbGoal(double throttle) const
 	{
 		const double climb = stick(throttle);
-		// HeightControl::Velocity saturates at +500/-400 cm/s. The land
-		// detector must see the same intent, including for PX4 UP > 5.
-		return fmin(500., climb * (climb > 0. ? _up_cm_s : _down_cm_s));
+		return climb * (climb > 0. ? _up_cm_s : _down_cm_s);
 	}
 
 	double yawGoal(double yaw) const { return -yaw * _yaw_rad_s; }
@@ -145,7 +143,19 @@ public:
 
 	void resumeAirborne(double published) { _loop.resumeAirborne(published); _allocation_down = NAN; }
 
-	void clear() { _blind_descent = _velocity_only = _started = _relock_xy = _takeoff_interrupted = false; _guidance = Guidance::Pilot; _landing = false; _allocation_down = NAN; }
+	bool acceptsGroundTarget(uint64_t target) const
+	{
+		return !_interrupted_at || (target > _interrupted_at && target > _takeoff_stamp);
+	}
+
+	void clear()
+	{
+		_blind_descent = _velocity_only = _started = _relock_xy = false;
+		_interrupted_at = _takeoff_stamp = 0;
+		_guidance = Guidance::Pilot;
+		_landing = false;
+		_allocation_down = NAN;
+	}
 
 #ifdef KTY_PX4_ALLOCATION
 	// A missing reply holds the last published ramp value, not the
@@ -315,19 +325,23 @@ public:
 			horizontal.command = HorizontalControl::Command::Lock;
 		}
 
-		// A live loss can fall between two control ticks. A missing
-		// Navigator target selects Hold without leaving AUTO_TAKEOFF;
-		// its return must not restart the interrupted ground ramp.
+		// Remember the first live interruption, not each missing-XY bin.
+		// Navigator can accept a new target without changing nav_state.
 		if (nav.takeoff_selected && guidance == Guidance::VerticalHold && !_loop.airborne()
 		    && !s.stopped && !s.observer_only) {
-			_takeoff_interrupted = true;
+			if (!_interrupted_at) { _interrupted_at = s.time_us; }
 
-		} else if (due && guidance != Guidance::Takeoff && !(nav.takeoff_selected && guidance == Guidance::Hold)) {
-			_takeoff_interrupted = guidance == Guidance::VerticalHold || guidance == Guidance::Descend;
+		} else if (due && !nav.takeoff_selected && guidance != Guidance::Takeoff) {
+			_interrupted_at = (guidance == Guidance::VerticalHold || guidance == Guidance::Descend) ? s.time_us : 0;
 		}
 
-		if (guidance == Guidance::Takeoff && !_loop.airborne() && _takeoff_interrupted) {
-			guidance = Guidance::Hold;
+		if (guidance == Guidance::Takeoff && !_loop.airborne() && _interrupted_at) {
+			if (!acceptsGroundTarget(nav.takeoff_stamp)) {
+				guidance = Guidance::Hold;
+
+			} else if (due) {
+				_interrupted_at = 0;
+			}
 		}
 
 		if (guidance == Guidance::GroundIdle) {
@@ -511,13 +525,13 @@ public:
 private:
 	double _up_cm_s{100.}, _down_cm_s{100.}, _yaw_rad_s{M_PI / 2.};
 	Guidance _guidance{Guidance::Pilot};
-	bool _landing{}, _takeoff_interrupted{}, _velocity_only{};
+	bool _landing{}, _velocity_only{};
 	double _yaw_goal{};
 	DirectLand _land{};
 	HeightControl::Command _height_command{};
 	float _allocation_down{NAN};
 	QuadRateLoop _loop{};
-	uint64_t _takeoff_stamp{};
+	uint64_t _takeoff_stamp{}, _interrupted_at{};
 	double _anchor_down{};
 	Mode _mode{Mode::Stabilized};
 	bool _blind_descent{};

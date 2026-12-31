@@ -38,8 +38,8 @@ then
 fi
 param set IMU_GYRO_RATEMAX 800
 param set IMU_INTEG_RATE 800
-param set SENS_IMU_MODE 0
-param set SENS_MAG_MODE 1
+param set-default SENS_IMU_MODE 0
+param set-default SENS_MAG_MODE 1
 param set-default SDLOG_MODE 2
 param set-default SDLOG_BACKEND 1
 dataman start -r

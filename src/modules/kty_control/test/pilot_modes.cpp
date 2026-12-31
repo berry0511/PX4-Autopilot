@@ -19,7 +19,20 @@ int main()
 	assert(fabs(m.climbGoal(.5) - 120.) < 1.e-5 && fabs(m.climbGoal(-.5) + 60.) < 1.e-5);
 	assert(fabs(m.yawGoal(.5) + M_PI / 6.) < 1.e-8);
 	m.setPilotRates(8.f, 4.f, 0.f);
-	assert(m.climbGoal(1.) == 500. && m.yawGoal(1.) == 0.);
+	assert(fabs(m.climbGoal(1.) - 720.) < 1.e-5 && m.yawGoal(1.) == 0.);
+	for (auto mode : {Modes::Mode::Altitude, Modes::Mode::Position}) {
+		Modes::Nav input{};
+		input.z = input.xy = true;
+		Loop::Sample sample{};
+		sample.cosine = 1.;
+		Loop::Trace request{};
+		for (unsigned i = 1; i <= kty::Timing::control_divisor; ++i) {
+			sample.time_us = 1000000 + i * kty::Timing::period_us;
+			assert(m.step(mode, {0., 0., 0., 1.}, input, sample, 0., request));
+		}
+		assert(request.allocation_time == sample.time_us && fabs(m.allocationDown() + 7.2) < 1.e-5);
+		m.clear();
+	}
 	m.setPilotRates(5.f, 4.f, 90.f);
 	Loop::Trace trace{};
 	Loop::Sample s{};

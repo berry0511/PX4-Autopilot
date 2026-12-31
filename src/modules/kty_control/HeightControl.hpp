@@ -21,7 +21,7 @@ public:
 		bool release_position{}; // explicit end of Navigator's altitude request
 
 		// MAX Position_Control_Takeoff_HeightRelative uses centimetres.
-		static bool validTakeoff(double cm) { return std::isfinite(cm) && cm >= 10.; }
+		static bool validTakeoff(double cm) { return std::isfinite(cm) && cm > 0.; }
 
 		bool valid() const
 		{
@@ -161,7 +161,9 @@ public:
 
 		const double climb = takeoff && in.position - in.home < 100. ? 50. : in.climb_limit;
 		const double e = _goal - _ref.value;
-		const double speed = velocity || va ? fmax(-400., fmin(500., _speed)) : 0.;
+		// Pilot velocity is already scaled by MPC_Z_VEL_MAX_UP. Keep the
+		// separate offboard feed limit and the existing descent limit.
+		const double speed = velocity ? fmax(-400., _speed) : va ? fmax(-400., fmin(500., _speed)) : 0.;
 		const double cap = pva ? (e > 0. ? 500. : 400.) : (e > 0. ? 150. : 120.);
 		const double command_rate = pva ? _speed : 0.;
 		const double command_acc = pva ? _feed : 0.;

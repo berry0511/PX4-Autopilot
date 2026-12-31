@@ -412,7 +412,7 @@ private:
 
 		if (candidate.active(_arm_time)) {
 			if (selected && !_queued && _guidance == Guidance::Takeoff) {
-				candidate.release(_arm_time, sample, v.nav_state_timestamp);
+				candidate.release(_arm_time, sample, _pad_target);
 
 			} else if (selected && !_queued && _guidance == Guidance::Pilot && _takeoff_stick) {
 				candidate.release(_arm_time, sample, _pilot_stamp);
@@ -1757,7 +1757,7 @@ private:
 
 		if (_guidance == Guidance::Takeoff) {
 			if (!flying || _landing.active(_arm_time)) {
-				if (takeoffTarget(v, l, now)) {
+				if (takeoffTarget(v, l, now) && _modes.acceptsGroundTarget(_pad_target)) {
 					nav.takeoff_stamp = _pad_target;
 
 				} else {
@@ -1817,23 +1817,21 @@ private:
 		// Invalidate both commands even when the divider is not due.
 		_takeoff_stick = _running && _guidance == Guidance::Pilot
 				 && !Modes::idleStick(_mode == Modes::Mode::Stabilized, pilot.throttle);
-		if (_running && _landing.active(_arm_time) && _modes.airborne()
-		    && (_guidance == Guidance::Takeoff || _takeoff_stick)) {
-			// At equal idle the MAX hover estimate can remain above its
-			// ground threshold. Start a new ground control epoch only for
-			// a new authorized demand and independent touchdown evidence.
-			const uint64_t demand = _takeoff_stick ? m.timestamp_sample : v.nav_state_timestamp;
+		if (_running && _landing.active(_arm_time) && (_guidance == Guidance::Takeoff || _takeoff_stick)) {
+			// Match idle release to the actual target, not the mode entry or
+			// triplet envelope. Do not advance a ramp on a stale request.
+			const uint64_t demand = _takeoff_stick ? m.timestamp_sample : nav.takeoff_stamp;
 			vehicle_land_detected_s land{};
+			const bool fresh = !_queued && !_h.historical && _landing.freshDemand(_arm_time, stamp, demand)
+					   && kty::LandingIdle::authorized(v.failsafe, v.nav_state_user_intention, v.nav_state);
 
-			if (!_queued && !_h.historical && demand > _landing.captured_at && demand <= stamp
-			    && kty::LandingIdle::authorized(v.failsafe, v.nav_state_user_intention, v.nav_state)
-			    && _land.copy(&land) && _landing.resting(stamp, land)
-			    && l.v_z_valid && fabsf(l.vz) < .12f && matrix::Vector3f(_h.rate_frd).norm() < .15f) {
-				_modes.clear();
+			if (fresh && (!_modes.airborne() || (_land.copy(&land) && land.landed))) {
+				// At equal idle MAX can still indicate flight. PX4 owns
+				// touchdown; do not repeat its motion or dwell checks.
+				if (_modes.airborne()) { _modes.clear(); }
 
 			} else if (_guidance == Guidance::Takeoff) {
-				// Wait only while TAKEOFF remains selected. Never inhibit
-				// a pilot pull-up on an ambiguous landing.
+				// Never inhibit a pilot pull-up on an ambiguous landing.
 				_guidance = Guidance::Hold;
 			}
 		}
