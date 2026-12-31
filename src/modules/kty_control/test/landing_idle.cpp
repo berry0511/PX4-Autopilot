@@ -198,6 +198,14 @@ int main()
 			assert(retry.active(arm));
 			assert(retry.release(arm, 4000000, 3900000));
 			assert(!retry.active(arm) && !retry.airborne_stamp);
+			auto output = hold;
+			output.commitAttempt(retry, arm, false);
+			output.interrupt();
+			assert(output.active(arm));
+			output.commitAttempt(retry, arm, true);
+			assert(!output.active(arm));
+			output.commitAttempt(hold, arm, false);
+			assert(output.active(arm));
 			assert(!retry.update(4100000, arm, lift, 2, d, false, 4100000, 0., 0., 0.));
 			assert(!hold.active(0) && !hold.update(5000000, 4500000, 0, 2, d, false, false, 45., 0., 0.));
 		}

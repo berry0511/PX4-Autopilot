@@ -705,14 +705,15 @@ private:
 			return;
 		}
 
-		_landing = candidate;
-
 		if (idle) {
 			_modes.resolveLandingIdle(_trace);
 			_ramp_sequence = false;
 		}
 
-		if (!_native.publish(_trace, now, sample, bound)) {
+		const bool published = _native.publish(_trace, now, sample, bound);
+		_landing.commitAttempt(candidate, _arm_time, published);
+
+		if (!published) {
 			recordFailure(13, false);
 			stop(now);
 #if defined(KTY_CYCLE_TRACE)

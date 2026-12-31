@@ -226,6 +226,19 @@ static void retry()
 	assert(run(G::Takeoff, during_loss) != Cmd::Takeoff);
 	const auto prior = s.time_us;
 	assert(run(G::Takeoff, prior) == Cmd::Takeoff);
+	// The loss arrived before a new target but was processed later.
+	s.time_us += Time::period_us;
+	s.measurement = s.time_us - 1000;
+	s.observer_only = s.late_bin = true;
+	nav.xy = false;
+	nav.takeoff_stamp = 0;
+	assert(modes.step(Modes::Mode::Altitude, {}, nav, s, 0., out, 0, G::VerticalHold));
+	assert(!modes.acceptsGroundTarget(prior));
+	assert(modes.acceptsGroundTarget(s.measurement + 500));
+	s.observer_only = s.late_bin = false;
+	s.measurement = 0;
+	modes.clear();
+	assert(run(G::Takeoff, s.time_us - 500) == Cmd::Takeoff);
 	// Local Z outage exits before step(). Same-arm observer resets
 	// must not forget this interruption, even after a reanchor.
 	modes.interruptGroundRamp(s.time_us);

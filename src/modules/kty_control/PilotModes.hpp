@@ -336,15 +336,16 @@ public:
 			horizontal.command = HorizontalControl::Command::Lock;
 		}
 
-		// Remember the first live interruption, not each missing-XY bin.
-		// Navigator can accept a new target without changing nav_state.
+		// A queued observation can invalidate a ramp but cannot restart
+		// one. Date the first loss by measurement, not scheduler wake.
+		const uint64_t observed = s.measurement ? s.measurement : s.time_us;
 		const bool lost_target = _guidance == Guidance::Takeoff && guidance == Guidance::Hold && !nav.takeoff_stamp;
 		if (nav.takeoff_selected && (guidance == Guidance::VerticalHold || lost_target)
-		    && !_loop.airborne() && !s.stopped && !s.observer_only) {
-			if (!_interrupted_at) { _interrupted_at = s.time_us; }
+		    && !_loop.airborne() && !s.stopped) {
+			if (!_interrupted_at) { _interrupted_at = observed; }
 
 		} else if (due && !nav.takeoff_selected && guidance != Guidance::Takeoff) {
-			_interrupted_at = (guidance == Guidance::VerticalHold || guidance == Guidance::Descend) ? s.time_us : 0;
+			_interrupted_at = (guidance == Guidance::VerticalHold || guidance == Guidance::Descend) ? observed : 0;
 		}
 
 		if (guidance == Guidance::Takeoff && !_loop.airborne() && _interrupted_at) {

@@ -234,3 +234,9 @@ and controller resets. Record the local-Z early exit before reanchoring,
 clear epoch data on arm change, and reject AUTO_TAKEOFF activation
 crossings before output. ramp_gap exercises reanchor, reset, retry and
 new-arm separation at both cadences. No change to native acceptance.
+
+Queued XY-loss samples invalidate an active ground ramp at the measured
+endpoint, not a later scheduler tick. A target between these times can
+retry. Idle release now commits only on successful pair publication;
+a failed pair preserves idle capture. Dual-rate tests cover observer-only
+loss, an interleaved target, and injected publication outcomes.

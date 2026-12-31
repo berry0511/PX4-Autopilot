@@ -63,6 +63,13 @@ struct LandingIdle {
 		return true;
 	}
 
+	// A failed pair cannot release equal idle. Keep the existing
+	// conservative capture semantics even if publication fails.
+	void commitAttempt(const LandingIdle &candidate, uint64_t arm, bool published)
+	{
+		if (published || !active(arm) || candidate.active(arm)) { *this = candidate; }
+	}
+
 	void interrupt() { last = since = 0; }
 
 	static bool lowStick(const manual_control_setpoint_s &m, uint64_t now, uint64_t timeout)
