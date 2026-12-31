@@ -1,5 +1,6 @@
 #pragma once
 
+#include <cmath>
 #include <px4_platform_common/atomic.h>
 #include <uORB/topics/kty_cycle_trace.h>
 
