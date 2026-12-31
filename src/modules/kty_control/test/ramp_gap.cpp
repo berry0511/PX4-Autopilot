@@ -221,6 +221,10 @@ static void retry()
 	assert(!modes.acceptsGroundTarget(lost + 1));
 	assert(modes.acceptsGroundTarget(during_loss));
 	assert(run(G::Takeoff, during_loss) == Cmd::Takeoff);
+	// Loss of a usable altitude datum or Navigator target, with XY intact.
+	run(G::Hold, 0);
+	assert(run(G::Takeoff, during_loss) != Cmd::Takeoff);
+	assert(run(G::Takeoff, s.time_us) == Cmd::Takeoff);
 }
 
 int main()

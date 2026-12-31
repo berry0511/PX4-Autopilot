@@ -1825,7 +1825,9 @@ private:
 			const bool fresh = !_queued && !_h.historical && _landing.freshDemand(_arm_time, stamp, demand)
 					   && kty::LandingIdle::authorized(v.failsafe, v.nav_state_user_intention, v.nav_state);
 
-			if (fresh && (!_modes.airborne() || (_land.copy(&land) && land.landed))) {
+			// Check on every live auto retry, including the release tick
+			// after a ground reset on a non-control observer tick.
+			if (fresh && _land.copy(&land) && kty::LandingIdle::landed(hrt_absolute_time(), land)) {
 				// At equal idle MAX can still indicate flight. PX4 owns
 				// touchdown; do not repeat its motion or dwell checks.
 				if (_modes.airborne()) { _modes.clear(); }

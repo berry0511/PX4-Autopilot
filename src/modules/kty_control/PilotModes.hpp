@@ -327,8 +327,9 @@ public:
 
 		// Remember the first live interruption, not each missing-XY bin.
 		// Navigator can accept a new target without changing nav_state.
-		if (nav.takeoff_selected && guidance == Guidance::VerticalHold && !_loop.airborne()
-		    && !s.stopped && !s.observer_only) {
+		const bool lost_target = _guidance == Guidance::Takeoff && guidance == Guidance::Hold && !nav.takeoff_stamp;
+		if (nav.takeoff_selected && (guidance == Guidance::VerticalHold || lost_target)
+		    && !_loop.airborne() && !s.stopped && !s.observer_only) {
 			if (!_interrupted_at) { _interrupted_at = s.time_us; }
 
 		} else if (due && !nav.takeoff_selected && guidance != Guidance::Takeoff) {

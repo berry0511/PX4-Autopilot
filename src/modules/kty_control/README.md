@@ -261,7 +261,8 @@ roll/pitch/yaw warnings, 3 density usable, 4 voltage usable and enabled,
 ALTCTL/POSCTL manual climb and descent use MPC_Z_VEL_MAX_UP/DN as
 positive spans (m/s). MAX subtracts the centered 0.1 deadband without
 rescaling: the KTY defaults 5/4 yield +4.5/-3.6 m/s at full travel.
-The tracker still caps upward intent at 5 m/s. Manual yaw rate uses
+An 8 m/s span yields +7.2 m/s in both intent and velocity tracking;
+there is no second 5 m/s manual ceiling. Manual yaw rate uses
 MPC_MAN_Y_MAX (deg/s, KTY default 90) without deadband subtraction;
 zero requests yaw lock. These are commands, not guaranteed body speeds.
 Check saved overrides before use. No new parameter or rate-loop tuning.

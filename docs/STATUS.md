@@ -220,3 +220,11 @@ R6: independent GNSS height and partial estimator output are retained.
 Do not forward invalid altitude into vehicle_global_position: native
 consumers (including MAVLink integer conversion) require separate review.
 No changes to Navigator, native consumers, Y1, Y4, R4 or R5.
+
+Review follow-up: a missing target/vertical datum can also interrupt an
+active ground ramp while XY remains valid. Treat it as an interruption,
+not permission to retry the old target. Reuse current native landed
+evidence (<1.25 s, as before) on each auto retry including the release
+tick, even after the MAX flight flag has cleared. No post-capture report
+or stillness filter required. Dual-rate ramp_gap reproduced the old
+restart then passed; landing_idle covers expiry and landed transitions.

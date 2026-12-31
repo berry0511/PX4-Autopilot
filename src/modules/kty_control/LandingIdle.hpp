@@ -41,6 +41,13 @@ struct LandingIdle {
 		return !failsafe && intended == actual;
 	}
 
+	// Stable land reports arrive at 1 Hz. The current report may predate
+	// idle capture: do not require a second touchdown or stillness dwell.
+	static bool landed(uint64_t now, const vehicle_land_detected_s &land)
+	{
+		return land.landed && land.timestamp && land.timestamp <= now && now - land.timestamp < 1250000;
+	}
+
 	bool active(uint64_t arm) const { return captured_at && arm == epoch; }
 	// A mode change, neutral stick, or stale demand alone must not
 	// re-enable differential thrust on the ground.

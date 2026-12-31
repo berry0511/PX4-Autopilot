@@ -179,6 +179,16 @@ int main()
 			// Old mode entry, new Navigator target; no second rest report.
 			assert(!hold.freshDemand(arm, 4000000, touchdown));
 			assert(hold.freshDemand(arm, 4000000, 3900000));
+			vehicle_land_detected_s report{};
+			report.landed = true;
+			report.timestamp = touchdown;
+			// No at_rest, ground_contact or movement filters; capture
+			// evidence is reusable, but not stale or future data.
+			assert(hold.landed(4000000, report));
+			assert(!hold.landed(touchdown + 1250000, report));
+			assert(!hold.landed(touchdown - 1, report));
+			report.landed = false;
+			assert(!hold.landed(4000000, report));
 			auto retry = hold;
 			assert(!retry.release(arm, 4000000, 0));
 			assert(!retry.release(arm, 4000000, touchdown));
