@@ -159,6 +159,14 @@ public:
 		}
 	}
 
+	template<typename Local>
+	void checkGroundHistory(uint64_t sample, const Local &l)
+	{
+		if (!l.xy_valid || !l.v_xy_valid || !l.z_valid || !l.v_z_valid || !l.z_global) {
+			interruptGroundRamp(sample);
+		}
+	}
+
 	void clear()
 	{
 		interruptGroundRamp(_takeoff_stamp);

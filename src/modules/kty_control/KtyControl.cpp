@@ -1192,6 +1192,9 @@ private:
 				_last_step = 0;
 			}
 
+			// The next read overwrites _h. Preserve the first observed
+			// ground-ramp interruption without replaying control inputs.
+			_modes.checkGroundHistory(_h.imu.timestamp_sample, _h.local);
 			_pair_start = _pair_split = 0;
 			if (!i && !_hole_pending) {
 				first_end = _h.imu.timestamp_sample;

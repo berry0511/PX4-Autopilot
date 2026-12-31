@@ -226,6 +226,21 @@ static void retry()
 	assert(run(G::Takeoff, during_loss) != Cmd::Takeoff);
 	const auto prior = s.time_us;
 	assert(run(G::Takeoff, prior) == Cmd::Takeoff);
+	// Drain two observations before the next step. A recovered tail
+	// cannot hide a loss, nor can a second loss move the cutoff.
+	struct Local {
+		bool xy_valid{true}, v_xy_valid{true}, z_valid{true}, v_z_valid{true}, z_global{true};
+	};
+	for (bool recovered : {true, false}) {
+		const auto first = s.time_us + 1;
+		const auto newer = first + 500;
+		modes.checkGroundHistory(first, Local{false});
+		modes.checkGroundHistory(first + 1250, Local{recovered});
+		assert(!modes.acceptsGroundTarget(prior));
+		assert(!modes.acceptsGroundTarget(first));
+		assert(modes.acceptsGroundTarget(newer));
+		assert(run(G::Takeoff, newer) == Cmd::Takeoff);
+	}
 	// The loss arrived before a new target but was processed later.
 	s.time_us += Time::period_us;
 	s.measurement = s.time_us - 1000;

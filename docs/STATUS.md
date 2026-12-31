@@ -240,3 +240,8 @@ endpoint, not a later scheduler tick. A target between these times can
 retry. Idle release now commits only on successful pair publication;
 a failed pair preserves idle capture. Dual-rate tests cover observer-only
 loss, an interleaved target, and injected publication outcomes.
+
+Each accepted history tuple now reports loss of the required XY or
+vertical validity to an active ground ramp before queue overwrite.
+Only the newest tuple feeds control. Two-sample loss/recovery and
+loss/loss with a target between the two samples passed at both rates.
