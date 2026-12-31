@@ -19,13 +19,13 @@ static void ground(Cmd mode, double goal, double rate, double acceleration, bool
 	in.feed_velocity = rate;
 	in.feed_acceleration = acceleration;
 	assert(controller.advance(in, eso, 1., false, 4., .07f, out));
-	assert(out.mode == mode && out.throttle == (up ? 4.05 : 3.));
+	assert(out.mode == mode && out.throttle == (up ? 4. + 20. * kty::Timing::control_dt : 3.));
 	assert(out.trajectory.value == 100. && (out.trajectory.third > 0.) == up);
 
 	in.command = Cmd::Continue;
 	in.goal = in.feed_velocity = in.feed_acceleration = 0.;
 	assert(controller.advance(in, eso, 1., false, 4., .07f, out));
-	assert(out.throttle == (up ? 4.05 : 3.));
+	assert(out.throttle == (up ? 4. + 20. * kty::Timing::control_dt : 3.));
 	assert(controller.advance(in, eso, 1., true, 4., .07f, out) && out.mode == mode);
 	in.feed_velocity = NAN;
 	assert(!controller.advance(in, eso, 1., true, 4., .07f, out));

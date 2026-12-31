@@ -239,9 +239,6 @@ private:
 	};
 
 	DShotCommand _current_command{};
-#if defined(CONFIG_MODULES_KTY_CONTROL)
-	hrt_abstime _config_blocked_through{};
-#endif
 
 	// DShot Programming Mode
 	enum class ProgrammingState {

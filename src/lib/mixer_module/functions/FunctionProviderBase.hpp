@@ -48,7 +48,6 @@ public:
 	struct Context {
 		px4::WorkItem &work_item;
 		const float &thrust_factor;
-		float motor_full{1.f};
 	};
 
 	FunctionProviderBase() = default;
@@ -66,6 +65,10 @@ public:
 	virtual bool allowPrearmControl() const { return true; }
 
 	virtual uORB::SubscriptionCallbackWorkItem *subscriptionCallback() { return nullptr; }
+
+#if defined(CONFIG_MODULES_KTY_CONTROL)
+	virtual hrt_abstime completeMotorSample(hrt_abstime) const { return 0; }
+#endif
 
 	virtual bool getLatestSampleTimestamp(hrt_abstime &t) const { return false; }
 

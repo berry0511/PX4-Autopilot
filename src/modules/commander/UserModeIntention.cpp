@@ -33,6 +33,10 @@
 
 
 #include "UserModeIntention.hpp"
+#if defined(CONFIG_MODULES_KTY_CONTROL)
+#include <px4_platform_common/events.h>
+#include <drivers/drv_hrt.h>
+#endif
 
 UserModeIntention::UserModeIntention(const vehicle_status_s &vehicle_status,
 				     const HealthAndArmingChecks &health_and_arming_checks, ModeChangeHandler *handler)
@@ -42,26 +46,25 @@ UserModeIntention::UserModeIntention(const vehicle_status_s &vehicle_status,
 }
 
 bool UserModeIntention::change(uint8_t user_intended_nav_state, ModeChangeSource source, bool allow_fallback,
-			       bool force, bool from_failsafe)
+			       bool force)
 {
+#if defined(CONFIG_MODULES_KTY_CONTROL)
+	// Native failsafe changes are forced. Termination and forced LAND
+	// remain available regardless of the ordinary user mode list.
+	if (!force && user_intended_nav_state != vehicle_status_s::NAVIGATION_STATE_TERMINATION
+	    && (user_intended_nav_state >= vehicle_status_s::NAVIGATION_STATE_MAX
+		|| !(kty_modes & (1u << user_intended_nav_state)))) {
+		events::send(events::ID("commander_kty_unsupported_mode"), events::Log::Warning,
+			     "Mode not supported by the installed controller");
+		return false;
+	}
+
+#endif
+
 	if (_handler) {
 		// If a replacement mode is selected, select the internal one instead. The replacement will be selected after.
 		user_intended_nav_state = _handler->getReplacedModeIfAny(user_intended_nav_state);
 	}
-
-#if defined(CONFIG_MODULES_KTY_CONTROL)
-	// A normal LAND or HOLD request during spool-up cancels the ramp.
-	// Reject the requested mode, including forced LAND. Never intercept a
-	// failsafe action or use PX4's early !landed edge as proof of lift.
-	if (!from_failsafe && isArmed() && !_vehicle_status.failsafe && !_vehicle_status.takeoff_time
-	    && (user_intended_nav_state == vehicle_status_s::NAVIGATION_STATE_AUTO_LAND
-		|| user_intended_nav_state == vehicle_status_s::NAVIGATION_STATE_AUTO_LOITER)) {
-		_cancel_armed_time = _vehicle_status.armed_time;
-		retryTakeoffCancel();
-
-		return false;
-	}
-#endif
 
 	// Always allow mode change while disarmed
 	bool always_allow = force || !isArmed();
@@ -84,6 +87,13 @@ bool UserModeIntention::change(uint8_t user_intended_nav_state, ModeChangeSource
 	allow_change &= _vehicle_status.nav_state != vehicle_status_s::NAVIGATION_STATE_TERMINATION;
 
 	if (allow_change) {
+#if defined(CONFIG_MODULES_KTY_CONTROL)
+		// Evidence ordering only: never reject a mode on this basis. Untagged
+		// intentions (including automatic changes) supersede pending proof.
+		_previous_intent = _intent_stamp;
+		_intent_stamp = hrt_absolute_time();
+		_hold_request = 0;
+#endif
 		_had_mode_change = true;
 		_user_intented_nav_state = user_intended_nav_state;
 
@@ -102,28 +112,6 @@ bool UserModeIntention::change(uint8_t user_intended_nav_state, ModeChangeSource
 
 	return allow_change;
 }
-
-#if defined(CONFIG_MODULES_KTY_CONTROL)
-void UserModeIntention::retryTakeoffCancel()
-{
-	if (!_cancel_armed_time) {
-		return;
-	}
-
-	if (!isArmed() || _cancel_armed_time != _vehicle_status.armed_time) {
-		_cancel_armed_time = 0;
-		return;
-	}
-
-	kty_takeoff_cancel_s cancel{};
-	cancel.timestamp = hrt_absolute_time();
-	cancel.armed_time = _cancel_armed_time;
-
-	if (_cancel_pub.publish(cancel)) {
-		_cancel_armed_time = 0;
-	}
-}
-#endif
 
 void UserModeIntention::onDisarm()
 {

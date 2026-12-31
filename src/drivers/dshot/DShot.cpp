@@ -35,6 +35,9 @@
 #include <px4_arch/io_timer.h>
 #include <px4_platform_common/sem.hpp>
 
+#if defined(CONFIG_MODULES_KTY_CONTROL) && defined(CONFIG_ARCH_CHIP_STM32H7)
+#include <lib/kty/DshotTrace.h>
+#endif
 ModuleBase::Descriptor DShot::desc{task_spawn, custom_command, print_usage};
 
 char DShot::_serial_port_path[20] {};
@@ -118,21 +121,19 @@ void DShot::Run()
 
 	// check at end of cycle (updateSubscriptions() can potentially change to a different WorkQueue thread)
 	_mixing_output.updateSubscriptions(true);
-#if defined(CONFIG_MODULES_KTY_CONTROL)
-	// An asynchronous first trigger can collide with an unfinished bidirectional
-	// transfer. Repeat STOP independently of incoming allocation callbacks.
-	// Never replace the periodic fallback timer when callback registration failed.
-	if ((_mixing_output.armed().kill || _mixing_output.armed().force_motor_stop) && _mixing_output.hasBackupSchedule()) {
-		ScheduleDelayed(2000);
-	}
-#endif
 
 	perf_end(_cycle_perf);
 }
 
 bool DShot::updateOutputs(float *outputs, unsigned num_outputs, unsigned num_control_groups_updated)
 {
+#if defined(CONFIG_MODULES_KTY_CONTROL) && defined(CONFIG_ARCH_CHIP_STM32H7)
+	const uint32_t sequence = kty_dshot_begin(_hardware_initialized && _motor_count);
+#endif
 	if (!_hardware_initialized || !_motor_count) {
+#if defined(CONFIG_MODULES_KTY_CONTROL) && defined(CONFIG_ARCH_CHIP_STM32H7)
+		kty_dshot_end();
+#endif
 		return false;
 	}
 
@@ -140,6 +141,9 @@ bool DShot::updateOutputs(float *outputs, unsigned num_outputs, unsigned num_con
 
 	for (unsigned i = 0; i < num_outputs; i++) {
 		hw_outputs[i] = static_cast<uint16_t>(lroundf(outputs[i]));
+#if defined(CONFIG_MODULES_KTY_CONTROL) && defined(CONFIG_ARCH_CHIP_STM32H7)
+		kty_dshot_map(i, motor_index_from_output(i), outputs[i], hw_outputs[i]);
+#endif
 	}
 
 	_esc_status.esc_armed_flags = esc_armed_mask(hw_outputs, num_outputs);
@@ -154,22 +158,7 @@ bool DShot::updateOutputs(float *outputs, unsigned num_outputs, unsigned num_con
 
 	_armed_prev = armed;
 
-#if defined(CONFIG_MODULES_KTY_CONTROL)
-	// Zero output is not proof of disarm, especially while waiting for the
-	// first fresh post-kill sample. Never configure ESCs during flight.
-	if (_mixing_output.armed().armed || _mixing_output.armed().kill || _mixing_output.armed().force_motor_stop) {
-		_config_blocked_through = hrt_absolute_time();
-#else
-	if (_mixing_output.armed().kill || _mixing_output.armed().force_motor_stop) {
-#endif
-		// Do not defer an interrupted command or write across a stop.
-		_current_command.clear();
-		_dshot_programming_active = false;
-		_programming_state = ProgrammingState::Idle;
-		_settings_written_mask[0] = _settings_written_mask[1] = 0;
-		update_motor_outputs(hw_outputs, num_outputs);
-
-	} else if (!armed) {
+	if (!armed) {
 		// Select next command to send (if any)
 		if (_telemetry.telemetryResponseFinished() &&
 		    _current_command.finished() && _telemetry.commandResponseFinished()) {
@@ -178,6 +167,9 @@ bool DShot::updateOutputs(float *outputs, unsigned num_outputs, unsigned num_con
 
 		// Send command if available
 		if (!_current_command.finished()) {
+#if defined(CONFIG_MODULES_KTY_CONTROL) && defined(CONFIG_ARCH_CHIP_STM32H7)
+			kty_dshot_commands();
+#endif
 			update_motor_commands(num_outputs);
 
 		} else {
@@ -189,6 +181,10 @@ bool DShot::updateOutputs(float *outputs, unsigned num_outputs, unsigned num_con
 	}
 
 	up_dshot_trigger();
+#if defined(CONFIG_MODULES_KTY_CONTROL) && defined(CONFIG_ARCH_CHIP_STM32H7)
+	_mixing_output.recordDshotLearningMap(kty_dshot_learning_map(_mixing_output.dshotLearningEpoch(), sequence));
+	kty_dshot_end();
+#endif
 
 	return true;
 }
@@ -209,13 +205,6 @@ void DShot::select_next_command()
 				PX4_ERR("esc_eeprom_write lost, generation %u -> %u", last_generation, current_generation);
 			}
 
-#if defined(CONFIG_MODULES_KTY_CONTROL)
-			if (_esc_eeprom_write.timestamp <= _config_blocked_through
-			    || _esc_eeprom_write.timestamp <= _mixing_output.stopReleasedAt()) {
-				return;
-			}
-
-#endif
 			if (_esc_eeprom_write.index != 255 && _esc_eeprom_write.index >= DSHOT_MAX_MOTORS) {
 				PX4_ERR("esc_eeprom_write: invalid index %u", _esc_eeprom_write.index);
 
@@ -501,6 +490,9 @@ uint16_t DShot::calculate_output_value(uint16_t raw, int index)
 	// Reverse output if required
 	if (_3d_enabled || (_mixing_output.reversibleOutputs() & (1u << index))) {
 		output = convert_output_to_3d_scaling(raw);
+#if defined(CONFIG_MODULES_KTY_CONTROL) && defined(CONFIG_ARCH_CHIP_STM32H7)
+		kty_dshot_scaled_3d(index);
+#endif
 	}
 
 	output = math::min(output, DSHOT_MAX_THROTTLE);
@@ -911,16 +903,6 @@ void DShot::handle_configure_actuator(const vehicle_command_s &command)
 	command_ack.result = vehicle_command_ack_s::VEHICLE_CMD_RESULT_UNSUPPORTED;
 
 	if ((motor_index >= 0) && (motor_index < DSHOT_MAX_MOTORS)) {
-#if defined(CONFIG_MODULES_KTY_CONTROL)
-		if (_mixing_output.armed().armed || _mixing_output.armed().kill || _mixing_output.armed().force_motor_stop
-		    || command.timestamp <= _config_blocked_through || command.timestamp <= _mixing_output.stopReleasedAt()) {
-			command_ack.result = vehicle_command_ack_s::VEHICLE_CMD_RESULT_TEMPORARILY_REJECTED;
-			command_ack.timestamp = hrt_absolute_time();
-			_command_ack_pub.publish(command_ack);
-			return;
-		}
-
-#endif
 		int type = lroundf(command.param1);
 		PX4_DEBUG("motor_index: %i type: %i", motor_index, type);
 		_current_command.clear();
@@ -1009,12 +991,7 @@ void DShot::update_params()
 
 	// Cache params used in hot path
 	_bdshot_edt_enabled = _param_dshot_bidir_edt.get();
-#if defined(CONFIG_MODULES_KTY_CONTROL)
-	// This airframe rejects 3D mode at startup. Never remap a live zero.
-	_3d_enabled = false;
-#else
 	_3d_enabled = _param_dshot_3d_enable.get();
-#endif
 	_3d_dead_l = _param_dshot_3d_dead_l.get();
 	_3d_dead_h = _param_dshot_3d_dead_h.get();
 	_dshot_min = _param_dshot_min.get();
@@ -1093,6 +1070,9 @@ void DShot::mixerChanged()
 		PX4_DEBUG("Motor mask: 0x%" PRIx32 ", BDShot motor mask: 0x%" PRIx32, _motor_mask, _bdshot_motor_mask);
 
 		up_dshot_init(_output_mask, _bdshot_output_mask, _dshot_frequency, _bdshot_edt_enabled);
+#if defined(CONFIG_MODULES_KTY_CONTROL) && defined(CONFIG_ARCH_CHIP_STM32H7)
+		_mixing_output.bindDshotLearning(kty_dshot_trace.epoch);
+#endif
 		up_dshot_arm(true);
 		_hardware_initialized = true;
 	}
@@ -1211,7 +1191,7 @@ int DShot::print_status()
 	}
 
 	PX4_INFO("  ESC Type:           %s (%ld)", esc_type_str, _param_dshot_esc_type.get());
-	PX4_INFO("  3D Mode:            %s", _3d_enabled ? "Enabled" : "Disabled");
+	PX4_INFO("  3D Mode:            %s", _param_dshot_3d_enable.get() ? "Enabled" : "Disabled");
 
 	// Per-motor pole counts
 	PX4_INFO("  Motor Poles:");

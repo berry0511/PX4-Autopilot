@@ -2,19 +2,6 @@ module_name: kty_control
 parameters:
 - group: KTY Airframe
   definitions:
-    KTY_XY_SPEED:
-      description:
-        short: Position mode pilot horizontal velocity span
-        long: |
-          Vector limit in m/s, before stick deadband loss. Full single-axis
-          travel reaches 90 percent. No effect on autonomous flight.
-      type: float
-      unit: m/s
-      min: 0.5
-      max: 3.0
-      default: 1.0
-      decimal: 1
-      reboot_required: true
     KTY_JXX:
       description:
         short: Roll inertia about CG in kg m^2 (all inertias zero selects MAX reference profile)
@@ -44,10 +31,10 @@ parameters:
       reboot_required: true
     KTY_MOT_TAU:
       description:
-        short: Motor time constant for roll, pitch and height (s)
+        short: Configured motor lag for roll, pitch, yaw and height (s)
         long: |
-          Applies with or without configured inertia. Yaw observation
-          uses one sample; all three response fits use this motor lag.
+          All four predictors immediately use this lag without a valid RPM fit.
+          Response fits and inverse dynamics retain their configured model.
       type: float
       default: 0.07
       min: 0.004
@@ -71,18 +58,6 @@ parameters:
       min: 0
       max: 1
       decimal: 6
-      reboot_required: true
-    KTY_MOT_FULL:
-      description:
-        short: Fraction of active motor travel at maximum thrust
-        long: |-
-          Physical endpoint after the native THR_MDL_FAC inverse, above driver idle.
-          A measured motor curve is needed to identify this endpoint.
-      type: float
-      default: 0.95
-      min: 0.6
-      max: 1
-      decimal: 4
       reboot_required: true
     KTY_B_ROLL:
       description:

@@ -29,6 +29,7 @@ int main()
 	Modes modes;
 	Modes::Nav nav{};
 	nav.xy = nav.z = true;
+	nav.down_speed = .63; // Supplied by the native PX4 descent planner.
 	kty::QuadRateLoop::Sample s{};
 	s.time_us = stamp;
 	s.cosine = 1.;
@@ -61,10 +62,11 @@ int main()
 			}
 		}
 		assert(out.allocation_time == s.time_us);
-		assert(guidance == Guidance::VerticalHold ? modes.allocationDown() == 0.f : modes.allocationDown() > 0.f);
+		assert(guidance == Guidance::VerticalHold ? modes.allocationDown() == 0.f : fabsf(modes.allocationDown() - .63f) < 1.e-6f);
 	}
 	nav = {};
 	nav.xy = nav.z = true;
+	nav.down_speed = .63; // Supplied by the native PX4 descent planner.
 	modes.discardCommand();
 	for (unsigned i = 0; i < T::control_divisor; ++i) {
 		step(Mode::Position, Guidance::Hold);
@@ -88,6 +90,35 @@ int main()
 			assert(!out.flight.airborne && out.throttle == 0. && out.request.norm() == 0.);
 		}
 	}
+	// A temporary Hold while still in AUTO_TAKEOFF is not a mode exit.
+	// Exercise both a single live observation and a full control period.
+	for (unsigned loss : {1u, unsigned(T::control_divisor)}) {
+		modes.clear();
+		nav = {};
+		nav.xy = nav.z = nav.takeoff_selected = true;
+		nav.takeoff_stamp = s.time_us;
+		s.gyro.zero();
+		s.tilt = {};
+		s.applied.collective = 29.;
+
+		for (unsigned i = 0; i < 4 * T::control_divisor; ++i) {
+			step(Mode::Position, Guidance::Takeoff);
+		}
+
+		assert(!modes.airborne() && out.height.mode == kty::HeightControl::Command::Takeoff);
+		nav.xy = false;
+		modes.discardCommand();
+		for (unsigned i = 0; i < loss; ++i) { step(Mode::Altitude, Guidance::VerticalHold); }
+		nav.xy = true;
+		modes.discardCommand();
+		for (unsigned i = 0; i < T::control_divisor; ++i) { step(Mode::Position, Guidance::Hold); }
+
+		for (unsigned i = 0; i < 8 * T::control_divisor; ++i) {
+			step(Mode::Position, Guidance::Takeoff);
+			assert(!out.flight.airborne && out.throttle == 0. && out.request.norm() == 0.);
+		}
+	}
+
 	printf("PASS %u/%u heading freshness, propagation, invalid XY, vertical hold, descend and recovery\n",
 	       T::observer_hz, T::control_hz);
 }

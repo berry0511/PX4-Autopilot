@@ -17,6 +17,7 @@ int main()
 			kty::HeadingFrames f;
 			f.alignNorth(6., dt, true);
 			f.seedMagnetic(0., .5);
+			f.health = -1.f;
 			const auto target = f.up(offset * M_PI / 180.);
 			const auto H = target * f.absolute;
 			const auto one = [&](int i, uint64_t session, bool flying) {
@@ -25,8 +26,10 @@ int main()
 				motion.step(f, 1000000 + i * us, session, dt, 0., {a, 0., 0.}, {b(1), b(0), 0.}, flying);
 			};
 			for (int i = 0; i < 5 * hz; ++i) { one(i, 1, false); }
-			assert(!motion.updates);
+			assert(!motion.updates && f.health == -1.f);
 			for (int i = 5 * hz; i < 15 * hz; ++i) { one(i, 1, true); }
+			assert(f.health == 100.f);
+			f.health = -3.f;
 			const double result = f.motion_enu * 180. / M_PI;
 			printf("%d Hz offset %.2f applied %.7f eligible %u\n", hz, offset, result, motion.updates);
 			assert(fabs(result - offset) < .01 && motion.updates && f.declination_deg == 6.);
@@ -37,7 +40,7 @@ int main()
 			motion.step(f, 18000000, 2, dt, 0., {NAN, 0., 0.}, {}, true);
 			f.dao_connected = true;
 			for (int i = 17 * hz; i < 23 * hz; ++i) { one(i, 3, true); }
-			assert(motion.updates == n && f.motion_enu == frozen && !motion.weight);
+			assert(f.health == -3.f && motion.updates == n && f.motion_enu == frozen && !motion.weight);
 		}
 		M history;
 		kty::HeadingFrames frames;

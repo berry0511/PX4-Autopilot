@@ -63,7 +63,7 @@ parameters:
     KTY_MAG0_ID:
       description:
         short: KTY INS magnetometer device ID
-        long: Physical role binding for calibrated magnetic input. Zero leaves this slot unbound. All zero uses primary-only mode.
+        long: Physical role binding for calibrated input. Zero leaves this role unused when other IDs are set. All zero uses the PX4 primary or automatic multi-mode roles.
       type: int32
       default: 0
       min: 0
@@ -71,7 +71,7 @@ parameters:
     KTY_MAG1_ID:
       description:
         short: KTY external magnetometer device ID
-        long: Physical role binding for calibrated magnetic input. Zero leaves this slot unbound. All zero uses primary-only mode.
+        long: Physical role binding for calibrated input. Zero leaves this role unused when other IDs are set. All zero uses the PX4 primary or automatic multi-mode roles.
       type: int32
       default: 0
       min: 0
@@ -79,7 +79,7 @@ parameters:
     KTY_MAG2_ID:
       description:
         short: KTY internal magnetometer device ID
-        long: Physical role binding for calibrated magnetic input. Zero leaves this slot unbound. All zero uses primary-only mode.
+        long: Physical role binding for calibrated input. Zero leaves this role unused when other IDs are set. All zero uses the PX4 primary or automatic multi-mode roles.
       type: int32
       default: 0
       min: 0
@@ -87,10 +87,12 @@ parameters:
     KTY_PVT_STD_ID:
       description:
         short: kty_n10 device ID
-        long: Bind the N10 serial device ID. Zero disables hardware PVT input.
+        long: |
+          -1 follows KTY_N10_CFG at startup on KTY H743. Zero disables hardware
+          PVT input. A positive device ID pins the receiver across port changes.
       type: int32
       default: 0
-      min: 0
+      min: -1
       reboot_required: true
     KTY_PVT_STD_X:
       description:

@@ -164,9 +164,48 @@ public:
 	void setMaxTopicUpdateRate(unsigned max_topic_update_interval_us);
 
 	const actuator_armed_s &armed() const { return _armed; }
+
 #if defined(CONFIG_MODULES_KTY_CONTROL)
-	hrt_abstime stopReleasedAt() const { return _stop_released; }
-	bool hasBackupSchedule() const { return _has_backup_schedule; }
+	// Same work item: the H7 driver opts in at init and returns evidence
+	// inline to its own mixer. A missing callback must not reuse a prior map.
+	void bindDshotLearning(uint32_t epoch) { _dshot_bound = true; _dshot_epoch = epoch; }
+	uint32_t dshotLearningEpoch() const { return _dshot_epoch; }
+	void recordDshotLearningMap(uint64_t mapping) { _dshot_learning_map = mapping; }
+
+	// Only PWMOut and PWMSim opt in. Track the last normal handoff,
+	// not a register write during an idle callback. Never alter has_updates.
+	uint32_t motorStopEdge(const float *outputs, unsigned count, uint32_t enabled, bool updated)
+	{
+		uint32_t powered = 0;
+		uint32_t stopped = 0;
+
+		for (unsigned i = 0; i < count; ++i) {
+			if (!(enabled & (1u << i)) || !isMotor(i)) { continue; }
+
+			if (fabsf(outputs[i] - _disarmed_value[i]) < 0.5f) {
+				stopped |= 1u << i;
+
+			} else if (_armed.armed && !_armed.in_esc_calibration_mode) {
+				powered |= 1u << i;
+			}
+		}
+
+		// A disarm can supersede the armed fault before this mixer runs.
+		// Use the retained flight latch only to deliver a selected stop;
+		// never trigger a native ground test or calibration on this edge.
+		const bool missed_fault = !_armed.armed && _armed.force_motor_stop
+					  && !_armed.in_esc_calibration_mode && !_actuator_test.inTestMode();
+		const uint32_t trigger = (_motor_fault || missed_fault) && !updated ? _sent_motors & stopped : 0;
+
+		if (updated) {
+			_sent_motors = powered;
+
+		} else {
+			_sent_motors &= ~trigger;
+		}
+
+		return trigger;
+	}
 #endif
 	bool isActuatorTestRunning() const { return _actuator_test.inTestMode(); }
 
@@ -264,14 +303,18 @@ private:
 	hrt_abstime _output_time_armed{0};
 	const bool _output_ramp_up; ///< if true, motors will ramp up from disarmed to min_output after arming
 
-#if defined(CONFIG_MODULES_KTY_CONTROL)
-	hrt_abstime _stop_released{};
-#endif
 	uORB::Subscription _armed_sub{ORB_ID(actuator_armed)};
 
 	uORB::PublicationMulti<actuator_outputs_s> _outputs_pub{ORB_ID(actuator_outputs)};
 
 	actuator_armed_s _armed{};
+#if defined(CONFIG_MODULES_KTY_CONTROL)
+	bool _motor_fault{};
+	bool _dshot_bound{};
+	uint32_t _dshot_epoch{};
+	uint64_t _dshot_learning_map{};
+	uint32_t _sent_motors{};
+#endif
 
 	unsigned _max_topic_update_interval_us{0}; ///< max topic update interval (0=unlimited)
 
@@ -303,12 +346,6 @@ private:
 
 	uORB::SubscriptionCallbackWorkItem *_subscription_callback{nullptr}; ///< current scheduling callback
 
-
-#if defined(CONFIG_MODULES_KTY_CONTROL)
-	float _startup_thrust_factor{};
-	float _startup_motor_full{1.f};
-	bool _fixed_sim_outputs{};
-#endif
 
 	DEFINE_PARAMETERS(
 		(ParamInt<px4::params::MC_AIRMODE>) _param_mc_airmode,   ///< multicopter air-mode

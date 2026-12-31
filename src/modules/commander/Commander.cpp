@@ -39,6 +39,11 @@
  */
 
 #include "Commander.hpp"
+#if defined(CONFIG_MODULES_KTY_CONTROL)
+#include <lib/kty/MotorCurve.hpp>
+#include <lib/kty/MotorDeadline.hpp>
+#include <lib/kty/FlightEvidence.hpp>
+#endif
 
 /* commander module headers */
 #include "Arming/ArmAuthorization/ArmAuthorization.h"
@@ -93,6 +98,7 @@ static constexpr bool operator ==(const actuator_armed_s &a, const actuator_arme
 {
 	return (a.armed == b.armed &&
 		a.armed_time == b.armed_time &&
+		a.authorization_timestamp == b.authorization_timestamp &&
 		a.prearmed == b.prearmed &&
 		a.ready_to_arm == b.ready_to_arm &&
 		a.lockdown == b.lockdown &&
@@ -101,7 +107,7 @@ static constexpr bool operator ==(const actuator_armed_s &a, const actuator_arme
 		a.termination == b.termination &&
 		a.in_esc_calibration_mode == b.in_esc_calibration_mode);
 }
-static_assert(sizeof(actuator_armed_s) == 24, "actuator_armed equality operator review");
+static_assert(sizeof(actuator_armed_s) == 32, "actuator_armed equality operator review");
 
 #if defined(BOARD_HAS_POWER_CONTROL)
 static orb_advert_t tune_control_pub = nullptr;
@@ -685,16 +691,17 @@ transition_result_t Commander::arm(arm_disarm_reason_t calling_reason, bool run_
 	// without a fresh, non-withdrawn solution. Retain the arm-edge sample:
 	// a loss before the first post-arm publication still belongs to us.
 	vehicle_attitude_s attitude{};
-	kty_attitude_loss_s loss{};
-	const bool available = _kty_attitude_sub.copy(&attitude);
-	const bool withdrawn = _kty_loss_sub.copy(&loss) && loss.timestamp_sample >= attitude.timestamp_sample;
-	const hrt_abstime now = hrt_absolute_time();
 
-	if (!available || withdrawn || !attitude.timestamp_sample || attitude.timestamp_sample > attitude.timestamp
-	    || attitude.timestamp > now || now - attitude.timestamp_sample > 100_ms
-	    || !(fabsf(matrix::Quatf{attitude.q}.norm() - 1.f) <= 1.e-5f)) {
+	if (!ktyAttitudeReady(attitude)) {
 		events::send(events::ID("commander_kty_arm_no_attitude"), events::Log::Critical,
 			     "Arming denied: no fresh attitude estimate");
+		tune_negative(true);
+		return TRANSITION_DENIED;
+	}
+
+	if (!ktyControlReady()) {
+		events::send(events::ID("commander_kty_arm_no_control"), events::Log::Critical,
+			     "Arming denied: controller or allocator not ready");
 		tune_negative(true);
 		return TRANSITION_DENIED;
 	}
@@ -867,7 +874,11 @@ Commander::Commander() :
 	updateParameters();
 
 	// Apply the configured boot flight mode before the first run
+#if defined(CONFIG_MODULES_KTY_CONTROL)
+	_user_mode_intention.change((uint8_t)_param_com_fltmode_boot.get());
+#else
 	_user_mode_intention.change((uint8_t)_param_com_fltmode_boot.get(), ModeChangeSource::User, false, true);
+#endif
 
 	_failsafe.setOnNotifyUserCallback(&Commander::onFailsafeNotifyUserTrampoline, this);
 	_auto_disarm_killed.set_hysteresis_time_from(false, 5_s);
@@ -1083,6 +1094,9 @@ Commander::handle_command(const vehicle_command_s &cmd)
 				const bool force = desired_nav_state == vehicle_status_s::NAVIGATION_STATE_AUTO_LAND;
 
 				if (_user_mode_intention.change(desired_nav_state, getSourceFromCommand(cmd), false, force)) {
+#if defined(CONFIG_MODULES_KTY_CONTROL)
+				_user_mode_intention.recordHold(desired_nav_state, cmd.timestamp, getSourceFromCommand(cmd));
+#endif
 					main_ret = TRANSITION_CHANGED;
 
 				} else {
@@ -1107,6 +1121,9 @@ Commander::handle_command(const vehicle_command_s &cmd)
 			uint8_t desired_nav_state = static_cast<uint8_t>(lroundf(cmd.param1));
 
 			if (_user_mode_intention.change(desired_nav_state, getSourceFromCommand(cmd))) {
+#if defined(CONFIG_MODULES_KTY_CONTROL)
+				_user_mode_intention.recordHold(desired_nav_state, cmd.timestamp, getSourceFromCommand(cmd));
+#endif
 				cmd_result = vehicle_command_ack_s::VEHICLE_CMD_RESULT_ACCEPTED;
 
 			} else {
@@ -1662,6 +1679,9 @@ Commander::handle_command(const vehicle_command_s &cmd)
 
 			} else {
 				if (_user_mode_intention.change(nav_state, getSourceFromCommand(cmd))) {
+#if defined(CONFIG_MODULES_KTY_CONTROL)
+				_user_mode_intention.recordHold(nav_state, cmd.timestamp, getSourceFromCommand(cmd));
+#endif
 					answer_command(cmd, vehicle_command_ack_s::VEHICLE_CMD_RESULT_ACCEPTED);
 
 				} else {
@@ -1807,12 +1827,6 @@ void Commander::handleCommandsFromModeExecutors()
 
 unsigned Commander::handleCommandActuatorTest(const vehicle_command_s &cmd)
 {
-#if defined(CONFIG_MODULES_KTY_CONTROL)
-	if (_actuator_armed.kill || _actuator_armed.force_motor_stop) {
-		return vehicle_command_ack_s::VEHICLE_CMD_RESULT_DENIED;
-	}
-
-#endif
 	if (isArmed() || (_safety.isButtonAvailable() && !_safety.isSafetyOff())) {
 		return vehicle_command_ack_s::VEHICLE_CMD_RESULT_DENIED;
 	}
@@ -1938,6 +1952,10 @@ void Commander::executeActionRequest(const action_request_s &action_request)
 
 		if (!_user_mode_intention.change(action_request.mode, ModeChangeSource::User, false)) {
 			printRejectMode(action_request.mode);
+#if defined(CONFIG_MODULES_KTY_CONTROL)
+		} else {
+			_user_mode_intention.recordHold(action_request.mode, action_request.timestamp, ModeChangeSource::User);
+#endif
 		}
 
 		break;
@@ -2016,6 +2034,10 @@ void Commander::run()
 	_arm_on_boot_requested = _param_com_arm_on_boot.get();
 
 	arm_auth_init(&_mavlink_log_pub, &_vehicle_status.system_id);
+#if defined(CONFIG_MODULES_KTY_CONTROL)
+	// The native worker can end calibration after the publication below.
+	bool previous_calibration = _actuator_armed.in_esc_calibration_mode;
+#endif
 
 	while (!should_exit()) {
 
@@ -2041,10 +2063,6 @@ void Commander::run()
 		systemPowerUpdate();
 
 		landDetectorUpdate();
-#if defined(CONFIG_MODULES_KTY_CONTROL)
-		_user_mode_intention.retryTakeoffCancel();
-		checkKtyCommandAge();
-#endif
 
 		safetyButtonUpdate();
 
@@ -2091,6 +2109,14 @@ void Commander::run()
 			perf_begin(_preflight_check_perf);
 			_health_and_arming_checks.update();
 			bool pre_flight_checks_pass = _health_and_arming_checks.canArm(_vehicle_status.nav_state);
+#if defined(CONFIG_MODULES_KTY_CONTROL)
+
+			if (!isArmed()) {
+				vehicle_attitude_s attitude{};
+				pre_flight_checks_pass = pre_flight_checks_pass && ktyAttitudeReady(attitude) && ktyControlReady();
+			}
+
+#endif
 
 			if (_vehicle_status.pre_flight_checks_pass != pre_flight_checks_pass) {
 				_vehicle_status.pre_flight_checks_pass = pre_flight_checks_pass;
@@ -2098,7 +2124,12 @@ void Commander::run()
 			}
 
 			perf_end(_preflight_check_perf);
+#if defined(CONFIG_MODULES_KTY_CONTROL)
+			if (pre_flight_checks_pass && !isArmed()) { checkAndInformReadyForTakeoff(); }
+
+#else
 			checkAndInformReadyForTakeoff();
+#endif
 
 			// Arm automatically on boot once preflight checks pass
 			// _arm_on_boot_done prevents re-arming after disarming
@@ -2158,7 +2189,35 @@ void Commander::run()
 		// _actuator_armed.in_esc_calibration_mode // VEHICLE_CMD_PREFLIGHT_CALIBRATION
 
 #if defined(CONFIG_MODULES_KTY_CONTROL)
-		checkKtyAttitudeLoss();
+		checkKtyMotorSafety(actuator_armed_prev.armed && actuator_armed_prev.kill
+				    && actuator_armed_prev.armed_time == _actuator_armed.armed_time);
+
+		// Keep the most recent edge in the same snapshot even when an output
+		// task skips a short kill/disarm interval. No queue or forced kill replay.
+		if (_actuator_armed.armed != actuator_armed_prev.armed
+		    || _actuator_armed.armed_time != actuator_armed_prev.armed_time
+		    || _actuator_armed.kill != actuator_armed_prev.kill
+		    || _actuator_armed.lockdown != actuator_armed_prev.lockdown
+		    || _actuator_armed.termination != actuator_armed_prev.termination
+		    || _actuator_armed.in_esc_calibration_mode != previous_calibration
+		    || _actuator_armed.force_motor_stop != actuator_armed_prev.force_motor_stop) {
+			_actuator_armed.authorization_timestamp = hrt_absolute_time();
+		}
+
+		// Publish the edge to all mixers and consume an earlier output
+		// expiry as one transaction. A recovered producer cannot clear it.
+		const auto expired_arm = kty::MotorDeadline::synchronize(_actuator_armed);
+
+		if (expired_arm && !_kty_stop_arm) {
+			_kty_stop_arm = expired_arm;
+			_actuator_armed.force_motor_stop = true;
+			_actuator_armed.authorization_timestamp = hrt_absolute_time();
+			PX4_ERR("KTY: motor command expired at output; stop latched");
+			events::send(events::ID("commander_kty_output_stop"), events::Log::Critical,
+				     "Motor command expired at output: motor stop latched until rearm");
+		}
+
+		previous_calibration = _actuator_armed.in_esc_calibration_mode;
 #endif
 		// Send parachute command upon termination
 		if (!actuator_armed_prev.termination && _actuator_armed.termination && isArmed()) {
@@ -2178,6 +2237,9 @@ void Commander::run()
 
 			// vehicle_status publish (after prearm/preflight updates above)
 			_mode_management.getModeStatus(_vehicle_status.valid_nav_states_mask, _vehicle_status.can_set_nav_states_mask);
+#if defined(CONFIG_MODULES_KTY_CONTROL)
+			_vehicle_status.can_set_nav_states_mask &= UserModeIntention::kty_modes;
+#endif
 			_vehicle_status.accepts_offboard_setpoints = _mode_management.currentModeAcceptsOffboardSetpoints(_vehicle_status.nav_state);
 			_vehicle_status.timestamp = hrt_absolute_time();
 			_vehicle_status_pub.publish(_vehicle_status);
@@ -2186,7 +2248,6 @@ void Commander::run()
 		}
 
 		checkWorkerThread();
-
 		updateTunes();
 		control_status_leds(_status_changed, _battery_warning);
 
@@ -2349,8 +2410,10 @@ void Commander::landDetectorUpdate()
 		// Only take actions if armed
 		if (isArmed()) {
 			if (!was_landed && _vehicle_land_detected.landed) {
+#if !defined(CONFIG_MODULES_KTY_CONTROL)
 				mavlink_log_info(&_mavlink_log_pub, "Landing detected\t");
 				events::send(events::ID("commander_landing_detected"), events::Log::Info, "Landing detected");
+#endif
 
 			} else if (was_landed && !_vehicle_land_detected.landed) {
 				// Preserve PX4's auto-disarm interlock even without a control-state report.
@@ -2384,8 +2447,7 @@ void Commander::landDetectorUpdate()
 		if (_kty_flight_state_sub.update(&state) && state.airborne) {
 			const hrt_abstime now = hrt_absolute_time();
 
-			if (state.timestamp_sample > _vehicle_status.armed_time && state.timestamp_sample <= state.timestamp
-			    && state.timestamp <= now && now - state.timestamp_sample <= 50_ms) {
+			if (kty::currentControlState(state.timestamp_sample, state.timestamp, _vehicle_status.armed_time, now)) {
 				reportTakeoff(state.timestamp_sample);
 				_status_changed = true;
 			}
@@ -2395,11 +2457,54 @@ void Commander::landDetectorUpdate()
 }
 
 #if defined(CONFIG_MODULES_KTY_CONTROL)
-void Commander::checkKtyAttitudeLoss()
+bool Commander::ktyAttitudeReady(vehicle_attitude_s &attitude)
+{
+	kty_attitude_loss_s loss{};
+	const bool available = _kty_attitude_sub.copy(&attitude);
+	const bool withdrawn = _kty_loss_sub.copy(&loss) && loss.timestamp_sample >= attitude.timestamp_sample;
+	const hrt_abstime now = hrt_absolute_time();
+
+	return available && !withdrawn && attitude.timestamp_sample && attitude.timestamp_sample <= attitude.timestamp
+	       && attitude.timestamp <= now && now - attitude.timestamp_sample <= kty::Timing::pair_age_us
+	       && fabsf(matrix::Quatf{attitude.q}.norm() - 1.f) <= 1.e-5f;
+}
+
+// This KTY receipt retains the original timestamps. A timer-only
+// publication of actuator_motors never creates or refreshes it.
+static bool validKtyAllocation(const kty_allocation_receipt_s &proof, hrt_abstime now)
+{
+	return proof.motor_generation && proof.motor_count && proof.motor_count <= actuator_motors_s::NUM_CONTROLS
+	       && proof.request && proof.timestamp_sample <= proof.request
+	       && proof.request <= proof.timestamp && proof.timestamp <= now;
+}
+
+bool Commander::ktyControlReady()
+{
+	kty_flight_state_s state{};
+	kty_allocation_receipt_s proof{};
+	actuator_motors_s motors{};
+
+	if (!_kty_flight_state_sub.copy(&state) || !_kty_allocation_sub.copy(&proof)
+	    || !_kty_motors_sub.copy(&motors)) { return false; }
+
+	const hrt_abstime now = hrt_absolute_time();
+	const hrt_abstime edge = _actuator_armed.authorization_timestamp;
+
+	// Check both the observer behind the proven inactive request and
+	// the latest state (which may explicitly withdraw its readiness).
+	return !state.timestamp_sample && kty::currentControlState(state.observer_sample, state.timestamp, edge, now)
+	       && validKtyAllocation(proof, now) && !proof.stop_mask && !proof.timestamp_sample && proof.at_rest
+	       && kty::currentControlState(proof.observer_sample, proof.request, edge, now)
+	       && !motors.timestamp_sample && motors.timestamp >= proof.timestamp && motors.timestamp <= now
+	       && kty::validMotorGroup(motors, proof.motor_count) && kty::stationarySetpoint(motors, proof.motor_count)
+	       && kty::activeMotorLayout(proof.motor_count, proof.allocator, proof.revision);
+}
+
+void Commander::checkKtyMotorSafety(bool was_killed)
 {
 	const hrt_abstime arm = _actuator_armed.armed ? _vehicle_status.armed_time : 0;
 
-	if (!arm || _kty_stop_arm != arm) {
+	if (arm && _kty_stop_arm && _kty_stop_arm != arm) {
 		_kty_stop_arm = 0;
 	}
 
@@ -2422,61 +2527,86 @@ void Commander::checkKtyAttitudeLoss()
 			_kty_stop_arm = arm;
 			PX4_ERR("KTY: attitude lost; motor stop latched");
 			events::send(events::ID("commander_kty_attitude_stop"), events::Log::Critical,
-				     "Attitude lost: motor stop latched until disarm");
+				     "Attitude lost: motor stop latched until rearm");
+		}
+	}
+
+	// Separate producer liveness from flight progress. A verified
+	// inactive request can prove a live callback
+	// during kill, but can never extend a flight command's deadline.
+	if (!arm || _kty_stop_arm || _actuator_armed.lockdown || _actuator_armed.termination
+	    || _actuator_armed.in_esc_calibration_mode) {
+		_kty_progress = 0;
+		_kty_live = 0;
+
+	} else {
+		const hrt_abstime edge = math::max(arm, _actuator_armed.authorization_timestamp);
+
+		if (_kty_live < arm) { _kty_live = arm; }
+
+		kty_flight_state_s state{};
+		const bool waiting = _kty_progress <= edge || _actuator_armed.kill;
+		const bool receipt = waiting && _kty_flight_state_sub.copy(&state);
+		kty_allocation_receipt_s proof{};
+		const bool available = _kty_allocation_sub.copy(&proof);
+		const hrt_abstime now = hrt_absolute_time();
+
+		if (waiting) {
+			_kty_progress = 0;
+
+			if (!_actuator_armed.kill && receipt && state.timestamp_sample > edge
+			    && state.timestamp_sample <= state.timestamp && state.timestamp <= now) {
+				_kty_progress = state.timestamp_sample;
+			}
+		}
+
+		if (available && validKtyAllocation(proof, now)
+		    && (!proof.stop_mask || (!_actuator_armed.kill && kty::anchoredStop(proof, edge)))) {
+			if (!_actuator_armed.kill && proof.timestamp_sample > edge) {
+				_kty_progress = math::max(_kty_progress, proof.timestamp_sample);
+			}
+
+			if (proof.timestamp_sample > arm) {
+				_kty_live = math::max(_kty_live, proof.timestamp_sample);
+
+			} else if (!proof.timestamp_sample && proof.request > arm) {
+				// Actions run before this check, but the release edge has not yet
+				// been published. A zero request from this kill interval still
+				// proves liveness at its request time, never flight progress.
+				if (_actuator_armed.kill || (was_killed && proof.request > edge)) {
+					_kty_live = math::max(_kty_live, proof.request);
+
+				} else if (receipt && proof.request > edge && proof.observer_sample > edge
+					   && proof.observer_sample <= proof.request && state.observer_sample > edge
+					   && state.observer_sample <= state.timestamp && state.timestamp <= now) {
+					_kty_live = math::max(_kty_live, math::min(state.observer_sample, proof.observer_sample));
+				}
+			}
+		}
+
+		// A first flight request starts the allocation deadline. Before it,
+		// check for loss of the previously proven producer chain, including
+		// across kill/release. Neither edge refreshes a silent producer.
+		const hrt_abstime progress = _kty_progress ? _kty_progress : _kty_live;
+
+		if (kty::MotorDeadline::expired(progress, now)) {
+			_kty_stop_arm = arm;
+			PX4_ERR("KTY: motor allocation stale; motor stop latched");
+			events::send(events::ID("commander_kty_allocation_stop"), events::Log::Critical,
+				     "Control or allocation lost: motor stop latched until rearm");
 		}
 	}
 
 	_actuator_armed.force_motor_stop = _kty_stop_arm != 0;
 }
-
-void Commander::checkKtyCommandAge()
-{
-	// Sample the receipt issued *after* both setpoints, independently of
-	// the controller's work queue. Motor re-publication is not progress.
-	const auto takeoff = _vehicle_status.takeoff_time;
-
-	if (!isArmed() || !takeoff || takeoff < _vehicle_status.armed_time || _vehicle_land_detected.landed
-	    || !_vehicle_control_mode.flag_control_rates_enabled || !_vehicle_control_mode.flag_control_allocation_enabled
-	    || _actuator_armed.kill || _actuator_armed.lockdown || _actuator_armed.termination
-	    || _actuator_armed.in_esc_calibration_mode) {
-		_kty_stalled = false;
-		_kty_warned = 0;
-		_kty_last_sample = 0;
-		return;
-	}
-
-	kty_flight_state_s state{};
-	const bool received = _kty_flight_state_sub.copy(&state);
-	const auto now = hrt_absolute_time();
-	// A zero receipt is a withdrawal, not a new control sample. Never
-	// date progress from the invalidation or a repeated publication.
-	if (_kty_last_sample < takeoff) { _kty_last_sample = takeoff; }
-
-	if (received && state.timestamp_sample > _kty_last_sample && state.timestamp_sample <= state.timestamp
-	    && state.timestamp <= now) {
-		_kty_last_sample = state.timestamp_sample;
-	}
-
-	if (now < _kty_last_sample || now - _kty_last_sample < kty::Timing::progress_limit_us) {
-		_kty_stalled = false;
-		return;
-	}
-
-	// A diagnostic deadline, not authority to cut thrust or deploy a chute.
-	if (!_kty_stalled && (!_kty_warned || now - _kty_warned >= 1_s)) {
-		_kty_warned = now;
-		_kty_stalled = true;
-		mavlink_log_critical(&_mavlink_log_pub, "KTY: control receipt overdue");
-		events::send(events::ID("commander_kty_command_overdue"), events::Log::Critical,
-			     "KTY control receipt overdue");
-	}
-}
 #endif
 
 void Commander::reportTakeoff(hrt_abstime sample)
 {
+#if !defined(CONFIG_MODULES_KTY_CONTROL)
 	mavlink_log_info(&_mavlink_log_pub, "Takeoff detected\t");
 	events::send(events::ID("commander_takeoff_detected"), events::Log::Info, "Takeoff detected");
+#endif
 	_vehicle_status.takeoff_time = sample;
 	_home_position.setTakeoffTime(sample);
 }
@@ -2668,7 +2798,7 @@ bool Commander::handleModeIntentionAndFailsafe()
 
 	// Force intended mode if changed by the failsafe state machine
 	if (state.user_intended_mode != updated_user_intented_mode) {
-		_user_mode_intention.change(updated_user_intented_mode, ModeChangeSource::User, false, true, true);
+		_user_mode_intention.change(updated_user_intented_mode, ModeChangeSource::User, false, true);
 		_user_mode_intention.getHadModeChangeAndClear();
 	}
 
@@ -2698,7 +2828,23 @@ bool Commander::handleModeIntentionAndFailsafe()
 	_vehicle_status.failsafe_and_user_took_over = _failsafe.userTakeoverActive();
 
 	if (prev_nav_state != _vehicle_status.nav_state) {
+#if defined(CONFIG_MODULES_KTY_CONTROL)
+		const auto previous = _vehicle_status.nav_state_timestamp;
+#endif
 		_vehicle_status.nav_state_timestamp = hrt_absolute_time();
+#if defined(CONFIG_MODULES_KTY_CONTROL)
+		const auto request = _user_mode_intention.holdRequest();
+		const auto transition = _vehicle_status.nav_state_timestamp;
+
+		if (mode_change_requested
+		    && (prev_nav_state == vehicle_status_s::NAVIGATION_STATE_AUTO_TAKEOFF
+			|| prev_nav_state == vehicle_status_s::NAVIGATION_STATE_AUTO_LAND)
+		    && _vehicle_status.nav_state == vehicle_status_s::NAVIGATION_STATE_AUTO_LOITER
+		    && _vehicle_status.nav_state_user_intention == _vehicle_status.nav_state && !_vehicle_status.failsafe
+		    && isArmed() && request > _vehicle_status.armed_time && request > previous && request <= transition) {
+			_kty_hold_pub.publish({transition, _vehicle_status.armed_time, previous});
+		}
+#endif
 	}
 
 	_mode_management.updateActiveConfigOverrides(_vehicle_status.nav_state, _config_overrides);

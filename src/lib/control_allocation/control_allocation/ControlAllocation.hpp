@@ -240,6 +240,9 @@ public:
 	 */
 	void applyNanToActuators(ActuatorBitmask nan_actuators_mask)
 	{
+#if defined(CONFIG_MODULES_KTY_CONTROL)
+		recordMotorStop(nan_actuators_mask);
+#endif
 		for (int i = 0; i < _num_actuators; i++) {
 			if (nan_actuators_mask & (1u << i)) {
 				_actuator_sp(i) = NAN;
@@ -254,6 +257,17 @@ public:
 	void setNormalizeRPY(bool normalize_rpy) { _normalize_rpy = normalize_rpy; }
 
 protected:
+#if defined(CONFIG_MODULES_KTY_CONTROL)
+	// One use, including a zero mask. Neither copies nor assignment
+	// inherit a pending calculation from another object.
+	struct StopTicket {
+		uint64_t sequence{};
+		StopTicket() = default;
+		StopTicket(const StopTicket &) {}
+		StopTicket &operator=(const StopTicket &) { sequence = 0; return *this; }
+	} _stop_ticket;
+	void recordMotorStop(ActuatorBitmask mask);
+#endif
 	friend class ControlAllocator; // for _actuator_sp
 
 	matrix::Matrix<float, NUM_AXES, NUM_ACTUATORS> _effectiveness;  ///< Effectiveness matrix

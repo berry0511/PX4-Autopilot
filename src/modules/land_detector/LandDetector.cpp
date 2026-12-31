@@ -39,6 +39,9 @@
  */
 
 #include "LandDetector.h"
+#if defined(CONFIG_MODULES_KTY_CONTROL)
+#include "KtyFlightEvents.hpp"
+#endif
 
 using namespace time_literals;
 
@@ -97,18 +100,27 @@ void LandDetector::Run()
 
 	if (_actuator_armed_sub.update(&actuator_armed)) {
 		_armed = actuator_armed.armed;
+#if defined(CONFIG_MODULES_KTY_CONTROL)
+		_armed_time = _armed ? actuator_armed.armed_time : 0;
+#endif
 	}
 
 	vehicle_acceleration_s vehicle_acceleration;
 
 	if (_vehicle_acceleration_sub.update(&vehicle_acceleration)) {
 		_acceleration = matrix::Vector3f{vehicle_acceleration.xyz};
+#if defined(CONFIG_MODULES_KTY_CONTROL)
+		_accel_sample = vehicle_acceleration.timestamp_sample;
+#endif
 	}
 
 	vehicle_angular_velocity_s vehicle_angular_velocity{};
 
 	if (_vehicle_angular_velocity_sub.update(&vehicle_angular_velocity)) {
 		_angular_velocity = matrix::Vector3f{vehicle_angular_velocity.xyz};
+#if defined(CONFIG_MODULES_KTY_CONTROL)
+		_rate_sample = vehicle_angular_velocity.timestamp_sample;
+#endif
 
 		static constexpr float GYRO_NORM_MAX = math::radians(3.f); // 3 degrees/second
 
@@ -142,6 +154,13 @@ void LandDetector::Run()
 
 	// publish at 1 Hz, very first time, or when the result has changed
 	if ((hrt_elapsed_time(&_land_detected.timestamp) >= 1_s) ||
+#if defined(CONFIG_MODULES_KTY_CONTROL)
+	    // Require independently refreshed reports for HOLD confirmation
+	    // and the subsequent equal-idle dwell, including a same-tick switch.
+	    (_armed && _vehicle_status.nav_state == vehicle_status_s::NAVIGATION_STATE_AUTO_LOITER
+	     && (landDetected || maybe_landedDetected || now_us - _vehicle_status.nav_state_timestamp < 3_s)
+	     && hrt_elapsed_time(&_land_detected.timestamp) >= 40_ms) ||
+#endif
 	    (_land_detected.landed != landDetected) ||
 	    (_land_detected.freefall != freefallDetected) ||
 	    (_land_detected.maybe_landed != maybe_landedDetected) ||
@@ -149,10 +168,12 @@ void LandDetector::Run()
 	    (_land_detected.in_ground_effect != in_ground_effect) ||
 	    (_land_detected.at_rest != at_rest)) {
 
+#if !defined(CONFIG_MODULES_KTY_CONTROL)
 		if (!landDetected && _land_detected.landed && _takeoff_time == 0) { /* only set take off time once, until disarming */
 			// We did take off
 			_takeoff_time = now_us;
 		}
+#endif
 
 		_land_detected.landed = landDetected;
 		_land_detected.freefall = freefallDetected;
@@ -172,9 +193,25 @@ void LandDetector::Run()
 
 	// set the flight time when disarming (not necessarily when landed, because all param changes should
 	// happen on the same event and it's better to set/save params while not in armed state)
+#if defined(CONFIG_MODULES_KTY_CONTROL)
+	// Observe both edges at their source: the depth-one land report may
+	// coalesce a short touchdown before Commander next runs.
+	const uint64_t elapsed = _flight_clock.observe(now_us, _armed_time, landDetected, _flight);
+
+	if (_flight_clock.event == kty::FlightClock::Event::Lift) {
+		kty_flight_events::takeoff(&_flight_log_pub);
+
+	} else if (_flight_clock.event == kty::FlightClock::Event::Land) {
+		kty_flight_events::landing(&_flight_log_pub);
+	}
+
+	if (elapsed) {
+		_total_flight_time += elapsed;
+#else
 	if (_takeoff_time != 0 && !_armed && _previous_armed_state) {
 		_total_flight_time += now_us - _takeoff_time;
 		_takeoff_time = 0;
+#endif
 
 		uint32_t flight_time = (_total_flight_time >> 32) & 0xffffffff;
 

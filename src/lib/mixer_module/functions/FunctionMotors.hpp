@@ -36,6 +36,11 @@
 #include "FunctionProviderBase.hpp"
 
 #include <uORB/topics/actuator_motors.h>
+#if defined(CONFIG_MODULES_KTY_CONTROL)
+#include <lib/kty/CurveReceipt.hpp>
+#include <lib/kty/MotorCurve.hpp>
+#include <lib/kty/MotorDeadline.hpp>
+#endif
 
 /**
  * Functions: Motor1 ... MotorMax
@@ -50,8 +55,7 @@ public:
 
 	FunctionMotors(const Context &context) :
 		_topic(&context.work_item, ORB_ID(actuator_motors)),
-		_thrust_factor(context.thrust_factor),
-		_motor_full(context.motor_full)
+		_thrust_factor(context.thrust_factor)
 	{
 		for (int i = 0; i < actuator_motors_s::NUM_CONTROLS; ++i) {
 			_data.control[i] = NAN;
@@ -62,10 +66,60 @@ public:
 
 	void update() override
 	{
+#if defined(CONFIG_MODULES_KTY_CONTROL)
+		_converted = false;
+		// Collection may trail the output callback. Check the prior
+		// generation before replacing it, as well as the incoming one.
+		collectStop();
+#endif
+
 		if (_topic.update(&_data)) {
-			updateValues(_data.reversible_flags, _thrust_factor, _data.control, actuator_motors_s::NUM_CONTROLS, _motor_full);
+#if defined(CONFIG_MODULES_KTY_CONTROL)
+			// An isolated stopped motor after authorization is not a
+			// request to cut all others. Only a complete, current frame
+			// may open a new authorization interval in the first place.
+			const auto now = hrt_absolute_time();
+			_source = _data.timestamp_sample <= _data.timestamp && _data.timestamp <= now ? _data.timestamp_sample : 0;
+
+			_pending_stop = 0;
+
+			if (_source > _complete && !kty::MotorDeadline::expired(_source, now) && kty::validMotorGroup(_data)) {
+				_complete = _source;
+
+			} else if (_source > _complete && _complete && !kty::MotorDeadline::expired(_source, now)) {
+				const int count = kty::confirmedMotorCount().load();
+
+				if (count > 1 && count <= actuator_motors_s::NUM_CONTROLS && KtyAllocationSnapshot::latestColumns() == count) {
+					for (int i = 0; i < count; ++i) {
+						if (std::isnan(_data.control[i])) { _pending_stop |= 1u << i; }
+					}
+
+					collectStop();
+				}
+			}
+
+			const float factor = _thrust_factor;
+			_curve.begin(_source, _data.timestamp, _topic.get_last_generation(), factor);
+			_converted = true;
+			updateValues(_data.reversible_flags, factor, _data.control, actuator_motors_s::NUM_CONTROLS);
+#else
+			updateValues(_data.reversible_flags, _thrust_factor, _data.control, actuator_motors_s::NUM_CONTROLS);
+#endif
 		}
 	}
+
+#if defined(CONFIG_MODULES_KTY_CONTROL)
+	void recordOutput(uint64_t mapping, unsigned mask, bool usable, bool success)
+	{
+		_curve.finish(_converted, mapping, mask, usable, success, hrt_absolute_time());
+		_converted = false;
+	}
+
+	hrt_abstime completeMotorSample(hrt_abstime edge) const override
+	{
+		return _complete > edge && _anchor > edge && _stopped > _complete ? _stopped : _complete;
+	}
+#endif
 
 	float value(OutputFunction func) override { return _data.control[(int)func - (int)OutputFunction::Motor1]; }
 
@@ -77,9 +131,17 @@ public:
 
 	uORB::SubscriptionCallbackWorkItem *subscriptionCallback() override { return &_topic; }
 
-	bool getLatestSampleTimestamp(hrt_abstime &t) const override { t = _data.timestamp_sample; return t != 0; }
+	bool getLatestSampleTimestamp(hrt_abstime &t) const override
+	{
+#if defined(CONFIG_MODULES_KTY_CONTROL)
+		t = _source;
+#else
+		t = _data.timestamp_sample;
+#endif
+		return t != 0;
+	}
 
-	static inline void updateValues(uint32_t reversible, float thrust_factor, float *values, int num_values, float motor_full = 1.f)
+	static inline void updateValues(uint32_t reversible, float thrust_factor, float *values, int num_values)
 	{
 		if (thrust_factor > FLT_EPSILON && thrust_factor <= 1.f) {
 			// thrust factor
@@ -108,35 +170,42 @@ public:
 		}
 
 		for (int i = 0; i < num_values; ++i) {
-#if defined(CONFIG_MODULES_KTY_CONTROL)
-			// Reject a mismatched allocator/test profile even on a partial restart.
-			if (reversible & (1u << i)) {
-				values[i] = NAN;
-				continue;
-			}
-#endif
 			if ((reversible & (1u << i)) == 0) {
 				if (values[i] < -FLT_EPSILON) {
 					values[i] = NAN;
 
 				} else {
 					// remap from [0, 1] to [-1, 1]
-					// Scale above idle exactly once, before the driver's endpoint map.
-					values[i] = values[i] * motor_full * 2.f - 1.f;
+					values[i] = values[i] * 2.f - 1.f;
 				}
 			}
 		}
 	}
 
-#if defined(CONFIG_MODULES_KTY_CONTROL)
-	bool reversible(OutputFunction) const override { return false; }
-#else
 	bool reversible(OutputFunction func) const override { return _data.reversible_flags & (1u << ((int)func - (int)OutputFunction::Motor1)); }
-#endif
 
 private:
 	uORB::SubscriptionCallbackWorkItem _topic;
 	actuator_motors_s _data{};
 	const float &_thrust_factor;
-	const float _motor_full;
+#if defined(CONFIG_MODULES_KTY_CONTROL)
+	kty::CurveReceipt _curve;
+	bool _converted{};
+
+	void collectStop()
+	{
+		if (!_pending_stop) { return; }
+
+		const auto anchor = kty::MotorDeadline::anchor(_topic.get_last_generation(), _data.timestamp, _source, _pending_stop);
+
+		if (anchor && _source > _stopped) {
+			_stopped = _source;
+			_anchor = anchor;
+			_pending_stop = 0;
+		}
+	}
+
+	hrt_abstime _complete{}, _source{}, _anchor{}, _stopped{};
+	unsigned _pending_stop{};
+#endif
 };

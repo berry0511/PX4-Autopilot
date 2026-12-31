@@ -1,0 +1,8 @@
+#!/bin/sh
+#
+# @name KTY HITL X500 with downward lidar
+# @type Simulation
+# @class Copter
+#
+. ${R}etc/init.d/airframes/1001_rc_quad_x.hil
+. ${R}etc/init.d/rc.kty_lidar_down

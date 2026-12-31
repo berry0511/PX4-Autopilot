@@ -1,4 +1,5 @@
 #include "../QuadRateLoop.hpp"
+#include "PlantFeedback.hpp"
 #include <cassert>
 #include <cstdio>
 #include <initializer_list>
@@ -7,6 +8,7 @@
 int main()
 {
 	for (double hover : {25., 40., 55.}) {
+		PlantFeedback plant;
 		kty::QuadRateLoop loop;
 		assert(loop.reset(true, true));
 		kty::QuadRateLoop::Sample s{};
@@ -20,16 +22,16 @@ int main()
 		unsigned allocations{};
 
 		for (int i = 0; i < 24000; ++i) {
-			s.time_us += 1250;
+			s.time_us += kty::Timing::period_us;
 
-			if (i == 2) {
+			if (i == kty::Timing::control_divisor) {
 				in.command = kty::HeightControl::Command::Continue;
 			}
 
 			s.airborne = s.airborne || drive > hover;
 			s.up_acceleration = in.acceleration = s.airborne ? 980.665 * (drive / hover - 1.) : 0.;
-			in.position += in.velocity / 800. + .5 * in.acceleration / (800. * 800.);
-			in.velocity += in.acceleration / 800.;
+			in.position += in.velocity / double(kty::Timing::observer_hz) + .5 * in.acceleration / (double(kty::Timing::observer_hz) * double(kty::Timing::observer_hz));
+			in.velocity += in.acceleration / double(kty::Timing::observer_hz);
 			peak = fmax(peak, in.position);
 
 			if (i == 12000) {
@@ -43,26 +45,26 @@ int main()
 				++allocations;
 
 				if (!s.airborne) {
-					assert(fabs(out.height.throttle - previous - .05) < 1.e-10);
+					assert(fabs(out.height.throttle - previous - 20. * kty::Timing::control_dt) < 1.e-10);
 				}
 
 			} else {
 				assert(out.allocation.collective == previous);
 			}
 
-			previous = out.allocation.collective;
-			drive += (previous - drive) / (800. * static_cast<double>(.07f));
+			previous = plant.apply(s, out).collective;
+			drive += (previous - drive) / (double(kty::Timing::observer_hz) * static_cast<double>(.07f));
 		}
 
 		printf("hover %.0f peak %.3f cm end %.3f cm speed %.3f cm/s allocations %u\n", hover, peak, in.position, in.velocity, allocations);
-		assert(allocations == 12000 && fabs(peak - 300.) < 5. && fabs(in.position - 150.) < 1. && fabs(in.velocity) < 1.);
-		s.time_us += 1250;
+		assert(allocations == 24000 / kty::Timing::control_divisor && fabs(peak - 300.) < 5. && fabs(in.position - 150.) < 1. && fabs(in.velocity) < 1.);
+		s.time_us += kty::Timing::period_us;
 		assert(!loop.stepAngles(s, t, out) && !out.allocation_time);
 		assert(!loop.stepAngles(s, t, out, &in));
 		assert(loop.reset(true, true));
 		s.airborne = false;
 		assert(loop.stepAngles(s, t, out, &in));
-		s.time_us += 1250;
+		s.time_us += kty::Timing::period_us;
 		in.velocity = NAN;
 		assert(!loop.stepAngles(s, t, out, &in) && !out.allocation_time);
 	}

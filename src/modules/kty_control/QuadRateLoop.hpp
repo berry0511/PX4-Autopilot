@@ -21,7 +21,7 @@ public:
 	// thrust slope. Scale the forward and inverse paths together.
 	struct Dynamics {
 		matrix::Vector3d gain{5.5, 5.5, 1.};
-		double tau{.07f}, idle{}, quadratic{}, inverse{}, full{1.};
+		double tau{.07f}, idle{}, quadratic{}, inverse{};
 		bool physical{};
 
 		// Internal differential units are positive on all axes (including yaw).
@@ -52,9 +52,9 @@ public:
 
 			const double b = 1. - inverse;
 			const double derivative = sqrt(b * b + 4. * inverse * collective);
-			const double drive = full * 2. * collective / (b + derivative);
+			const double drive = 2. * collective / (b + derivative);
 			const double motor = idle + (1. - idle) * drive;
-			return full * (1. - idle) * (1. - quadratic + 2. * quadratic * motor) / derivative;
+			return (1. - idle) * (1. - quadratic + 2. * quadratic * motor) / derivative;
 		}
 	};
 
@@ -143,6 +143,8 @@ public:
 		Applied applied{};
 		const Applied *learning{}; // valid only for this step; never drives prediction
 		Dynamics dynamics{};
+		float rpm_tau{}; // fresh seconds for this tick only; zero revokes
+		bool geometry_changed{};
 		uint64_t time_us{}; // periodic model tick
 		uint64_t accel_end{};
 		uint64_t measurement{}; // real gyro endpoint; zero in synchronous unit models
@@ -150,6 +152,7 @@ public:
 		matrix::Quatd tilt{}; // yaw removed, forward rotation for acceleration filtering
 		double up_acceleration{}, cosine{};
 		bool airborne{};
+		bool continue_descent{}; // vertical command only, never evidence of flight
 		bool free_flight{}; // fresh platform contact report; learning only
 		bool idle{}; // equal motor minimum, no attitude torque
 		bool observer_only{}; // catch-up bin; keep previously applied command
@@ -172,6 +175,8 @@ public:
 		AngleTracker::YawReference yaw_reference{};
 		AngleTracker::YawCommand yaw_command{AngleTracker::YawCommand::Angle};
 		bool pre_rp{}, pre_yaw{};
+		bool inertial{};
+		double up_target{}; // cm/s², only when no vertical reference is available
 	};
 
 	// One demand, even when an observer tick ends the batch.
@@ -194,6 +199,7 @@ public:
 		}
 
 		FlightState::Flags flight{};
+		double prediction_tau{};
 		matrix::Vector3d effectiveness{};
 		HorizontalControl::Output horizontal{};
 		matrix::Vector2<double> tilt_goal{}; // tracker input; diagnostics only
@@ -202,6 +208,8 @@ public:
 		RateObserver::Estimate axes[3]{};
 		double notch_hz[3][2]{}; // tracked centers; high bands may be bypassed
 		VerticalObserver::Estimate vertical{};
+		double predicted_drive{}, vertical_cosine{};
+		bool drive_known{}, causal_drive{}, drive_missing{};
 		matrix::Vector3d filtered_acceleration{};
 #ifdef KTY_PX4_ALLOCATION
 		Applied allocation{};
@@ -245,6 +253,7 @@ public:
 		_operating_point = .5;
 		_fit_sample = _fit_gyro = 0;
 #ifdef KTY_PX4_ALLOCATION
+		_last_learned = 0;
 		_pending_fit = {};
 #endif
 		for (auto &fit : _response) { fit = {}; }
@@ -252,7 +261,7 @@ public:
 		_phase = 0;
 		_angle_mode = angle_mode;
 		RateObserver::Profile roll{}, pitch{}, yaw = RateObserver::Profile::yaw(Timing::observer_hz);
-		roll.lag = pitch.lag = _model.tau;
+		roll.lag = pitch.lag = yaw.lag = _model.tau;
 		roll.effectiveness = _model.gain(0);
 		pitch.effectiveness = _model.gain(1);
 		yaw.effectiveness = _model.gain(2);
@@ -311,6 +320,18 @@ public:
 		_phase = Timing::control_divisor - 1;
 	}
 
+	void resetVertical(double up, double speed, bool shift)
+	{
+		if (!_height_mode) { return; }
+
+		if (shift) {
+			_height.shift(up, speed);
+		} else {
+			_height.capture(up, speed);
+		}
+		_height_output = {};
+	}
+
 	void recapture(double up, double speed, const matrix::Vector2<double> &velocity)
 	{
 		_tracker = {};
@@ -327,12 +348,13 @@ public:
 	bool airborne() const { return _flight.flags().airborne; }
 	bool controlDue() const { return _phase + 1 == Timing::control_divisor; }
 
-	void assist(bool height, bool horizontal, double up, double speed, const matrix::Vector2<double> &velocity_xy)
+	void assist(bool height, bool horizontal, double up, double speed, const matrix::Vector2<double> &velocity_xy,
+		    bool continue_descent = false)
 	{
 		if (_height_mode != height) {
 			_height = {};
 			_height_output = {};
-			if (height && airborne()) { _height.capture(up, speed); }
+			if (height && (airborne() || continue_descent)) { _height.capture(up, speed); }
 			_height_mode = height;
 		}
 		if (_horizontal_mode != horizontal) {
@@ -396,6 +418,19 @@ private:
 		}
 
 #ifdef KTY_PX4_ALLOCATION
+		if (s.geometry_changed) {
+			// Do not correlate a drive on the old matrix with a measurement
+			// on the new one. Keep flight detection and all navigation loops.
+			freezeFit();
+			_drive_completion = 0;
+			_model = s.dynamics;
+
+			for (int i = 0; i < 3; ++i) {
+				_response[i] = {};
+				_axes[i].setEffectiveness(_model.gain(i));
+			}
+		}
+
 		_held = s.applied;
 		const bool missing = _held.missing && !s.stopped;
 #else
@@ -465,7 +500,7 @@ private:
 			// A real reply can precede the first gyro measurement reflecting it.
 			// Retain one bounded learning pair only. This is NOT a drive prediction.
 			if (_pending_fit.sample && s.time_us - _pending_fit.sample > 2 * control_period) { freezeFit(); }
-			if (!_pending_fit.sample && receipt && reply.sample != _fit_sample) { _pending_fit = reply; }
+			if (!_pending_fit.sample && receipt && reply.sample > _last_learned) { _pending_fit = reply; }
 			if (_pending_fit.sample && gyro_time > _fit_gyro
 			    && (!s.measurement || _pending_fit.completed < gyro_time)) {
 				const Applied data = _pending_fit;
@@ -477,6 +512,7 @@ private:
 				if (!adjacent || data.sample <= _fit_sample ||
 				    (_fit_gyro && gyro_time - _fit_gyro > 3 * control_period)) { freezeFit(); }
 				const double dt = _fit_gyro ? double(gyro_time - _fit_gyro) * 1.e-6 : Timing::control_dt;
+				_last_learned = data.sample;
 				_fit_sample = data.sample;
 				_fit_gyro = gyro_time;
 				if (_model.physical) {
@@ -486,14 +522,13 @@ private:
 				// Only learn the residual. Do not learn a voltage change twice
 				// or use the environment of a later observer tick.
 				const double slope = data.environment * _model.slope(data.collective * .01);
-				// All physical rotors lag, including differential yaw. The
-				// separate yaw ESO's one-tick reference is not motor dynamics.
+				// Response fitting and inverse dynamics retain the configured model.
 				const double alpha = -expm1(-dt / _model.tau);
 				for (int i = 0; i < 3; ++i) {
 					_response[i].observe(s.gyro(i), data.realized(i) * _model.gain(i) * slope, alpha, dt);
 				}
 			}
-			if (receipt && reply.sample > _fit_sample && !_pending_fit.sample) { _pending_fit = reply; }
+			if (receipt && reply.sample > _last_learned && !_pending_fit.sample) { _pending_fit = reply; }
 			if (!receipt && missing && _fit_sample && s.time_us - _fit_sample >= 3 * control_period + Timing::period_us) {
 				freezeFit();
 			}
@@ -517,11 +552,21 @@ private:
 			if (height) {
 				const double previous = missing ? _command.throttle : _held.collective;
 
-				if (!_height.advance(*height, frame.vertical, s.cosine, airborne, previous, _model.tau, _height_output, !missing)) {
+				if (!_height.advance(*height, frame.vertical, s.cosine, airborne || s.continue_descent, previous, _model.tau, _height_output, !missing)) {
 					return invalidate();
 				}
 
 				target.throttle = _height_output.throttle;
+
+			} else if (angles && angles->inertial) {
+				if ((!airborne && !s.continue_descent) || s.stopped || horizontal || !(angles->up_target >= -30. && angles->up_target <= 0.)) {
+					return invalidate();
+				}
+
+				// Same live vertical ESO and calibration as HeightControl.
+				// This is force feedforward, not a descent-rate guarantee.
+				const double force = frame.vertical.hover + angles->up_target / frame.vertical.gain;
+				target.throttle = fmin(100., force / fmax(.3, s.cosine));
 			}
 
 			// Before tracker advance: use its previous acceleration in the tilt frame.
@@ -591,6 +636,18 @@ private:
 			_hover = frame.vertical.hover;
 		}
 
+		// Choose once for R/P/Y/Z. No last-good hold, even during braking.
+		constexpr double dt_prediction = 1. / Timing::observer_hz;
+		// The caller filters stabilized low stick. Recheck flight after touchdown detection.
+		const bool use_rpm = airborne && (!_detect || _flight.flags().airborne)
+				     && !s.stopped && !s.late_bin && !s.observer_only && !missing
+				     && s.rpm_tau >= .8f * float(_model.tau) && double(s.rpm_tau) < _model.tau
+				     && double(s.rpm_tau) >= dt_prediction;
+		frame.prediction_tau = use_rpm ? double(s.rpm_tau) : _model.tau;
+		const double alpha_prediction = dt_prediction * (1. / frame.prediction_tau);
+		for (auto &axis : _axes) { axis.setPredictionAlpha(alpha_prediction); }
+		_vertical.setPredictionAlpha(alpha_prediction);
+
 		matrix::Vector3d applied_scale = ratio * _scale;
 #ifdef KTY_PX4_ALLOCATION
 		if (_held.scale > 0.) { applied_scale = _held.response * _held.scale; }
@@ -605,7 +662,13 @@ private:
 #ifdef KTY_PX4_ALLOCATION
 		_drive_completion = missing ? 0 : _held.completed;
 #endif
-		if (!_vertical.feedback(_held.collective, s.cosine, !missing)) {
+		frame.predicted_drive = _vertical.predictedDrive();
+		frame.drive_known = _vertical.driveKnown();
+		frame.drive_missing = missing;
+		frame.causal_drive = causal_drive;
+		frame.vertical_cosine = s.cosine;
+
+		if (!_vertical.feedback(_held.collective, s.cosine, !missing, s.stopped)) {
 			return invalidate();
 		}
 
@@ -675,6 +738,8 @@ private:
 	RateObserver _axes[3]{};
 	VerticalObserver _vertical{};
 #ifdef KTY_PX4_ALLOCATION
+	// A short fit freeze discards history, not the consumed watermark.
+	uint64_t _last_learned{};
 	Applied _held{}, _pending_fit{};
 #else
 	QuadAllocation _held{};

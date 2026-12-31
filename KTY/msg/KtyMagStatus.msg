@@ -37,3 +37,28 @@ float32 imu_jerk_xy # cm/s^3
 float32 pvt_jerk_xy # cm/s^3
 uint32 motion_updates # qualified steps since estimator startup
 uint64 last_motion_sample # most recent qualified IMU time, not an aid validity flag
+
+# Slot index 1, largest positive rate-envelope expansion since prior report.
+uint64 peak_sample # [us] IMU sample; 0 invalid, not the magnetometer timestamp
+float32 peak_rate # [deg/s] signed total used by direction scoring
+float32 peak_field # [deg/s] signed tracker-only delta at fixed current tilt
+float32 expansion # [deg/s] increase relative to unforced envelope decay
+uint16 gyro_us # [us] current scoring interval
+uint16 prior_accel_us # [us] previous acceleration integration interval
+
+# Read-only slot 1 counters since last report (not individual publications)
+uint32 score_ticks
+uint32 wait_ticks # scored with old observation during history miss
+uint32 wait_losses # selected slot 1 -> no heading source on that tick
+uint32 wait_expansions # positive rate-envelope expansions while waiting
+# Context frozen at peak_sample, not status publication. 0 pending means no wait.
+uint64 peak_pending # [us] sample waiting for magneticRotation
+uint64 peak_history # [us] latest gyro history entry or zero
+uint64 peak_accepted # [us] measurement used for this score
+float32 peak_low_before # [deg/s]
+float32 peak_high_before # [deg/s]
+float32 peak_low_after # [deg/s]
+float32 peak_high_after # [deg/s]
+float32 peak_score
+int8 peak_selected_before
+int8 peak_selected_after

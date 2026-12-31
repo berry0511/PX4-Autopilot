@@ -30,25 +30,32 @@ certification. Persistent low field is not a software-recoverable condition.
 H743-v2 multicopter
 bench startup invokes -b, publishing KTY navigation with fresh magnetic aid.
 Vehicle outputs (H743 -b and SITL -v) use the existing NavigationCycle, calibrated vehicle_air_data,
-and qualified PVT for horizontal positioning. Z is relative to the initial
-barometric sample, not MSL. Require increasing device-bound samples, valid
-pressure and the initial wide Z capture from baro (slot 4). Once acquired,
-an active, fresh XYZ PVT slot can compete through MAX VerticalSelection;
-only changes relative to that slot's first paired height are observed.
-A switch cannot authorize Z without the current barometric reference.
-The spread check for initial capture stays in VerticalSelection. The separate
-offset stability flag does not revoke an already selected wide source.
-Reset on sample age >250 ms, device/calibration change or a >2 m single-step
-discontinuity.
-Reacquisition establishes a new local Z datum. GPS is not needed for Z.
+and qualified PVT for horizontal positioning. Local Z uses relative changes, not
+raw MSL. Either a valid barometer (slot 4) or an eligible XYZ PVT
+(slot 6/7) can initiate capture, continue or return independently. A
+new slot aligns to the current local Up estimate (zero on cold start).
+Only a new paired XYZ report can establish its offset, never a cached
+report. Receiver eligibility, age and epoch checks remain in force.
+The spread check for
+initial capture stays in VerticalSelection. A rejected pressure sample
+(including a same-session step >2 m) never advances the accepted timestamp
+or resets the vertical bank. Expiry (>250 ms), a gap, device or calibration
+change retires the barometer slot, not an independent active Z source.
+The first replacement pressure sample sets a local offset, not a correction;
+another valid sample and normal observer eligibility are still required.
+baro_resets counts pressure slot resets, not loss of vertical navigation.
+With no eligible wide Z, withdraw Z and VZ and require cold recapture.
+GPS is not needed for Z.
 MSL metadata still needs a separate qualified GNSS altitude anchor. Horizontal uncertainty uses the receiver
 accuracy and innovation with antenna offset/velocity correction. No new
 gains, estimator, selector, simulated measurement or sensor drivers. See Tools/kty/N10.md.
 Do not fly. Keep the native land detector. Accept only the selected device pair;
 restart on broken continuity, gyro faults, calibration or source changes.
 Bounded acceleration clipping skips the contaminated and shared-endpoint
-windows without claiming new measurements. Two separated finite clips
-are allowed within 100 ms; a third revokes the epoch. The control clock
+windows without claiming new measurements. A finite acceleration clip after a clean, published attitude in the
+same epoch starts an independent quarantine. The count limit still applies
+to unfinished or unconfirmed recovery; the contaminated windows and
+their common endpoints remain unusable. The control clock
 independently enforces progress. A cached magnetometer sample stays at
 its sampled orientation, not the current gyro angle; expiry is unchanged.
 On asynchronous paired IMUs weight the net acceleration by its integration
@@ -153,18 +160,43 @@ cannot be inferred from publication order or the PX4 primary vote.
 Bind ordinary magnetic devices only. The MAX SLAM flag is set by a distinct
 registration API, not implied by slot 0. No SLAM provider is connected.
 
-Default primary-only mode (1) with all IDs zero keeps the single-field
-diagnostic on slot 0, not a claim that its sensor is an INS. Primary-only
-mode accepts at most one explicit ID. All-instance mode requires at least
-one binding. Duplicate configured IDs fail startup. No fallback for a
-missing binding. Ambiguous simultaneous reports for a bound ID invalidate
-that slot until unique. A calibration change resets only the affected TD4
-and score. The first scan uses slot order. Re-acquisition never assumes on-ground
-state for boot-window realignment. No navigation outputs.
+In primary-only mode (1), KTY only sees PX4's primary publication. All
+zero IDs preserve the single-field diagnostic slot 0 (not an INS claim).
+At most one explicit binding is allowed in this mode. In multi mode (0)
+all zero IDs request automatic assignment: one PX4 external device to
+slot 1 and one internal device to slot 2. Classification uses the native
+bus metadata, not CAL index, publication order or message priority. A
+second matching device makes that role ambiguous. No INS role is guessed.
+Nonzero bindings take precedence as a set: zero slots remain unused and
+a missing device is never silently replaced. Duplicate IDs fail startup.
 
-The heading scan ends on the first eligible tilt update. A missing field
-leaves initial ID -1 and does not block relative tracking. A later magnetic
-source may score and be selected, but cannot directly seed absolute yaw.
+Physical sources require a unique enabled CAL_MAG record. A simulated
+MAGSIM device on a simulation target may have no physical calibration.
+An invalid, disabled or changed mapping is not reusable via cached data.
+The simulated exemption cannot replace a removed CAL in the same run.
+After contention, require a new observation. After a mount, level, ID or
+enable-state change, require notification on verified disarmed ground
+after two native status cycles following observed disarm. If the change
+raced disarm or ground evidence was lost, another grounded notification
+is necessary. Allow the native one-second parameter subscription interval
+and discard the first subsequent publication (possible mixed average).
+Drain all instances together. An orderly estimator-only stop preserves
+configuration and pending rechecks, not observations or ground authority.
+This is a sequencing precaution, not an applied-rotation acknowledgement.
+Merged notifications can conceal a transient mount change; do not commission
+with concurrent or rapidly reversing changes. Verify actual orientation.
+Changes to configured role IDs or SENS_MAG_MODE still require reboot;
+a live mode mismatch invalidates consumption until restored. PX4
+applies field calibration and mounting. Calibration counters and changed
+device identities reset the per-device tracker; check physical orientation
+independently. No parameter notification is proof of the physical mounting.
+
+During vehicle initialization, a bad first candidate may be replaced on
+verified ground only. A replacement cannot inherit the previous stable
+interval. The selected initial field need not be the later aid winner.
+After prior arming or an IMU restart the system must confirm disarmed rest
+until the first successful public attitude publication of that epoch.
+Diagnostics without the vehicle gate still use MAX's one-time scan.
 Withhold heading attitude logs until magnetic seed.
 This is distinct from MAX early ground realignment, which still needs its
 own controller flight state. An IMU epoch reset reopens the scan.
@@ -194,14 +226,26 @@ belong to the caller. No new runtime parameter until the aided path is wired.
 Only the standalone kty_n10 driver publishes kty_gnss_pvt. It provides the
 native integer observations, time of week, flags and a session ID missing
 from sensor_gps. Invalid fixes are marked with zero fix_type and flags.
-Match device ID and session epoch. Timeout, serial error or driver exit
-ends a reporting session (has_pvt=false). Consumers must still enforce
+Match device ID and session epoch. More than 2 s without a checksummed PVT or magnetic frame, a reported serial error or driver exit
+ends a reporting session (has_pvt=false). Repeated iTOW can keep the link alive, not the position. Consumers must still enforce
 freshness and session changes if the end marker is missed.
 
-KTY_PVT_STD_ID binds one N10 device; zero disables hardware input. The
+KTY_PVT_STD_ID binds one N10 device. KTY H743 defaults to -1, resolving
+the configured KTY_N10_CFG UART once at startup. Zero still disables
+hardware input. Positive IDs are explicit, with no automatic substitution.
+A missing or unassigned UART supplies no observations. The
 profile uses standard ground accuracy limits on every target (3500 mm).
 Flight-state sampling on SITL is diagnostic only. No simulator-only
 retention threshold, substitute control authority or landing decision.
+On physical AC62 N10 the receiver follows M10 trust floors (cm):
+XY 150, ordinary Z 150 and precise Z as reported. Do not force the
+primary slot: MAX selection and hysteresis use both trust and residuals.
+Baro trust/long trust remain 300/50. Fresh timestamps do not by
+themselves detect frozen readings when no independent source exists.
+A malformed vertical component retires the KTY Z seed and integration
+without erasing a valid XY fix. KTY raw fix flags describe XY eligibility;
+check vertical fields separately. The public sensor_gps full-fix and
+velocity validity contract has not changed.
 Read valid separately from xyz: the latter is the requested dimension,
 not fix availability. Trust distances are cm, velocities ENU cm/s.
 No height is integrated before the first vertical seed; the original
@@ -419,6 +463,12 @@ report by PX4. The native MAVLink position messages cannot transmit these
 individual validity flags; zero on the wire is not proof of zero motion.
 
 ### Product heading continuity (all KTY targets)
+
+Qualified IMU/PVT motion corrections restore MAX yaw health using their
+existing weight (MS_AttitudeHeading +1afe..1b40); magnetic re-selection
+alone does not reset health. This does not update last magnetic aid time,
+bypass age checks or replace missing magnetic observations.
+
 A fresh, selected, seeded, positive-health magnetic source is required for
 initial acquisition. The public heading flag reports current aid, not just
 a propagated quaternion. No historical tuple or repeated timestamp renews
@@ -430,18 +480,20 @@ not an invented arming condition. Startup, resets and invalid attitude never
 synthesize an estimate. Magnetic tracker cache is distinct from current aid.
 
 ### N10 and magnetic roles (bench commissioning, not flight clearance)
-In single-source mode the UART magnetic publisher is intentionally inactive:
-PX4 voting must never promote an uncommissioned external device. The N10
+The UART publishes sensor_mag in both modes. Check priority and calibration
+before use: an enabled external device can win single-source voting. The N10
 status command prints the UART-specific magnetic ID, not the GPS ID. The AC62
 01/50 wire conversion is the MAX convention (negative axes, .003 G/count);
 verify polarity, axes and strength against a known field before use. The
-timestamp is receiver read time, not an on-wire acquisition time. A frozen
-vector over 1 s stops refreshing, and a buffered short frame uncovered late
-inside a broken PVT packet is not used. No magnetic frame renews the PVT lease.
+timestamp is receiver read time, not an on-wire acquisition time. Equal vectors
+continue to publish, at most once per read. Single-source voting checks health;
+multi-mode publication does not require a healthy voter result. A buffered
+short frame uncovered late inside a broken PVT packet is not used. Magnetic
+frames do not extend the 250 ms positioning freshness window.
 
 On an isolated disarmed bench, use SENS_MAG_MODE=0 and bind KTY_MAG0_ID
 to the calibrated onboard device and KTY_MAG1_ID to the N10 magnetic device.
-Leave an unused role at zero. Multi mode needs explicit nonduplicate IDs.
+Leave unused roles at zero. With all IDs zero, see automatic mapping above.
 Reboot between commissioning stages. PX4 sensor_mag and CAL_MAG handle
 calibration and body mounting; confirm the external ROT physically, do not
 apply another board rotation. Native calibration can disable internal mags
@@ -465,3 +517,20 @@ fault always takes precedence. Filter the array by ID before differencing.
 QGC plain STATUSTEXT supplements Commander events: sustained aid loss,
 actual failsafe exit from pilot position to altitude or descend, stable
 recovery. These messages do not change control or navigation validity.
+
+While a new report waits for gyro history, the tracker takes one ordinary
+hold step on the last accepted inertial vector if that sample is still
+fresh. The pending vector is not fused and cannot renew the accepted
+stamp. Once history covers the new sample, its own rotation is applied.
+This does not compensate for unknown sensor-to-UART delay.
+
+For slot 1, score_ticks counts scoring calls, wait_ticks the subset with
+a fresh prior observation and a pending history lookup, wait_expansions
+positive expansions in that subset, and wait_losses transitions from slot
+1 to no source in that subset. These counts reset on report, not on a
+source switch. A lost report loses its window. peak_* fields freeze at
+the strongest retained positive expansion: accepted, pending (0 if none)
+and latest gyro-history stamps, before/after angular envelopes, score and
+source IDs. A pending lookup can also indicate a hole, not just a late
+history write. Group by peak_sample, not by the later publication timestamp.
+No snapshot implies causal attribution or a new navigation validity rule.

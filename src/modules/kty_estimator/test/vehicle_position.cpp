@@ -15,6 +15,19 @@ int main()
 	state.heading_good_for_control = true;
 	state.vxy_reset_counter = 3;
 	using Output = kty::NavigationOutput;
+	// ENU centimetres: recover with a delayed moving fix, then keep
+	// integrating in the same translated map, not snapping to each fix.
+	matrix::Vector3d position{20., -30., 55.};
+	matrix::Vector2<double> offset{};
+	assert(!Output::translate(position, offset, {NAN, 400.}, {}, .1, true));
+	assert(!Output::translate(position, offset, {-300., 400.}, {}, NAN, true));
+	assert(offset.norm() == 0. && position(0) == 20.);
+	assert(Output::translate(position, offset, {-300., 400.}, {50., -20.}, .1, true));
+	assert(position(0) == -295. && position(1) == 398. && position(2) == 55.);
+	position = {21., -29., 56.};
+	assert(Output::translate(position, offset, {0., 0.}, {}, .1, false));
+	assert(position(0) == -294. && position(1) == 399. && position(2) == 56.);
+
 	auto current = state;
 	assert(Output::prepareVehiclePosition(current, global));
 
@@ -32,7 +45,12 @@ int main()
 		case 6: current.vz = 328.f; break;
 		}
 
-		assert(!Output::prepareVehiclePosition(current, global));
+		assert(Output::prepareVehiclePosition(current, global) == (fault != 4));
+		if (fault == 0 || fault == 2 || fault == 5) {
+			assert(!current.v_xy_valid && current.v_z_valid && std::isnan(current.evh));
+		} else if (fault == 1 || fault == 3 || fault == 6) {
+			assert(current.v_xy_valid && !current.v_z_valid && std::isnan(current.evv));
+		}
 		assert(std::isfinite(current.heading));
 		assert(!current.v_xy_valid || !current.v_z_valid || !current.heading_good_for_control);
 		const float speeds[]{current.vx, current.vy, current.vz};
@@ -47,6 +65,14 @@ int main()
 		assert(Output::prepareVehiclePosition(current, global));
 		assert(current.vxy_reset_counter == 3 && fabsf(current.vx - 1.f) < 1.e-6f);
 	}
+
+	current = state;
+	current.vx = 327.67f;
+	current.vy = -327.68f;
+	assert(Output::prepareVehiclePosition(current, global));
+	assert(current.v_xy_valid && current.vx == 327.67f && current.vy == -327.68f);
+	assert(static_cast<int16_t>(current.vx * 100.f) == 32767);
+	assert(static_cast<int16_t>(current.vy * 100.f) == -32768);
 
 	global.lat_lon_valid = false;
 	assert(!Output::prepareVehiclePosition(current, global));

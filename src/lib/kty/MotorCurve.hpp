@@ -1,11 +1,74 @@
 #pragma once
 
+#if defined(CONFIG_MODULES_KTY_CONTROL)
+#include <px4_platform_common/atomic.h>
+#include <control_allocation/control_allocation/ControlAllocationPseudoInverse.hpp>
+#endif
+
 namespace kty
 {
-// A non-negative reference nonlinearity requires f >= 1 - m.
-// In particular, a legacy linear inverse must use the full interval.
-constexpr bool validMotorCurve(float factor, float full)
+// Check the configured rotor group, never infer its size from the finite values.
+template<typename Motors>
+inline bool validMotorGroup(const Motors &motors, int count)
 {
-	return full >= .6f && full <= 1.f && factor >= 0.f && factor <= 1.f && factor + full >= 1.f;
+	if (count <= 0 || count > Motors::NUM_CONTROLS || !motors.timestamp || motors.timestamp_sample > motors.timestamp) {
+		return false;
+	}
+
+	for (int i = 0; i < count; ++i) {
+		const float minimum = (motors.reversible_flags & (1u << i)) ? -1.f : 0.f;
+
+		if (!(motors.control[i] >= minimum && motors.control[i] <= 1.f)) { return false; }
+	}
+
+	return true;
 }
+
+#if defined(CONFIG_MODULES_KTY_CONTROL)
+inline bool oneStopped(unsigned mask, int count)
+{
+	return count > 1 && count <= 16 && mask && !(mask & (mask - 1u)) && mask < (1u << count);
+}
+
+// A stop cannot authorize the first flight allocation. The anchor
+// must be a complete command from the current authorization interval.
+template<typename Proof>
+inline bool anchoredStop(const Proof &proof, uint64_t edge)
+{
+	return oneStopped(proof.stop_mask, proof.motor_count) && proof.full_sample > edge
+	       && proof.full_sample < proof.timestamp_sample;
+}
+
+// Single controller writer, output providers read only. Do not let an
+// uncommitted CA_ROTOR_COUNT change authorize a partial first frame.
+inline px4::atomic<int> &confirmedMotorCount()
+{
+	static px4::atomic<int> count{0};
+	return count;
+}
+
+// Commander checks the exact recorded identity, not just the column count.
+// A same-layout calculation or another full-matrix reader is not a change.
+inline bool activeMotorLayout(int count, uint64_t instance, uint64_t revision)
+{
+	return KtyAllocationSnapshot::matchesLayout(count, instance, revision);
+}
+
+template<typename Motors>
+inline bool stationarySetpoint(const Motors &motors, int count)
+{
+	for (int i = 0; i < count; ++i) {
+		if (!(fabsf(motors.control[i]) <= 0.f)) { return false; }
+	}
+
+	return true;
+}
+
+template<typename Motors>
+inline bool validMotorGroup(const Motors &motors)
+{
+	const int count = confirmedMotorCount().load();
+	return validMotorGroup(motors, count) && KtyAllocationSnapshot::latestColumns() == count;
+}
+#endif
 }

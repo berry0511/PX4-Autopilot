@@ -1,5 +1,6 @@
-"""Gazebo Harmonic X500 measurements <-> PX4 HIL over a single USB CDC link."""
+"""Gazebo Harmonic measurements <-> PX4 HIL over a serial link."""
 import math
+import os
 from collections import deque
 from threading import Condition
 import random
@@ -19,9 +20,19 @@ import kty_mav as mav
 
 HIL = mav.MAV_MODE_FLAG_HIL_ENABLED
 ARMED = mav.MAV_MODE_FLAG_SAFETY_ARMED
-SOURCE = 242  # also the PX4 MAVLink GPS device address
-EXPECTED = {"SYS_HITL": 1, "SYS_AUTOSTART": 1001, "IMU_INTEG_RATE": 250,
-            "IMU_GYRO_RATEMAX": 250, "HIL_ACT_REV": 0,
+SOURCE = int(os.environ.get("KTY_HITL_SYSID", "242"))
+COMPONENT = int(os.environ.get("KTY_HITL_COMPID", mav.MAV_COMP_ID_PERIPHERAL))
+BAUD = int(os.environ.get("KTY_HITL_BAUD", "921600"))
+if not (1 <= SOURCE <= 255 and 1 <= COMPONENT <= 255 and BAUD > 0):
+    raise ValueError("invalid MAVLink source identity or serial rate")
+# Profiles use the same four 1000 rad/s motors and native base_link sensors.
+# The optional LW20 is payload, not another estimator input.
+AIRFRAMES = {"gz_x500": 1001, "gz_x500_lidar_down": 1003}
+MODEL = os.environ.get("PX4_SIM_MODEL") or "gz_x500"
+if MODEL not in AIRFRAMES:
+    raise ValueError("No HITL adapter for " + MODEL)
+EXPECTED = {"SYS_HITL": 1, "SYS_AUTOSTART": AIRFRAMES[MODEL], "IMU_INTEG_RATE": 250,
+            "IMU_GYRO_RATEMAX": 250, "HIL_ACT_REV": 0, "CA_ROTOR_COUNT": 4,
             **{f"HIL_ACT_FUNC{i}": 100+i for i in range(1, 5)}}
 
 
@@ -67,6 +78,17 @@ class Sensors:
         self.fresh = {}
         self.mag = self.baro = None
         self.sent = 0
+        self.missing = set()
+
+    def check_streams(self, now):
+        for key, age in (("imu", .1), ("baro", .5), ("mag", .5), ("gps", 1.)):
+            if key not in self.fresh or now > self.fresh[key] + age:
+                if key not in self.missing:
+                    print("WARNING missing Gazebo measurement:", key)
+                    self.missing.add(key)
+            elif key in self.missing:
+                self.missing.remove(key)
+                print("Gazebo measurement restored:", key)
 
     def accept(self, kind, msg, now):
         stamp = timestamp(msg)
@@ -76,7 +98,7 @@ class Sensors:
         if kind == "mag":
             b = msg.field_tesla
             # Same Harmonic handedness and units as GZBridge::magnetometerCallback.
-            self.mag = (-b.y, -b.x, b.z)
+            self.mag = (b.x, -b.y, -b.z)
             if not all(map(math.isfinite, self.mag)):
                 raise ValueError("invalid magnetic measurement")
         elif kind == "baro":
@@ -90,6 +112,11 @@ class Sensors:
             values = (a.x, -a.y, -a.z, w.x, -w.y, -w.z)  # FLU -> FRD
             if not all(map(math.isfinite, values)):
                 raise ValueError("invalid IMU")
+            # Do not attach cached, expired measurements to a resumed IMU.
+            if self.mag is not None and now > self.fresh["mag"] + .5:
+                self.mag = None
+            if self.baro is not None and now > self.fresh["baro"] + .5:
+                self.baro = None
             flags = 0x3f | (0x1c0 if self.mag else 0) | (0x1a00 if self.baro else 0)
             self.tx.hil_sensor_send(stamp, *values, *(self.mag or (0., 0., 0.)),
                                     self.baro or 0., 0., 0., 15., flags)
@@ -117,7 +144,7 @@ class Sensors:
 class Link:
     def __init__(self, port, publish):
         self.port, self.publish = port, publish
-        self.codec = mav.MAVLink(port, srcSystem=SOURCE, srcComponent=mav.MAV_COMP_ID_PERIPHERAL)
+        self.codec = mav.MAVLink(port, srcSystem=SOURCE, srcComponent=COMPONENT)
         self.codec.robust_parsing = True
         self.system = None
         self.pending = dict(EXPECTED)
@@ -127,11 +154,13 @@ class Link:
         self.requested = 0
         self.last_kty = self.armed_since = self.diag_stamp = 0
         self.diag = None
+        self.diag_missing = False
+        self.diag_source = None
         self.ever_armed = False
 
     @property
     def confirmed(self):
-        return self.system and not self.pending and self.last_kty
+        return bool(self.system and not self.pending)
 
     def zero(self):
         self.publish([0.] * 4)
@@ -141,7 +170,7 @@ class Link:
         if msg.get_srcComponent() != mav.MAV_COMP_ID_AUTOPILOT1:
             return
         source = msg.get_srcSystem()
-        if self.system and self.system != source:
+        if (self.system and self.system != source) or (self.diag_source is not None and self.diag_source != source):
             raise RuntimeError("multiple autopilots on link")
         kind = msg.get_type()
         if kind == "HEARTBEAT":
@@ -156,17 +185,23 @@ class Link:
                 self.zero()
             elif not self.armed_since:
                 self.armed_since = now
-        elif self.system and kind == "DEBUG_FLOAT_ARRAY" and msg.name == "KTY_HITL" and msg.array_id == 743:
-            if msg.time_usec <= self.diag_stamp:
-                return
+        elif kind == "DEBUG_FLOAT_ARRAY" and msg.name == "KTY_HITL" and msg.array_id == 743:
+            # Configuration errors are explicit even before the first heartbeat
+            # or with a missing timestamp. This cannot confirm a handshake.
             if msg.data[22] != 2.:
                 raise RuntimeError("Update KTY HITL firmware: virtual motor range v2 required")
             if msg.data[21] != 1.:
                 raise RuntimeError("KTY HITL configuration invalid")
+            self.diag_source = source
+            if msg.time_usec <= self.diag_stamp:
+                return
             self.last_kty, self.diag_stamp, self.diag = now, msg.time_usec, msg.data
         elif self.system and kind == "PARAM_VALUE" and msg.param_id in EXPECTED:
-            if integer(msg) != EXPECTED[msg.param_id]:
-                raise RuntimeError("not X500 HITL: " + msg.param_id)
+            value = integer(msg)
+            if msg.param_id == "HIL_ACT_REV":
+                value &= 0xF  # Only the four motor slots are consumed by speeds().
+            if value != EXPECTED[msg.param_id]:
+                raise RuntimeError("HITL profile mismatch for " + MODEL + ": " + msg.param_id)
             self.pending.pop(msg.param_id, None)
         elif kind == "HIL_ACTUATOR_CONTROLS":
             self.ever_armed |= bool(msg.mode & ARMED)
@@ -180,29 +215,43 @@ class Link:
             self.last_motor = now
             self.motor_count += 1
             output = speeds(msg)
-            self.active = any(output)
+            # A zero command is still a frame in an armed stream.
+            self.active = bool(msg.mode & ARMED)
             self.publish(output)
 
     def tick(self, now):
         if self.system and now - self.last_heartbeat > 3:
             raise RuntimeError("PX4 heartbeat lost")
-        if self.last_kty and now - self.last_kty > 4:
-            raise RuntimeError("KTY controller diagnostic lost")
         if self.armed_since and now - self.armed_since > 1 and self.last_motor < self.armed_since:
             raise RuntimeError("no HIL actuator frame after arming")
-        if (self.active or (self.armed_since and self.last_motor >= self.armed_since)) and now - self.last_motor > .1:
+        if (self.active or (self.armed_since and self.last_motor >= self.armed_since)) and now > self.last_motor + .1:
             self.zero()
             raise RuntimeError("HIL output stream lost")
         if self.system and self.pending and now >= self.requested:
             self.codec.param_request_read_send(self.system, 1, next(iter(self.pending)).encode(), -1)
             self.requested = now + .1
+        # A fresh packet waiting in the port must not erase the preceding gap.
+        if self.last_kty:
+            self.check_diagnostic(now)
         if self.port.in_waiting:
             for msg in self.codec.parse_buffer(self.port.read(self.port.in_waiting)) or ():
                 self.receive(msg, now)
+        self.check_diagnostic(now)
+
+    def check_diagnostic(self, now):
+        if self.confirmed:
+            missing = not self.last_kty or now > self.last_kty + 4
+            if missing != self.diag_missing:
+                self.diag_missing = missing
+                if missing:
+                    self.diag = None
+                    print("WARNING KTY_HITL diagnostic unavailable; controller status unknown")
+                else:
+                    print("KTY_HITL diagnostic restored")
 
 
 class SensorInbox:
-    """Bounded callback queue. No handshake history and no stale replay to USB."""
+    """Bounded callback queue. No handshake history and no stale replay to serial."""
     def __init__(self):
         self.cv = Condition()
         self.items = deque()
@@ -285,6 +334,8 @@ class SensorInbox:
 
 
 def run(port, world, model):
+    if model != MODEL[3:] + "_0":
+        raise ValueError("Spawned model does not match the HITL adapter")
     node = gz.Node()
     pub = node.advertise(f"/{model}/command/motor_speed", Actuators)
     link = Link(port, lambda values: pub.publish(Actuators(velocity=values)))
@@ -311,23 +362,21 @@ def run(port, world, model):
             link.tick(now)
             if not link.confirmed:
                 if now - begin > 18:
-                    raise RuntimeError(f"missing disarmed KTY_HITL status or parameters: {list(link.pending)}")
+                    raise RuntimeError(f"missing disarmed PX4 HIL heartbeat or parameters: {list(link.pending)}")
             elif not ready:
                 ready = now
-                print("HITL 1001 confirmed. KTY running; waiting for X500 measurements, not flight readiness.")
+                print(f"HITL {AIRFRAMES[MODEL]} confirmed. Waiting for {MODEL} measurements; controller readiness not established.")
                 inbox.enable()
             inbox.pump(link, sensors)
             now = time.monotonic()
             if ready and (link.ever_armed or now - ready > 8):
-                for key, age in (("imu", .1), ("baro", .5), ("mag", .5), ("gps", 1.)):
-                    if now - sensors.fresh.get(key, 0.) > age:
-                        raise RuntimeError("missing Gazebo measurement: " + key)
+                sensors.check_streams(now)
             if now - report > 2:
                 print(f"IMU {sensors.sent/(now-report):.1f} Hz, HIL outputs {link.motor_count/(now-report):.1f} Hz",
                       f"queue_peak={inbox.peak} resyncs={inbox.resyncs} dropped={inbox.dropped}",
                       "waiting:" + ",".join(link.pending))
                 inbox.peak = 0
-                if link.diag:
+                if link.confirmed and link.diag:
                     d = link.diag
                     state = (f"px4_enabled={d[23]:g} publishing={d[24]:g} clears={d[20]:g}" if d[37] == 1.
                              else f"legacy_ready={d[23]:g} legacy_session={d[24]:g} revocations={d[20]:g}")
@@ -344,5 +393,5 @@ def run(port, world, model):
 
 if __name__ == "__main__":
     signal.signal(signal.SIGTERM, lambda *_: sys.exit(0))
-    with serial.Serial(sys.argv[1], 921600, timeout=0, write_timeout=.05, exclusive=True) as usb:
-        run(usb, sys.argv[2], sys.argv[3])
+    with serial.Serial(sys.argv[1], BAUD, timeout=0, write_timeout=.05, exclusive=True) as port:
+        run(port, sys.argv[2], sys.argv[3])

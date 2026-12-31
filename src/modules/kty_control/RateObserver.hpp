@@ -58,6 +58,9 @@ public:
 		return true;
 	}
 
+	// Only the actuator basis changed; keep the rate, disturbance and filters.
+	void setEffectiveness(double gain) { _gain = gain; }
+
 	bool correct(double measured, bool airborne, Estimate &out)
 	{
 		out = {};
@@ -107,6 +110,9 @@ public:
 	}
 
 	// MAX model-domain allocation result, not a motor command or a PWM value.
+	// Common dt/T set by QuadRateLoop before phase two. Preserve observer state.
+	void setPredictionAlpha(double alpha) { _alpha = alpha; }
+
 	bool feedback(double realized, double gain_scale, bool valid_input = true)
 	{
 		if (!_pending || !std::isfinite(realized) || !(gain_scale > 0.) || !std::isfinite(gain_scale)) {

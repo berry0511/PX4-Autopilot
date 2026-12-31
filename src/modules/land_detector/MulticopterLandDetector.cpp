@@ -89,8 +89,14 @@ void MulticopterLandDetector::_update_topics()
 	vehicle_thrust_setpoint_s vehicle_thrust_setpoint;
 
 	if (_vehicle_thrust_setpoint_sub.update(&vehicle_thrust_setpoint)) {
+#if defined(CONFIG_MODULES_KTY_CONTROL)
+		_thrust_sample = vehicle_thrust_setpoint.timestamp_sample;
+		_vehicle_thrust_setpoint_throttle = -vehicle_thrust_setpoint.xyz[2];
+		_vehicle_thrust_setpoint_last_update = vehicle_thrust_setpoint.timestamp;
+#else
 		_vehicle_thrust_setpoint_throttle = PX4_ISFINITE(vehicle_thrust_setpoint.xyz[2]) ? -vehicle_thrust_setpoint.xyz[2] : 0.f;
 		_vehicle_thrust_setpoint_last_update = hrt_absolute_time();
+#endif
 	}
 
 	vehicle_control_mode_s vehicle_control_mode;
@@ -166,6 +172,11 @@ bool MulticopterLandDetector::_get_ground_contact_state()
 	const hrt_abstime time_now_us = hrt_absolute_time();
 
 	const bool lpos_available = ((time_now_us - _vehicle_local_position.timestamp) < 1_s);
+#if defined(CONFIG_MODULES_KTY_CONTROL)
+	const bool current_position = _vehicle_local_position.timestamp_sample > _armed_time
+				      && _vehicle_local_position.timestamp_sample <= _vehicle_local_position.timestamp
+				      && time_now_us - _vehicle_local_position.timestamp_sample < 1_s;
+#endif
 
 	if (lpos_available) {
 		// Check if we are moving vertically.
@@ -182,7 +193,11 @@ bool MulticopterLandDetector::_get_ground_contact_state()
 		if (_vehicle_local_position.v_z_valid && (fabsf(_vehicle_local_position.vz) < vertical_velocity_threshold)) {
 			_vertical_movement = false;
 
-		} else if (_vehicle_local_position.z_valid && (fabsf(_vehicle_local_position.z_deriv) < vertical_velocity_threshold)) {
+		} else if (
+#if defined(CONFIG_MODULES_KTY_CONTROL)
+			!_vehicle_local_position.v_z_valid &&
+#endif
+			_vehicle_local_position.z_valid && (fabsf(_vehicle_local_position.z_deriv) < vertical_velocity_threshold)) {
 			// The Z derivative is often less accurate than VZ but is less affected by biased velocity measurements.
 			_vertical_movement = false;
 
@@ -229,8 +244,45 @@ bool MulticopterLandDetector::_get_ground_contact_state()
 	// so stale data would cause false landed-state detection. This intentionally disables
 	// thrust-based landing detection for that mode — the companion should handle its own
 	// landing logic.
+#if defined(CONFIG_MODULES_KTY_CONTROL)
+	// Standby zeros may maintain ground state, never establish new contact.
+	if (_armed && !_landed_hysteresis.get_state()) {
+		_vehicle_thrust_setpoint_valid = current_position && kty::liveThrust(time_now_us, _armed_time, _thrust_sample,
+						_vehicle_thrust_setpoint_last_update, -_vehicle_thrust_setpoint_throttle);
+	}
+#endif
 	_has_low_throttle = _vehicle_thrust_setpoint_valid && (_vehicle_thrust_setpoint_throttle <= sys_low_throttle);
 	bool ground_contact = _has_low_throttle;
+
+#if defined(CONFIG_MODULES_KTY_CONTROL)
+	kty_hold_transition_s provenance{};
+	actuator_motors_s motors{};
+	_kty_flight_sub.copy(&_flight);
+	_kty_motors_sub.copy(&motors);
+	_hold_sub.copy(&provenance);
+	const bool calm = _accel_sample && _accel_sample <= time_now_us && time_now_us - _accel_sample < 50_ms
+			  && _rate_sample && _rate_sample <= time_now_us && time_now_us - _rate_sample < 50_ms
+			  && _flag_control_climb_rate_enabled && !_freefall_hysteresis.get_state()
+			  && _angular_velocity.norm() < .15f && fabsf(_acceleration.norm() - CONSTANTS_ONE_G) < 1.f;
+	// A previous flight in this arm keeps its original Commander time limit.
+	// Only a native landing predating the new ramp can retire that flight.
+	if (!_armed) {
+		_previous_land = 0;
+
+	} else if (_landed_hysteresis.get_state() && _vehicle_status.nav_state != vehicle_status_s::NAVIGATION_STATE_AUTO_TAKEOFF) {
+		_previous_land = time_now_us;
+	}
+
+	const bool aborted = _ground_abort.update(hrt_absolute_time(), _armed && _armed_time == _vehicle_status.armed_time,
+			     _landed_hysteresis.get_state(), calm, _vehicle_status, _vehicle_local_position, _flight,
+			     motors, provenance, _previous_land);
+
+	if (_pending_abort && !_landed_hysteresis.get_state() && !aborted) {
+		ground_contact = false;
+	}
+
+	_pending_abort = aborted && !_landed_hysteresis.get_state();
+#endif
 
 	// if we have a valid velocity setpoint and the vehicle is demanded to go down but no vertical movement present,
 	// we then can assume that the vehicle hit ground
@@ -238,18 +290,75 @@ bool MulticopterLandDetector::_get_ground_contact_state()
 		trajectory_setpoint_s trajectory_setpoint;
 
 		if (_trajectory_setpoint_sub.update(&trajectory_setpoint)) {
+#if defined(CONFIG_MODULES_KTY_CONTROL)
+			_intent_time = trajectory_setpoint.timestamp;
+			_neutral_hold = fabsf(trajectory_setpoint.velocity[2]) <= 0.f;
+#endif
 			// Setpoints can be NAN
 			_in_descend = PX4_ISFINITE(trajectory_setpoint.velocity[2])
 				      && (trajectory_setpoint.velocity[2] >= 1.1f * _param_lndmc_z_vel_max.get());
 		}
 
-		// ground contact requires commanded descent until landed
+#if defined(CONFIG_MODULES_KTY_CONTROL)
+		// KTY republishes valid vertical intent at least every 20 ms.
+		_in_descend &= _intent_time > _armed_time && _intent_time >= _vehicle_status.nav_state_timestamp
+			       && _intent_time <= time_now_us && time_now_us - _intent_time < 100_ms;
+		uint64_t target = 0;
+
+		if (_hold_contact.arm && _vehicle_status.nav_state == vehicle_status_s::NAVIGATION_STATE_AUTO_LOITER) {
+			position_setpoint_triplet_s triplet{};
+
+			if (_hold_target_sub.copy(&triplet) && triplet.current.valid
+			    && triplet.current.type == position_setpoint_s::SETPOINT_TYPE_LOITER
+			    && triplet.current.timestamp <= triplet.timestamp && triplet.timestamp <= time_now_us
+			    && _vehicle_local_position.z_global && PX4_ISFINITE(_vehicle_local_position.ref_alt)
+			    && PX4_ISFINITE(triplet.current.alt)
+			    && triplet.current.alt <= _vehicle_local_position.ref_alt - _vehicle_local_position.z + .02f) {
+				target = triplet.current.timestamp;
+			}
+		}
+
+		const bool crossing = _hold_contact.crossing(_vehicle_status);
+		const bool maintaining = _hold_contact.hold && _hold_contact.hold == _vehicle_status.nav_state_timestamp
+					 && _landed_hysteresis.get_state();
+		const bool captured = (crossing || maintaining) && _flight.landing_idle
+				      && _landed_hysteresis.get_state() && _maybe_landed_hysteresis.get_state()
+				      && _ground_contact_hysteresis.get_state() && _vehicle_thrust_setpoint_throttle <= 0.f;
+		const bool recheck = _hold_contact.update(time_now_us, _vehicle_status, _vehicle_local_position, _flight,
+				     provenance, _armed && _armed_time == _vehicle_status.armed_time && calm && ground_contact
+				     && !_vertical_movement && !_horizontal_movement && current_position
+				     && kty::liveThrust(time_now_us, _armed_time, _thrust_sample, _vehicle_thrust_setpoint_last_update,
+						-_vehicle_thrust_setpoint_throttle),
+				     _ground_contact_hysteresis.get_state() && _maybe_landed_hysteresis.get_state(),
+				     _in_descend, _neutral_hold && _intent_time > _vehicle_status.nav_state_timestamp
+				     && _intent_time <= time_now_us && time_now_us - _intent_time < 100_ms, _thrust_sample, target, maintaining, captured);
+
+		// On KTY, keep checking through the provisional stage. A withdrawn
+		// descent cannot finish a landing just because maybe_landed was set.
+		if (crossing && !captured) {
+			// LAND may have just completed in the final old-mode cycle.
+			// Restart contact even if that cycle reported landed=true.
+			ground_contact = false;
+
+		} else if (maintaining || captured) {
+			// Do not apply the relaxed landed velocity threshold to a bounce.
+			ground_contact &= recheck;
+
+		} else if (!_landed_hysteresis.get_state()) {
+			ground_contact &= _in_descend || aborted || recheck;
+		}
+#else
 		if (!_maybe_landed_hysteresis.get_state() && !_landed_hysteresis.get_state()) {
 			ground_contact &= _in_descend;
 		}
+#endif
 
 	} else {
 		_in_descend = false;
+#if defined(CONFIG_MODULES_KTY_CONTROL)
+		if (_hold_contact.hold) { ground_contact = false; }
+		_hold_contact = {};
+#endif
 	}
 
 	// if there is no distance to ground estimate available then don't enforce using it.
@@ -279,11 +388,27 @@ bool MulticopterLandDetector::_get_maybe_landed_state()
 		minimum_thrust_threshold = (_params.minManThrottle + 0.01f);
 	}
 
+#if defined(CONFIG_MODULES_KTY_CONTROL)
+	// The raw PX4 timer can run even on disarmed zeros. Require continuous
+	// live evidence in this arm and break the timer on a detector outage.
+	const bool live = kty::liveThrust(now, _armed_time, _thrust_sample, _vehicle_thrust_setpoint_last_update,
+					  -_vehicle_thrust_setpoint_throttle);
+
+	if (_checked_arm != _armed_time || now - _last_check >= 100_ms || !live) {
+		_minimum_thrust_8s_hysteresis.set_state_and_update(false, now);
+	}
+
+	_checked_arm = _armed_time;
+	_last_check = now;
+#else
 	_vehicle_thrust_setpoint_valid = (hrt_elapsed_time(&_vehicle_thrust_setpoint_last_update) < 1_s);
+#endif
 
 	const bool minimum_thrust_now = _vehicle_thrust_setpoint_valid
 					&& (_vehicle_thrust_setpoint_throttle <= minimum_thrust_threshold);
+#if !defined(CONFIG_MODULES_KTY_CONTROL)
 	_minimum_thrust_8s_hysteresis.set_state_and_update(minimum_thrust_now, now);
+#endif
 
 	// Next look if vehicle is not rotating (do not consider yaw)
 	float max_rotation_threshold = math::radians(_param_lndmc_rot_max.get());
@@ -300,6 +425,15 @@ bool MulticopterLandDetector::_get_maybe_landed_state()
 	const bool local_position_updated = (now - _vehicle_local_position.timestamp) < 1_s;
 	const bool vertical_velocity_valid = _vehicle_local_position.v_z_valid;
 	const bool vertical_estimate = local_position_updated && vertical_velocity_valid;
+
+#if defined(CONFIG_MODULES_KTY_CONTROL)
+	// Never bank low thrust from a period of valid VZ for a future outage.
+	const bool consistent = local_position_updated && _vehicle_local_position.timestamp_sample > _armed_time
+				&& _vehicle_local_position.timestamp_sample <= _vehicle_local_position.timestamp
+				&& now - _vehicle_local_position.timestamp_sample < 1_s
+				&& kty::descentConsistent(_vehicle_local_position, _param_lndmc_z_vel_max.get(), _horizontal_movement);
+	_minimum_thrust_8s_hysteresis.set_state_and_update(live && minimum_thrust_now && consistent, now);
+#endif
 
 	return !_armed ||
 	       (minimum_thrust_now && !_freefall_hysteresis.get_state() && !_rotational_movement

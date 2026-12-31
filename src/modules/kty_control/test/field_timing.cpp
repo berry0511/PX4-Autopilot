@@ -9,7 +9,8 @@ using Grid = kty::ImuGrid;
 using Modes = kty::PilotModes;
 using Loop = kty::QuadRateLoop;
 using Time = kty::Timing;
-static_assert(Time::observer_hz == 800 && Time::control_hz == 400, "board clock");
+constexpr bool synchronous = Time::control_divisor == 1;
+static_assert(synchronous ? Time::observer_hz == 250 : Time::observer_hz == 800, "supported clocks");
 #ifndef KTY_PX4_ALLOCATION
 #error Use native allocation for the controller test
 #endif
@@ -29,13 +30,13 @@ static void climb(Modes::Mode mode, unsigned delay, unsigned cost)
 	constexpr uint64_t origin = 100000000000ULL;
 	uint64_t prev = origin;
 
-	for (unsigned i = 1; i <= 2002; ++i) {
-		const uint64_t g = origin + i * 1499ULL;
-		const uint64_t a = origin + (g - origin + 621) / 1243 * 1243;
+	for (unsigned i = 1; i <= (synchronous ? 751 : 2002); ++i) {
+		const uint64_t g = origin + i * (synchronous ? Grid::period : 1499ULL);
+		const uint64_t a = synchronous ? g : origin + (g - origin + 621) / 1243 * 1243;
 		const uint64_t now = std::max(a, g) + delay;
 		vehicle_imu_s imu{};
 		imu.timestamp_sample = g;
-		imu.delta_angle_dt = 1499;
+		imu.delta_angle_dt = synchronous ? Grid::period : 1499;
 		imu.delta_velocity_dt = a - prev;
 		prev = a;
 		const unsigned result = grid.push(imu, a, pose, now, [&](const Grid::Bin &bin) {
@@ -48,7 +49,7 @@ static void climb(Modes::Mode mode, unsigned delay, unsigned cost)
 			s.applied.sample = sent;
 			s.applied.missing = sent && s.time_us - sent > 2 * Grid::period;
 			s.late_bin = bin.superseded || bin.history_only || Grid::observerOnly(bin.end, now);
-		s.observer_only = s.late_bin;
+			s.observer_only = s.late_bin;
 			const auto saved = out.allocation_time;
 			const bool ok = modes.step(mode, {0., 0., 0., 1.}, bin.pose.nav, s, 0., out);
 			if (s.observer_only) {
@@ -67,7 +68,7 @@ static void climb(Modes::Mode mode, unsigned delay, unsigned cost)
 		sent = out.allocation_time;
 		++published;
 	}
-	assert(applied > 30. && applied <= 60.1 && (delay < 650 || skipped > 0));
+	assert(applied > 30. && applied <= 60.1 && (synchronous ? skipped == 0 : delay < 650 || skipped > 0));
 	printf("PASS mode=%u delay=%u cost=%u us three seconds: sent=%u history=%u ramp=%.3f%%\n",
 	       unsigned(mode), delay, cost, published, skipped, applied);
 }
@@ -86,12 +87,13 @@ static void center(Modes::Mode mode, double climb)
 		s.time_us += Grid::period;
 		s.applied.sample = s.time_us - Grid::period;
 		s.late_bin = Grid::observerOnly(s.time_us, s.time_us + age);
-		s.observer_only = s.late_bin;
+			s.observer_only = s.late_bin;
 		assert(modes.step(mode, {0., 0., 0., stick}, nav, s, 0., trace));
 	};
 
 	for (unsigned i = 0; i < 400; ++i) {
 		nav.ad = i >= 20 ? -1. : 0.;
+		s.up_acceleration = -100. * nav.ad;
 		s.applied.collective = i >= 20 ? 40. : 0.;
 		step(1., 100);
 	}
@@ -99,9 +101,9 @@ static void center(Modes::Mode mode, double climb)
 	for (unsigned i = 0; i < 6; ++i) { step(climb, 100); }
 	assert(trace.height.mode == kty::HeightControl::Command::Velocity);
 	const auto sent = trace.allocation_time;
-	step(climb, 100);
-	step(0., 2301);
-	step(0., 2500);
+	if (!synchronous) { step(climb, 100); }
+	step(0., Grid::max_age - Grid::commit_budget + 1);
+	step(0., Grid::max_age);
 	assert(trace.allocation_time == sent);
 	step(0., 100);
 	assert(trace.allocation_time == s.time_us);

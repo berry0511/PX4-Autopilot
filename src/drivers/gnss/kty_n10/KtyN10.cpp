@@ -1,3 +1,4 @@
+#include <lib/kty/N10DeviceTypes.hpp>
 #include "KtyN10.hpp"
 #include <drivers/drv_hrt.h>
 #include <drivers/drv_sensor.h>
@@ -27,7 +28,7 @@ public:
 		PRINT_MODULE_USAGE_NAME("kty_n10", "driver");
 		PRINT_MODULE_USAGE_COMMAND("start");
 		PRINT_MODULE_USAGE_PARAM_STRING('d', nullptr, nullptr, "kty_n10 serial port", false);
-		PRINT_MODULE_USAGE_PARAM_INT('b', 460800, 460800, 460800, "Baud rate", true);
+		PRINT_MODULE_USAGE_PARAM_INT('b', 460800, 0, INT32_MAX, "Port baud rate (0: passive default)", true);
 		PRINT_MODULE_USAGE_DEFAULT_COMMANDS();
 		return PX4_ERROR;
 	}
@@ -53,20 +54,20 @@ public:
 			}
 		}
 
-		if (!port || !device::Serial::validatePort(port) || baud != 460800) {
-			PX4_ERR("kty_n10 requires a serial port at 460800");
+		// PX4 serial profiles use zero for Auto. N10 is passive: no probing.
+		if (baud == 0) { baud = 460800; }
+
+		// NuttX SerialImpl::readAtLeast divides by (baud / 10).
+		if (!port || !device::Serial::validatePort(port) || baud < 10) {
+			PX4_ERR("kty_n10 requires a serial port and a valid baud rate");
 			return nullptr;
 		}
 
-		// Match the PX4 serial device identity on /dev/ttyS<n>.
-		const size_t len = strlen(port);
-		size_t start = len;
+		const int bus = n10SerialBus(port);
 
-		while (start && port[start - 1] >= '0' && port[start - 1] <= '9') { --start; }
+		if (bus < 0) { return nullptr; }
 
-		if (start == len || len - start > 2 || atoi(port + start) > 31) { return nullptr; }
-
-		return new N10(port, static_cast<uint8_t>(atoi(port + start)));
+		return new N10(port, static_cast<uint8_t>(bus), static_cast<uint32_t>(baud));
 	}
 
 	static int spawn(int, char *argv[])
@@ -83,8 +84,8 @@ public:
 
 	int print_status() override
 	{
-		PX4_INFO("kty_n10 passive 460800, device %u", (unsigned)_id.devid);
-		PX4_INFO("N10 external mag ID %u (publish only in multi mode)", (unsigned)_mag.get_device_id());
+		PX4_INFO("kty_n10 passive %u, device %u", (unsigned)_uart.getBaudrate(), (unsigned)_id.devid);
+		PX4_INFO("N10 external mag ID %u", (unsigned)_mag.get_device_id());
 		return PX4_OK;
 	}
 
@@ -93,9 +94,6 @@ public:
 		int32_t mode{};
 		const auto handle = param_find("GPS_DUMP_COMM");
 		const bool dump = handle != PARAM_INVALID && param_get(handle, &mode) == PX4_OK && mode == 1;
-		// Never inject an uncalibrated receiver into PX4 single-source voting.
-		int32_t mag_mode = 1;
-		const bool multi = param_get(param_find("SENS_MAG_MODE"), &mag_mode) == PX4_OK && mag_mode == 0;
 		uint8_t data[256];
 
 		while (!should_exit()) {
@@ -128,7 +126,7 @@ public:
 
 				if (_parser.push(data[i], p, &field)) { report(p); }
 
-				if (multi && _fresh.accept(field, now)) {
+				if (_fresh.accept(field, now)) {
 					_mag.update(now, field.gauss(0), field.gauss(1), field.gauss(2));
 				}
 			}
@@ -139,7 +137,7 @@ public:
 	}
 
 private:
-	N10(const char *port, uint8_t bus) : _uart(port, 460800)
+	N10(const char *port, uint8_t bus, uint32_t baud) : _uart(port, baud)
 	{
 		_id.devid_s.bus_type = device::Device::DeviceBusType_SERIAL;
 		_id.devid_s.bus = bus;

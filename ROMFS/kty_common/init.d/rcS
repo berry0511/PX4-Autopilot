@@ -69,9 +69,13 @@ then
 			else
 				set STORAGE_AVAILABLE yes
 			fi
+		else
+			echo "ERROR [init] microSD mount failed; card not formatted"
+			set STARTUP_TUNE 15
 		fi
 
-		if [ $STORAGE_AVAILABLE = no -o $SDCARD_FORMAT = yes ]
+		# Only an explicit format request may erase the card.
+		if [ $SDCARD_FORMAT = yes ]
 		then
 			echo "INFO [init] formatting /dev/mmcsd0"
 			set STARTUP_TUNE 15 # tune 15 = SD_ERROR (overridden to SD_INIT if format + mount succeeds)
@@ -165,6 +169,9 @@ fi
 # by 'load-or-init' itself - that is not an error and does not beep. A
 # corrupt or unwritable store, or a backup that fails to import, returns
 # failure.
+# Backup recovery can save immediately. Apply the hardware default first
+# so an explicit zero (N10 disabled) is not dropped as a firmware default.
+param set-default KTY_PVT_STD_ID -1
 param select $PARAM_FILE
 if ! param load-or-init $PARAM_BACKUP_FILE
 then
@@ -402,11 +409,10 @@ then
 	else
 		if [ $KTY_PLATFORM = yes ]
 		then
-			if dshot start
-			then
-				set KTY_DRIVE yes
-			fi
+			dshot start
 			pwm_out start
+			# Driver requests are not evidence of output readiness.
+			set KTY_DRIVE yes
 		fi
 	fi
 fi
@@ -429,16 +435,20 @@ fi
 set KTY_STARTED no
 if [ $KTY_DRIVE = yes -a $VEHICLE_TYPE = mc ]
 then
-	if param compare SYS_AUTOSTART 4001
+	set KTY_EST_ARGS -b
+	. ${R}etc/init.d/rc.kty_apps
+	unset KTY_EST_ARGS
+fi
+if [ "$KTY_STARTED" = yes ]
+then
+	if ! kty_rpm start
 	then
-		set KTY_EST_ARGS -b
-		. ${R}etc/init.d/rc.kty_apps
-		unset KTY_EST_ARGS
+		echo "WARN [kty] RPM diagnostics unavailable"
 	fi
 fi
 if [ $KTY_STARTED != yes ]
 then
-	echo "ERROR [kty] maintenance only: check board, DShot, airframe and module startup"
+	echo "ERROR [kty] maintenance only: check board, airframe and module startup"
 	set STARTUP_TUNE 2
 fi
 unset KTY_PLATFORM
@@ -554,22 +564,7 @@ fi
 unset BOARD_RC_EXTRAS
 
 #
-if [ "$STORAGE_AVAILABLE" = yes ]
-then
-	if [ ! -d /fs/microsd/etc ]
-	then
-		mkdir /fs/microsd/etc
-	fi
-	# Use the native logger file only when no operator profile exists.
-	if [ ! -f /fs/microsd/etc/logging/logger_topics.txt ]
-	then
-		if [ ! -d /fs/microsd/etc/logging ]
-		then
-			mkdir /fs/microsd/etc/logging
-		fi
-		cp ${R}etc/kty_logger_topics.txt /fs/microsd/etc/logging/logger_topics.txt
-	fi
-fi
+. ${R}etc/init.d/rc.kty_logging
 
 # Start the logger.
 #

@@ -43,7 +43,25 @@ int main()
 	assert(arm.ready);
 	arm.update(p, h, {}, 181, false);
 	assert(!arm.ready && !arm.stamp);
-	h.reset();
+	// A device change cannot reuse a previous offset, even for an
+	// otherwise identical receiver epoch.
 	feed(190);
+	feed(200);
+	assert(arm.ready);
+	p.device = 42;
+	feed(210);
+	assert(!arm.ready && arm.device == 42);
+	feed(220);
+	assert(arm.ready);
+	h.reset();
+	feed(230);
+	assert(!arm.ready && !arm.stamp);
+	h.push(239, {});
+	h.push(240, {});
+	feed(235); // only a newer history sample
+	assert(!arm.ready && !arm.stamp);
+	h.push(241, {});
+	h.push(242, {NAN, 0.f, 0.f, 0.f});
+	feed(245);
 	assert(!arm.ready && !arm.stamp);
 }

@@ -71,7 +71,12 @@ PWMSim::~PWMSim()
 bool PWMSim::updateOutputs(float outputs[MAX_ACTUATORS], unsigned num_outputs, unsigned num_control_groups_updated)
 {
 	// Only publish once we receive actuator_controls (important for lock-step to work correctly)
+#if defined(CONFIG_MODULES_KTY_CONTROL)
+	const bool stop = _mixing_output.motorStopEdge(outputs, num_outputs, UINT32_MAX, num_control_groups_updated > 0);
+	if (num_control_groups_updated > 0 || stop) {
+#else
 	if (num_control_groups_updated > 0) {
+#endif
 		actuator_outputs_s actuator_outputs{};
 		actuator_outputs.noutputs = num_outputs;
 

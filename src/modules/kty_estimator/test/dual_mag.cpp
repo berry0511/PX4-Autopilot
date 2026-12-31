@@ -6,6 +6,16 @@
 int main()
 {
 	kty::MagneticInputs m{};
+	assert(m.valid(false) && m.valid(true));
+	m.reports[0].device_id = 527633;
+	m.reports[0].timestamp_sample = 500000;
+	m.reports[0].magnetometer_ga[0] = .45f;
+	m.update({}, 500000, .00125, .5);
+	assert(!m.slots[0].sample.device_id); // No implicit report-zero fallback.
+	m.automatic[2] = 527633;
+	m.update({}, 500000, .00125, .5);
+	assert(m.slots[2].sample.device_id == 527633);
+	m.reset();
 	m.ids[0] = 527633;
 	m.ids[1] = 0xf3001b;
 	assert(m.valid(false) && !m.valid(true));
@@ -36,8 +46,13 @@ int main()
 	m.update({}, 1300001, .00125, .5);
 	assert(!m.slots[1].sample.timestamp_sample);
 	m.reports[2] = {};
-	e.timestamp_sample = 1400000;
 	m.update({}, 1300002, .00125, .5);
+	assert(!m.slots[1].sample.timestamp_sample); // Duplicate cleared but no new observation.
+	e.timestamp_sample = 1300003;
+	m.update({}, 1300003, .00125, .5);
+	assert(m.slots[1].sample.timestamp_sample == 1300003);
+	e.timestamp_sample = 1400000;
+	m.update({}, 1300004, .00125, .5);
 	assert(!m.slots[1].sample.timestamp_sample);
 	using H = kty::HeadingNotice;
 	using V = vehicle_status_s;

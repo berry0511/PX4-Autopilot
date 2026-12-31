@@ -1,0 +1,18 @@
+#!/bin/sh
+# Relative to the nominal X500 model: 20 g LW20 at -79 mm about Y,
+# plus a 1 g lidar link at -50 mm. Nominal values, not online estimates.
+param set-default KTY_JXX 0.024138
+param set-default KTY_JYY 0.024140
+param set-default KTY_JZZ 0.044014
+if ! param compare KTY_JXX 0.024138
+then
+	echo "WARN [kty] KTY_JXX override: verify payload inertia (nominal 0.024138)"
+fi
+if ! param compare KTY_JYY 0.024140
+then
+	echo "WARN [kty] KTY_JYY override: verify payload inertia (nominal 0.024140)"
+fi
+if ! param compare KTY_JZZ 0.044014
+then
+	echo "WARN [kty] KTY_JZZ override: verify payload inertia (nominal 0.044014)"
+fi

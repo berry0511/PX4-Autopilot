@@ -433,12 +433,6 @@ if(PX4_CONFIG STREQUAL "micoair_h743-v2_kty_hitl")
 	add_compile_definitions(KTY_H743_HITL)
 endif()
 
-if(CONFIG_MODULES_KTY_ESTIMATOR OR CONFIG_DRIVERS_GNSS_KTY_N10)
-	if(NOT EXTERNAL_MODULES_LOCATION STREQUAL "" AND NOT EXTERNAL_MODULES_LOCATION STREQUAL "${PX4_SOURCE_DIR}/KTY")
-		message(FATAL_ERROR "KTY requires its own external message directory")
-	endif()
-	set(EXTERNAL_MODULES_LOCATION "${PX4_SOURCE_DIR}/KTY")
-endif()
 if(CONFIG_MODULES_KTY_ESTIMATOR)
 	option(KTY_SITL_RECEIPTS "Include diagnostic estimator/control input receipts (SITL only)" OFF)
 	if(KTY_SITL_RECEIPTS)
@@ -451,7 +445,18 @@ endif()
 
 include(px4_metadata)
 
-add_subdirectory(msg EXCLUDE_FROM_ALL)
+if(CONFIG_MODULES_KTY_ESTIMATOR OR CONFIG_DRIVERS_GNSS_KTY_N10)
+	# PX4 accepts one external message list. Aggregate it only while generating
+	# uORB, leaving the caller's module tree and cache entry untouched.
+	function(kty_add_messages kty_external_root)
+		set(EXTERNAL_MODULES_LOCATION "${PX4_SOURCE_DIR}/KTY")
+		add_subdirectory(msg EXCLUDE_FROM_ALL)
+		set(msg_files ${msg_files} PARENT_SCOPE)
+	endfunction()
+	kty_add_messages("${EXTERNAL_MODULES_LOCATION}")
+else()
+	add_subdirectory(msg EXCLUDE_FROM_ALL)
+endif()
 
 px4_generate_airframes_xml(BOARD ${PX4_BOARD})
 

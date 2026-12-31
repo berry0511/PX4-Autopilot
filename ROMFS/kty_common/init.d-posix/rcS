@@ -11,13 +11,63 @@ set +e
 PATH="$PATH:${R}etc/init.d-posix"
 
 #
-# Only native Gazebo X500. Validate before loading or resetting any params.
-if [ "$PX4_SIM_MODEL" != gz_x500 ] || [ "${PX4_SYS_AUTOSTART:-4001}" != 4001 ] ||
-   [ "${PX4_SIMULATOR:-gz}" != gz ] || [ -n "$replay_mode" ]; then
-	echo "ERROR [kty] expected gz_x500 (4001), no replay"
+# PX4 Replay publishes logged topics. Keep it in an isolated process
+# without Gazebo, KTY, physical outputs or any competing publishers.
+if [ -n "$replay" ]; then
+	if ! command -v px4-replay >/dev/null; then
+		echo "ERROR [kty] this build does not contain PX4 Replay"
+		exit 1
+	fi
+	replay tryapplyparams || exit 1
+	replay trystart || exit 1
+	exit 0
+fi
+
+# Match the requested name and/or ID against the staged PX4 airframes.
+# Do this before importing parameters. Never evaluate a supplied name.
+if [ "${PX4_SIMULATOR:-gz}" != gz ]; then
+	echo "ERROR [kty] this target uses native Gazebo"
 	exit 1
 fi
-SYS_AUTOSTART=4001
+if [ -z "$PX4_SIM_MODEL" ] && [ -z "$PX4_SYS_AUTOSTART" ]; then
+	PX4_SIM_MODEL=gz_x500
+fi
+autostart_file=
+for f in "${R}etc/init.d-posix/airframes/"[0-9]*_gz_*; do
+	[ -f "$f" ] || continue
+	filename=${f##*/}
+	case "$filename" in *.*) continue ;; esac
+	id=${filename%%_*}
+	model=${filename#*_}
+	[ -z "$PX4_SIM_MODEL" ] || [ "$model" = "$PX4_SIM_MODEL" ] || continue
+	[ -z "$PX4_SYS_AUTOSTART" ] || [ "$id" = "$PX4_SYS_AUTOSTART" ] || continue
+	autostart_file=$f
+	SYS_AUTOSTART=$id
+	PX4_SIM_MODEL=$model
+	break
+done
+if [ -z "$autostart_file" ] || [ "${PX4_PARAM_SYS_AUTOSTART:-$SYS_AUTOSTART}" != "$SYS_AUTOSTART" ]; then
+	echo "ERROR [kty] no matching packaged Gazebo airframe: $PX4_SIM_MODEL $PX4_SYS_AUTOSTART"
+	exit 1
+fi
+# Native Gazebo can attach by instance name instead of spawning the model.
+# Match known canonical names, but don't assume a custom name identifies an SDF.
+if [ -n "$PX4_GZ_MODEL_NAME" ]; then
+	attached=$PX4_GZ_MODEL_NAME
+	case "${attached##*_}" in
+		''|*[!0-9]*) ;;
+		*) attached=${attached%_*} ;;
+	esac
+	case "$attached" in
+		x500|x500_lidar_down)
+			if [ "gz_$attached" != "$PX4_SIM_MODEL" ]; then
+				echo "ERROR [kty] attached instance conflicts with selected airframe"
+				exit 1
+			fi ;;
+		*) echo "WARN [kty] custom instance: verify attached SDF against $PX4_SIM_MODEL" ;;
+	esac
+fi
+export PX4_SIM_MODEL
 set VEHICLE_TYPE none
 set LOGGER_ARGS ""
 set LOGGER_BUF 1000
@@ -75,7 +125,7 @@ then
 	set AUTOCNF no
 else
 	set AUTOCNF yes
-	param set SYS_AUTOCONFIG 1
+	# Model selection does not request a wholesale parameter reset.
 fi
 
 # To trigger a parameter reset during boot SYS_AUTOCONFIG was set to 1 before
@@ -157,12 +207,17 @@ if [ -n "$PX4_SIM_SPEED_FACTOR" ]; then
 	param set COM_OF_LOSS_T $COM_OF_LOSS_T_LONGER
 fi
 
-# Autostart ID
-if ! param compare SYS_AUTOSTART 4001; then
-	echo "ERROR [kty] unexpected airframe"
-	exit 1
+. "$autostart_file" || exit 1
+# Add the model-specific defaults before PX4_PARAM_* overrides.
+. "${R}etc/init.d/rc.kty_x500" || exit 1
+if [ "$PX4_SIM_MODEL" = gz_x500_lidar_down ]; then
+	. "${R}etc/init.d/rc.kty_lidar_down" || exit 1
 fi
-. "${R}etc/init.d-posix/airframes/4001_gz_x500"
+param set-default SIM_GZ_EC_REV 0
+for motor in 1 2 3 4; do
+	param set-default "SIM_GZ_EC_DIS${motor}" 0
+	param set-default "SIM_GZ_EC_FAIL${motor}" 0
+done
 param set-default IMU_INTEG_RATE 250
 
 env | while IFS='=' read -r line; do
@@ -173,31 +228,24 @@ env | while IFS='=' read -r line; do
   esac
 done
 
-if ! param compare SYS_AUTOSTART 4001 || ! param compare SIM_GZ_EN 1 ||
+if ! param compare SYS_AUTOSTART "$SYS_AUTOSTART" || ! param compare SIM_GZ_EN 1 ||
    ! param compare IMU_INTEG_RATE 250; then
-	echo "ERROR [kty] expected X500, native Gazebo and 250 Hz IMU integration"
+	echo "ERROR [kty] expected selected airframe, native Gazebo and 250 Hz IMU integration"
 	exit 1
 fi
-# Dedicated X500 physical design. Apply after saved and environment overrides.
-. "${R}etc/init.d/rc.kty_x500"
-param set SIM_GZ_EC_REV 0
-for motor in 1 2 3 4; do
-	param set "SIM_GZ_EC_FUNC${motor}" "$((100+motor))"
-	param set "SIM_GZ_EC_DIS${motor}" 0
-	param set "SIM_GZ_EC_FAIL${motor}" 0
-	param set "SIM_GZ_EC_MIN${motor}" 150
-	param set "SIM_GZ_EC_MAX${motor}" 1000
-done
-# An external world may be using Harmonic's default NED magnetic field.
-# The KTY bridge requires a fresh world using our ENU plugin contract.
-if [ -n "${PX4_GZ_STANDALONE}" ]; then
-	echo "ERROR [kty] start in a fresh Gazebo partition with the KTY server config"
+# Both staged SDFs consume indexed quad-X motor speeds, not function IDs.
+# Preserve native range reversal, including settings for unrelated channels.
+if ! param compare SIM_GZ_EC_REV 0; then
+	echo "INFO [kty] SIM_GZ_EC_REV configured; verify channels 1-4 against SDF"
+fi
+if ! param compare CA_ROTOR_COUNT 4 ||
+   ! param compare SIM_GZ_EC_FUNC1 101 || ! param compare SIM_GZ_EC_FUNC2 102 ||
+   ! param compare SIM_GZ_EC_FUNC3 103 || ! param compare SIM_GZ_EC_FUNC4 104; then
+	echo "ERROR [kty] motor order does not match the staged Gazebo model"
 	exit 1
 fi
 dataman start
-kty_require_enu_mag=1
 . px4-rc.gzsim
-unset kty_require_enu_mag
 
 load_mon start
 

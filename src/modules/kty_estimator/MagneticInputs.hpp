@@ -3,6 +3,8 @@
 #include "HeadingFrames.hpp"
 #include "GyroHistory.hpp"
 #include <uORB/topics/vehicle_status.h>
+#include <uORB/topics/vehicle_land_detected.h>
+#include <uORB/topics/actuator_armed.h>
 #include <uORB/topics/vehicle_magnetometer.h>
 
 namespace kty
@@ -15,7 +17,7 @@ struct MagneticInputs {
 		matrix::Vector3d measured{};
 		double last_angle{}, last_strength{.6}, score{-1000.};
 		double strength_rate{};
-		uint64_t score_timestamp_sample{};
+		uint64_t score_timestamp_sample{}, pending_stamp{}; // history miss on this update only
 		double low{-10.}, high{10.};
 		bool initialized{}, stale{};
 
@@ -41,6 +43,8 @@ struct MagneticInputs {
 		void update(const vehicle_magnetometer_s *next, const matrix::Quatd &relative, double dt, double gain,
 			    const GyroHistory *history = nullptr)
 		{
+			pending_stamp = 0;
+
 			if (!next || !matrix::Vector3f{next->magnetometer_ga}.isAllFinite()) {
 				if (sample.timestamp_sample) {
 					*this = {};
@@ -60,6 +64,12 @@ struct MagneticInputs {
 				// The half-rate history may still be one write behind.
 				// Retry this report without renewing the previous measurement.
 				if (history && !history->magneticRotation(next->timestamp_sample, past)) {
+					pending_stamp = next->timestamp_sample;
+					// Only propagate a previously accepted, still-fresh vector.
+					// Never advance the measurement stamp while waiting for history.
+					if (sample.timestamp_sample && !stale && !tracker.update(measured, dt, gain)) {
+						*this = {};
+					}
 					return;
 				}
 
@@ -80,7 +90,7 @@ struct MagneticInputs {
 	// MAX scans once, so defer a bad scan instead of latching a failed seed.
 	struct Startup {
 		enum Reason { Ready, NoField, Strength, Authority, Changed, Settling, Tilt };
-		bool waiting{}, armed_once{};
+		bool waiting{}, armed_once{}, alternate{};
 		uint64_t first{}, last{};
 		uint32_t device{};
 		int index{-1};
@@ -103,26 +113,76 @@ struct MagneticInputs {
 			return reason;
 		}
 
-		Reason check(const Slot (&slots)[3], const matrix::Quatd &alignment, [[maybe_unused]] const matrix::Quatd &integral,
-			     uint64_t now, const vehicle_status_s &status, bool tilt)
+		// Ground proof for restarts, prior arming and alternate seed selection.
+		// The current arming epoch must be clear; historical reasons may remain.
+		static bool grounded(uint64_t now, const vehicle_status_s &status, const actuator_armed_s &arm,
+				     const vehicle_land_detected_s &land)
 		{
-			raw = filtered = 0.;
+			return status.timestamp && status.timestamp <= now && now - status.timestamp <= 1000000
+			       && status.arming_state == vehicle_status_s::ARMING_STATE_DISARMED && !status.armed_time
+			       && arm.timestamp && arm.timestamp <= now && now - arm.timestamp <= 1250000
+			       && !arm.armed && !arm.armed_time && !arm.termination && !arm.kill && !arm.in_esc_calibration_mode
+			       && land.timestamp && land.timestamp <= now && now - land.timestamp <= 1250000
+			       && land.landed && land.at_rest && !land.freefall;
+		}
+
+		void noteArming(const vehicle_status_s &status)
+		{
 			armed_once |= status.arming_state == vehicle_status_s::ARMING_STATE_ARMED || status.armed_time
 				      || status.latest_arming_reason || status.latest_disarming_reason;
+		}
 
-			if (!tilt) {
-				return wait(Tilt);
-			}
+		Reason check(const Slot (&slots)[3], const matrix::Quatd &alignment, [[maybe_unused]] const matrix::Quatd &integral,
+			     uint64_t now, const vehicle_status_s &status, bool tilt, bool ground = false, bool scanned = false)
+		{
+			raw = filtered = 0.;
+			noteArming(status);
+
+			if (!tilt) { return wait(Tilt); }
+
+			if ((armed_once || alternate) && !ground) { return wait(Authority); }
 
 			int i = 0;
+
 			while (i < 3 && !slots[i].sample.timestamp_sample) {
 				++i;
 			}
 
-			if (i == 3) {
-				return wait(NoField);
+			if (i == 3) { return wait(NoField); }
+
+			// Do not switch back to a newly recovered lower slot during dwell.
+			if (last && index >= 0) { i = index; }
+
+			const Reason reason = qualify(slots, i, alignment, now, status);
+
+			if (reason == Ready || reason == Settling || reason == Authority || !ground || scanned) {
+				return reason;
 			}
 
+			// A failed candidate has already reset the dwell. Never splice
+			// samples or the direction reference across devices.
+			const double failed_raw = raw;
+			const double failed_filtered = filtered;
+
+			for (int j = 0; j < 3; ++j) {
+				if (j == i || !slots[j].sample.timestamp_sample) { continue; }
+
+				const Reason next = qualify(slots, j, alignment, now, status);
+
+				if (next == Settling || next == Ready) {
+					alternate = true;
+					return next;
+				}
+			}
+
+			raw = failed_raw;
+			filtered = failed_filtered;
+			return reason;
+		}
+
+		Reason qualify(const Slot (&slots)[3], int i, const matrix::Quatd &alignment, uint64_t now,
+			       const vehicle_status_s &status)
+		{
 			const auto &s = slots[i].sample;
 			const auto stamp = s.timestamp_sample;
 			const auto field = alignment.rotateVector(slots[i].tracker.value);
@@ -130,7 +190,7 @@ struct MagneticInputs {
 			raw = input.norm();
 			filtered = field.norm();
 
-			if (slots[i].stale || !s.device_id || stamp > now || now - stamp > 250000 || !(hypot(field(0), field(1)) > 1.e-6)
+			if (!stamp || slots[i].stale || !s.device_id || stamp > now || now - stamp > 250000 || !(hypot(field(0), field(1)) > 1.e-6)
 			    || !(hypot(input(0), input(1)) > 1.e-6)) {
 				return wait(NoField);
 			}
@@ -139,7 +199,7 @@ struct MagneticInputs {
 				return wait(Strength);
 			}
 
-			if (armed_once || status.arming_state != vehicle_status_s::ARMING_STATE_DISARMED
+			if (status.arming_state != vehicle_status_s::ARMING_STATE_DISARMED || status.armed_time
 			    || !status.timestamp || status.timestamp > now || now - status.timestamp > 1000000) {
 				return wait(Authority);
 			}
@@ -150,7 +210,9 @@ struct MagneticInputs {
 			}
 
 			if (!first) {
-				first = stamp;
+				// A cached pre-interruption sample may not backdate the
+				// start of uninterrupted authority. Only new samples advance it.
+				first = waiting ? now : stamp;
 				device = s.device_id;
 				calibration = s.calibration_count;
 				index = i;
@@ -168,13 +230,15 @@ struct MagneticInputs {
 			}
 
 			last = stamp;
-			return waiting && stamp - first < 1000000 ? Settling : Ready;
+			return waiting && (stamp < first || stamp - first < 1000000) ? Settling : Ready;
 		}
 	};
 
-	int32_t ids[3]{};
+	int32_t ids[3]{}; // Explicit roles, never overwritten by automatic selection.
+	uint32_t automatic[3]{};
 	// Bit i blocks an explicitly bound but uncalibrated/disabled role.
 	unsigned blocked{};
+	uint64_t rejected_through[3]{};
 	Slot slots[3]{};
 	vehicle_magnetometer_s reports[4]{};
 
@@ -200,7 +264,7 @@ struct MagneticInputs {
 			}
 		}
 
-		return primary_only ? count <= 1 : count > 0;
+		return !primary_only || count <= 1;
 	}
 
 	void reset()
@@ -226,14 +290,18 @@ struct MagneticInputs {
 			vehicle_magnetometer_s *match = nullptr;
 
 			if (blocked & (1u << i)) {
+				rejected_through[i] = now;
 				slots[i] = {};
 				continue;
 			}
 
-			if (ids[i]) {
+			const uint32_t id = configured() ? static_cast<uint32_t>(ids[i]) : automatic[i];
+
+			if (id) {
 				for (auto &r : reports) {
-					if (r.device_id == static_cast<uint32_t>(ids[i])) {
+					if (r.device_id == id) {
 						if (match) {
+							rejected_through[i] = now;
 							match = nullptr; // Ambiguous ownership during instance changes.
 							break;
 						}
@@ -242,9 +310,10 @@ struct MagneticInputs {
 					}
 				}
 
-			} else if (i == 0 && !configured() && reports[0].device_id) {
-				match = &reports[0];
 			}
+
+			// A disappearing contender cannot rehabilitate a held observation.
+			if (match && match->timestamp_sample <= rejected_through[i]) { match = nullptr; }
 
 			const auto &old = slots[i].sample;
 
@@ -256,11 +325,12 @@ struct MagneticInputs {
 			// Freeze short gaps; never score or select an expired sample.
 			// Preserve the original two-second history budget for reacquisition.
 			if (match && now - match->timestamp_sample > 250000) {
+				slots[i].pending_stamp = 0;
 				slots[i].stale = true;
 				continue;
 			}
 
-			slots[i].stale = false;
+			slots[i].stale = old.timestamp_sample && (old.timestamp_sample > now || now - old.timestamp_sample > 250000);
 			slots[i].update(match, relative, dt, gain, history);
 			// Pending history cannot renew the age of a held observation.
 			const auto held = slots[i].sample.timestamp_sample;

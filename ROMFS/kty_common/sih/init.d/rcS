@@ -27,22 +27,25 @@ then
 else
 	echo "WARN [kty] no SIH parameter persistence or logging"
 fi
-param set SYS_AUTOSTART 1100
-. ${R}etc/init.d/airframes/1100_rc_quad_x_sih.hil
+param set-default SYS_AUTOSTART 1100
+# Dispatch only the compiled-in profiles via PX4's generated script.
+set VEHICLE_TYPE none
+. ${R}etc/init.d/rc.autostart
+if [ "$VEHICLE_TYPE" != mc ]
+then
+	echo "ERROR [kty] no matching simulation airframe"
+	set KTY_PLATFORM no
+fi
 param set IMU_GYRO_RATEMAX 800
 param set IMU_INTEG_RATE 800
-param set SENS_IMU_MODE 0
-param set SENS_MAG_MODE 1
+param set-default SENS_IMU_MODE 0
+param set-default SENS_MAG_MODE 1
 param set-default SDLOG_MODE 2
 param set-default SDLOG_BACKEND 1
 dataman start -r
 send_event start
 load_mon start
 if ! param compare SYS_HITL 2
-then
-	set KTY_PLATFORM no
-fi
-if ! param compare SYS_AUTOSTART 1100
 then
 	set KTY_PLATFORM no
 fi
@@ -58,25 +61,55 @@ if ! param compare IMU_INTEG_RATE 800
 then
 	set KTY_PLATFORM no
 fi
-if ! sensors start -h
+# SIH indexes controls directly; retain mismatched settings for correction.
+if ! param compare CA_ROTOR_COUNT 4
 then
 	set KTY_PLATFORM no
 fi
-if ! simulator_sih start
+if ! param compare HIL_ACT_REV 0
+then
+	echo "INFO [kty] HIL_ACT_REV configured; verify channels 1-4 against SIH"
+fi
+if ! param compare HIL_ACT_FUNC1 101
 then
 	set KTY_PLATFORM no
 fi
-if ! sensor_baro_sim start
+if ! param compare HIL_ACT_FUNC2 102
 then
 	set KTY_PLATFORM no
 fi
-if ! sensor_mag_sim start
+if ! param compare HIL_ACT_FUNC3 103
 then
 	set KTY_PLATFORM no
 fi
-if ! sensor_gps_sim start
+if ! param compare HIL_ACT_FUNC4 104
 then
 	set KTY_PLATFORM no
+fi
+if [ $KTY_PLATFORM = yes ]
+then
+	if ! sensors start -h
+	then
+		set KTY_PLATFORM no
+	fi
+	if ! simulator_sih start
+	then
+		set KTY_PLATFORM no
+	fi
+	if ! sensor_baro_sim start
+	then
+		set KTY_PLATFORM no
+	fi
+	if ! sensor_mag_sim start
+	then
+		set KTY_PLATFORM no
+	fi
+	if ! sensor_gps_sim start
+	then
+		set KTY_PLATFORM no
+	fi
+else
+	echo "ERROR [kty] check SIH model and indexed motor order"
 fi
 if ! rc_update start
 then
@@ -111,6 +144,7 @@ if [ $STORAGE_AVAILABLE = yes ]
 then
 	set LOGGER_ARGS ""
 	set LOGGER_BUF 64
+	. ${R}etc/init.d/rc.kty_logging
 	. ${R}etc/init.d/rc.logging
 fi
 param lock

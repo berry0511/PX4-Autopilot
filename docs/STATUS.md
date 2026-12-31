@@ -137,3 +137,111 @@ parameters, magnetic admission, or the horizontal propagation horizon.
 Added timing and source diagnostics. Hardware causality, field interference,
 height bias, stick response and first XY dropout still require evidence.
 Do not timestamp an alignment from a quarantined tick; only retain completed tilt samples. Reject fallback across reset, quarantine and recovery.
+
+### 2026-12-30 · G87 local experiment, not flight-qualified
+A rejected: no change to braking, feedforward, capture or inverse laws.
+B: continuous four-channel TIM1 fit feeds R/P/Y/Z ESO prediction only.
+Yaw fallback now uses configured lag instead of one tick. Invalid feedback
+returns to configuration immediately, with no last-good hold. On 006,
+35,838 of 109,686 packets qualified in host replay. 40 dual-rate host
+checks passed. In synthetic 800 Hz descent trials, loss during braking
+can add 24.31 cm rebound vs paired configured baseline. No flight release.
+Pending: model delay ambiguity, fallback transients, independent review,
+real-time budget, yaw and actual thrust evidence. See G87/axes evidence.
+Build correction: explicit promotion for the bounds check; same numeric comparison.
+The model and observer require bit-identical configured float parameters.
+
+### 2026-12-30 · sess009 RPM eligibility candidate
+2de14eb51b logged the configured lag throughout ten descent releases.
+Both checks had reused an assisted stick condition as an in-flight idle
+veto. Separate model eligibility from ground idle; preserve stabilized
+low stick, landing, history and invalid-input exclusions. No trajectory,
+feedforward, IMU, magnetic threshold or ESC changes. Experimental only:
+withdrawal during braking previously increased rebound by up to 24.31 cm
+in a single-axis study. Yaw swing and unverified thermal protection remain
+open. Require paired fallback, cross-airframe and independent checks before
+any qualification. Evidence: flight-1230/after009, task 5183123533b94de08c3a8605bbb6971e.
+
+### 2026-12-30 · paired vertical acceleration (009 continuation)
+Assisted height error consumes the vertical ESO's paired up acceleration,
+not corrected velocity differences. Same source as a design rule, not
+equivalence to the proprietary measurement filter. No new tuning, trajectory,
+feedforward, RPM fallback, heading or ESC changes. Test with conflicting
+navigation derivative and resets. Research only: switch-phase rebound,
+descent yaw, heading loss and actual ESC temperature remain unqualified.
+See flight-1230/common009; task 5183123533b94de08c3a8605bbb6971e.
+
+### 2026-12-30 · magnetic history wait continuity
+A fresh, previously aligned magnetic vector now drives the normal tracking
+step while the next report awaits its gyro history endpoint. No artificial
+sample renewal, delay offset, threshold or 15 s heading timeout change.
+Dual-rate wait, expiry and recovery tests and 006/009 host comparisons
+cover the change. The earlier slow field bias counterexample remains open;
+no claim of flight readiness or physical interference rejection. No ESC
+or yaw control changes. See flight-1230/maglive, task 5183123533b94de08c3a8605bbb6971e.
+
+## 2026-12-31 · KTY cycle diagnostics (90b10cdb)
+Local, opt-in physical H743 diagnostic image only, never a flight release.
+Use a separate build directory with -DCONFIG=micoair_h743-v2_kty
+-DKTY_CYCLE_TRACE:BOOL=ON. Omit this option in normal builds. No parameter,
+controller design, allocator, native logger or startup policy changes.
+The ROMFS seed adds 'kty_cycle_trace 0 0'; existing cards are NOT updated.
+A running kty_rpm and effective logger subscription are required.
+
+Four scheduled slots per packet, ~197800 additional ULog bytes/s at 800 Hz.
+Check segment (controller lifetime), arm, first (slot sequence), lost, errors,
+clears, tick, generation and flags separately. A count below four closes a
+segment on normal module exit only. Absent close or externally bounded
+window, do not infer tail completeness. status describes periodic(); result
+is CycleTrace::Result for output. Ignore fields without Observed, commands
+without Candidate (held), height commands with z_cmd=255, publication fields
+without Published and allocation values without Receipt. Missing speed is NaN.
+Feedback owner is a previous model tick: verify sent <= completed <= entered.
+Causal/Known/drive refer to the prediction before current feedback; LearningInput
+does not prove adaptation. No field proves ESC delivery. See CycleTrace.hpp.
+Host output A/B, synthetic ULog and queue fault tests: engineering report
+acfly-1231/g90b10cdb/p0. Actual deadline, RPM freshness and storage margins
+remain unverified; climb, rebound and yaw issues open. No hardware authorization.
+
+## 2026-12-31 / restriction review, local candidate from 1072004edf
+
+Y2: use configured ascent span through manual intent and velocity tracking
+(unchanged MAX deadband: full stick 4.5 at 5, 7.2 at 8 m/s).
+Offboard, position and automatic rate limits are separate. Y3: HITL/SIH
+IMU and mag publication modes are defaults only. No propulsion change.
+R1/R2: use the actual Navigator target revision for post-interruption retry
+and equal-idle release. A new authorized request after idle can reset
+persistent airborne state on PX4 landed, without a second stillness test.
+R3: accept finite positive relative takeoff targets below 10 cm. This
+does not change Navigator completion logic or guarantee liftoff.
+Targeted ramp_gap, pilot_modes, height_lock and landing_idle passed host
+tests at 250/800 Hz. No hardware operation or qualification.
+R6: independent GNSS height and partial estimator output are retained.
+Do not forward invalid altitude into vehicle_global_position: native
+consumers (including MAVLink integer conversion) require separate review.
+No changes to Navigator, native consumers, Y1, Y4, R4 or R5.
+
+Review follow-up: a missing target/vertical datum can also interrupt an
+active ground ramp while XY remains valid. Treat it as an interruption,
+not permission to retry the old target. Reuse current native landed
+evidence (<1.25 s, as before) on each auto retry including the release
+tick, even after the MAX flight flag has cleared. No post-capture report
+or stillness filter required. Dual-rate ramp_gap reproduced the old
+restart then passed; landing_idle covers expiry and landed transitions.
+
+Second review: preserve the interrupted target across same-arm estimator
+and controller resets. Record the local-Z early exit before reanchoring,
+clear epoch data on arm change, and reject AUTO_TAKEOFF activation
+crossings before output. ramp_gap exercises reanchor, reset, retry and
+new-arm separation at both cadences. No change to native acceptance.
+
+Queued XY-loss samples invalidate an active ground ramp at the measured
+endpoint, not a later scheduler tick. A target between these times can
+retry. Idle release now commits only on successful pair publication;
+a failed pair preserves idle capture. Dual-rate tests cover observer-only
+loss, an interleaved target, and injected publication outcomes.
+
+Each accepted history tuple now reports loss of the required XY or
+vertical validity to an active ground ramp before queue overwrite.
+Only the newest tuple feeds control. Two-sample loss/recovery and
+loss/loss with a target between the two samples passed at both rates.

@@ -17,13 +17,19 @@ public:
 		double goal{}, home{}, minimum{}, idle{}, climb_limit{450.};
 		double feed_velocity{}, feed_acceleration{}; // ENU cm/s and cm/s²
 		Command command{Command::Position};
+		bool velocity_only{};
+		bool release_position{}; // explicit end of Navigator's altitude request
+
+		// MAX Position_Control_Takeoff_HeightRelative uses centimetres.
+		static bool validTakeoff(double cm) { return std::isfinite(cm) && cm > 0.; }
 
 		bool valid() const
 		{
-			return command <= Command::Continue && (command != Command::Takeoff || goal >= 10.)
-			       && std::isfinite(position) && std::isfinite(velocity) && std::isfinite(acceleration)
+			return command <= Command::Continue && (command != Command::Takeoff || validTakeoff(goal))
+			       && (velocity_only ? command == Command::Velocity : (std::isfinite(position) && std::isfinite(home)))
+			       && std::isfinite(velocity) && std::isfinite(acceleration)
 			       && std::isfinite(feed_velocity) && std::isfinite(feed_acceleration)
-			       && std::isfinite(goal) && std::isfinite(home)
+			       && std::isfinite(goal)
 			       && minimum >= 0. && minimum <= idle && idle <= 100.
 			       && climb_limit > 0. && climb_limit <= 500.;
 		}
@@ -33,6 +39,7 @@ public:
 		Command mode{Command::Position}; // next update
 		AngleTracker::Jet trajectory{};
 		double velocity{}, acceleration{}, boost{}, error{}, throttle{};
+		double diagnostic_jerk{NAN}; // absent on ground/ramp paths
 	};
 
 	// Enter height hold in flight without re-running the ground takeoff ramp.
@@ -42,6 +49,15 @@ public:
 		_seeded = true;
 		_goal = position;
 		_ref = {position, velocity, 0., 0.};
+	}
+
+	// A PX4 datum change moves the tracking state and any stored absolute
+	// target. Relative takeoff height and commanded rates do not move.
+	void shift(double up, double speed)
+	{
+		_ref.value += up;
+		_ref.first += speed;
+		_goal += up;
 	}
 
 	bool advance(const Input &in, const VerticalObserver::Estimate &eso, double cosine, bool airborne,
@@ -55,7 +71,7 @@ public:
 			return false;
 		}
 
-		if (!_seeded && airborne) {
+		if ((!_seeded && airborne) || (in.velocity_only && !airborne)) {
 			return false;
 		}
 
@@ -82,7 +98,7 @@ public:
 		case Command::Lock:
 			_ref.value = in.position;
 
-			if (_mode != Command::Position) {
+			if (_mode != Command::Position || in.release_position) {
 				_mode = Command::Lock;
 			}
 
@@ -143,9 +159,11 @@ public:
 			return true;
 		}
 
-		const double climb = in.position - in.home < 100. ? 50. : in.climb_limit;
+		const double climb = takeoff && in.position - in.home < 100. ? 50. : in.climb_limit;
 		const double e = _goal - _ref.value;
-		const double speed = velocity || va ? fmax(-400., fmin(500., _speed)) : 0.;
+		// Pilot velocity is already scaled by MPC_Z_VEL_MAX_UP. Keep the
+		// separate offboard feed limit and the existing descent limit.
+		const double speed = velocity ? fmax(-400., _speed) : va ? fmax(-400., fmin(500., _speed)) : 0.;
 		const double cap = pva ? (e > 0. ? 500. : 400.) : (e > 0. ? 150. : 120.);
 		const double command_rate = pva ? _speed : 0.;
 		const double command_acc = pva ? _feed : 0.;
@@ -192,7 +210,7 @@ public:
 			return true;
 		}
 
-		const double dz = _ref.value - in.position;
+		const double dz = track3 ? 0. : _ref.value - in.position;
 		const auto pos = track3 ? AngleTracker::Jet{} : AngleTracker::response(1., dz > 0. ? 500. : 350.,
 							{dz, _ref.first - in.velocity, _ref.second - eso.acceleration, 0.});
 		out.velocity = pos.value + _ref.first;
@@ -201,6 +219,7 @@ public:
 		const auto vel = AngleTracker::response(2., dv > 0. ? 250. : 200., {dv, feed - eso.acceleration, 0., 0.});
 		out.acceleration = vel.value + feed;
 		const double jerk = vel.first + pos.second + _ref.third;
+		out.diagnostic_jerk = jerk;
 
 		// Source keeps a signed float timer, clearing on a sign reversal.
 		if (dv > 7. && _duration >= 0.f) {

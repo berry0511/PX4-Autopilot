@@ -48,21 +48,21 @@ int main()
 	assert(loop.reset(true));
 
 	for (unsigned i = 0; i < 4000; ++i) {
-		s.time_us += 1250;
+		s.time_us += kty::Timing::period_us;
 		t.pre_yaw = s.airborne = i >= 2;
 		t.yaw_command = i < 800 ? Mode::Rate : Mode::Lock;
 		assert(loop.stepAngles(s, t, out));
 
-		if (i == 800) {
+		if (i == 800 && kty::Timing::control_divisor > 1) {
 			assert(out.tracking.yaw_mode == Mode::Rate);
 		}
 
-		if (i == 801) {
+		if (i == 799 + kty::Timing::control_divisor) {
 			assert(out.tracking.yaw_mode == Mode::Lock);
 		}
 	}
 
 	t.yaw_command = static_cast<Mode>(255);
-	s.time_us += 1250;
+	s.time_us += kty::Timing::period_us;
 	assert(!loop.stepAngles(s, t, out) && !out.allocation_time);
 }

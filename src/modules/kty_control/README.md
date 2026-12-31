@@ -19,13 +19,25 @@ SITL supports native Gazebo X500 auto takeoff, hold and normal AUTO_LAND.
 For all KTY targets the Commander takeoff event/time follows the first valid MAX
 airborne observation after arming (sample age at most 50 ms). Loss of contact
 in PX4 is not a physical lift timestamp. PX4 still owns the land detector,
-home position capture, auto-disarm interlock and disarming. Before MAX lift,
-ordinary LAND and HOLD requests during armed takeoff are rejected as mode
-changes and cancel the ramp for this arming epoch. The native mode remains
-TAKEOFF during the abort, not a fabricated LAND or HOLD. Ground idle is not
-disarm. The cancellation notification is not a flight or motor command:
-TakeoffStatus reports a phase and ActionRequest has no per-arm abort action.
-In flight DirectLand brakes and commands descent.
+home position capture, auto-disarm interlock and disarming. PX4 arbitrates
+LAND and HOLD, including during the ramp. The controller consumes the
+selected mode, not a parallel cancellation request. On the ground either
+mode removes climb thrust and differential torque. In flight HOLD brakes
+without selecting descent. A new TAKEOFF transition can start a new ramp;
+reacquiring horizontal measurements is not a new request.
+In flight DirectLand brakes, then tracks the unnudged PX4 FlightTaskAuto
+landing speed profile (MPC_LAND_ALT1/2/3, MPC_LAND_SPEED, MPC_LAND_CRWL,
+MPC_Z_VEL_MAX_DN). The high leg also respects MPC_Z_V_AUTO_DN without
+lowering the existing base/crawl speeds. Only a valid bottom distance enables crawl. Otherwise
+the shared function uses height above home or the local vertical origin.
+DESCEND with vertical feedback uses MPC_LAND_SPEED; without a vertical
+reference it targets a downward acceleration, not a guaranteed speed.
+Readiness requires valid descent and crawl speeds and a valid maximum.
+Route limits are independent. Once valid, the complete six-parameter
+landing profile is retained on a rejected update. Before the first valid
+route, no path is generated. Without valid landing heights, LAND retains
+the checked base descent speed without height interpolation or crawl.
+The maximum and altitude bounds are generated from native parameter YAML.
 Failsafe modes and repeated takeoffs in one process are not qualified.
 
 Timing.hpp derives numerical steps, filters and control spacing from each build.
@@ -54,8 +66,14 @@ feedback by wire ID and map to the recorded divider tick. Response fitting
 consumes at most one causal gyro endpoint per allocated step. A cached
 reading alone is not an additional learning event. A single pending reply
 may wait up to two control periods for a later gyro endpoint, without
-extending drive prediction. A missing allocation breaks adjacency. Vertical
-gain updates require a new acceleration endpoint after the preceding drive.
+extending drive prediction. A missing allocation breaks adjacency.
+The vertical predictor freezes drive through a gap. On reacquisition it
+uses a single update with weight min(1, max(1, missed ticks) * dt / lag).
+One missed step preserves normal smoothing; after one lag of missing
+model time the previous reseed behavior is unchanged. This is a KTY
+interpolation, not a measurement of motor state or a change to freshness.
+A confirmed stop immediately after a gap still clears the frozen drive.
+Vertical gain updates require a new acceleration endpoint after the preceding drive.
 Skip missed deadlines; do not catch up. Reanchor after a skipped step
 without banking a command. While processing input, three control periods
 plus the age limit without publication revoke via the timing fault path.
@@ -132,12 +150,10 @@ the existing vertical ESO only with live interior allocations in free flight.
 This does not estimate inertia or CG. No velocity envelope increase: M32
 velocity demand is scaled to the selected 1 m/s envelope. Convert both
 measured and requested cm/s to the original 30 cm/s per error unit before
-computing the radial tilt limit. The native 15 m/s scale is not commanded. Angular R/P prediction
-and inverse dynamics use motor lag. Yaw retains the reference single tick.
-Both profiles validate and use KTY_MOT_TAU for roll, pitch, the vertical
-observer and height inverse, including after assisted mode changes. The
-same physical lag is used for the three incremental fits, not for yaw
-observation. Existing nondefault values now also apply with zero inertias.
+computing the radial tilt limit. The native 15 m/s scale is not commanded. All four ESO predictors use a common lag.
+KTY_MOT_TAU remains the configured lag for inverse dynamics and response
+fits and the fallback for all four observers, including yaw (formerly
+one tick). The yaw inverse law is unchanged. Existing nondefault values now also apply with zero inertias.
 Check stored values before migration. Invalid lag rejects configuration.
 
 Three zero inertias select the reference baseline KTY_B_ROLL,
@@ -212,17 +228,13 @@ are unchanged. Expect a softer approach to target speed.
 
 Keep control_allocator as sole motor writer, including its native yaw
 desaturation. No extra yaw pre-scaling. FunctionMotors owns the sole inverse,
-including actuator test. Above driver idle the physical endpoint is
-KTY_MOT_FULL times the inverse of the normalized PX4 curve THR_MDL_FAC.
-For reference coefficients a,m use f=1-(1-a)m, full=m. The reference
-defaults .24/.95 are not measured motor specifications. Inspect persisted
-overrides before startup. Reject reversible motors and f + m < 1,
-including a persisted linear override paired with a shortened span.
-The X500 and SIH models retain their specified raw output spans.
+including actuator test. THR_MDL_FAC follows the PX4 parameter update;
+a curve change invalidates pending fitting pairs. The driver applies native
+endpoints once. Native reversible configuration is not evidence that MAX
+supports reversed flight. The X500 and SIH retain their specified output spans.
 Physical learning uses the derivative including full travel; the zero-inertia
 reference gain is already in the compensated domain. Do not identify inertia
-or pure delay from the fitted multiplier. The yaw observer retains the one-tick
-reference; yaw response fitting models rotor lag just like roll and pitch.
+or pure delay from the fitted multiplier. Yaw response fitting models configured rotor lag just like roll and pitch.
 A one-tick fit is not equivalent and missed a growing physical yaw case.
 
 KTY_VREF is the calibrated **pack** voltage at the base effectiveness, not
@@ -246,8 +258,142 @@ KTY_ESO / KTY_HITL data[57] when data[25] != 12: bits 0..2 latched
 roll/pitch/yaw warnings, 3 density usable, 4 voltage usable and enabled,
 5 learning environment unsettled. Failure 12 retains age in this slot.
 
-KTY_XY_SPEED is the startup POSCTL manual vector span (0.5–3 m/s,
-default 1 m/s). The operator chooses the envelope, not an adaptive gain.
-The existing unscaled stick deadband leaves 90% on a single axis. The
-same span scales stick error. No change to altitude, automatic guidance
-or active-stick leveling prediction. Non-default speeds are unqualified.
+ALTCTL/POSCTL manual climb and descent use MPC_Z_VEL_MAX_UP/DN as
+positive spans (m/s). MAX subtracts the centered 0.1 deadband without
+rescaling: the KTY defaults 5/4 yield +4.5/-3.6 m/s at full travel.
+An 8 m/s span yields +7.2 m/s in both intent and velocity tracking;
+there is no second 5 m/s manual ceiling. Manual yaw rate uses
+MPC_MAN_Y_MAX (deg/s, KTY default 90) without deadband subtraction;
+zero requests yaw lock. These are commands, not guaranteed body speeds.
+Check saved overrides before use. No new parameter or rate-loop tuning.
+
+POSCTL manual horizontal speed uses the lesser of MPC_VEL_MANUAL and
+MPC_XY_VEL_MAX, refreshed on parameter updates. A zero or unavailable
+span uses the existing XY lock instead of a velocity request. The MAX
+unscaled stick deadband leaves 90% on a single axis; diagonal demands
+are capped at the vector span. The same span scales stick error. This
+does not change vertical guidance, automatic navigation, braking or
+tilt limits. A speed setting is not a qualified flight envelope.
+
+### Vertical brake and commit diagnostics (debug_array 744, KTY_ZT1 or KTY_ZT2)
+
+Read by ID, not array position in the log. 743 and its first failure keep
+their existing meaning. 744 is best effort on the same latest-value topic,
+at most 50 Hz, avoiding 8 ms before and 24 ms after the nominal 743
+heartbeat. A slow consumer may still miss frames of either ID. The H743
+HITL build does not publish 744 so the handshake stays on 743 alone.
+There is no new actuator or logging configuration. Check sequence gaps and
+use the original sensor timestamps; a publish is not evidence of SD storage.
+
+* [0] attempt sequence; [1] successful assisted pilot commands in this
+  capture window. If zero, **ignore all vertical fields**. Only successful
+  airborne assisted pilot commits are sampled, from either vertical stick
+  direction outside the deadband through 2.5 s after the last such input.
+  The release timestamps [27:29] and [49:51] remain descent-only. Bracket
+  climb release using [6] and [8,9] with the sample times [2:4] and [4:6];
+  do not assume every stick edge was logged. This is not a full receiver log.
+  Split timestamps below are whole seconds and remaining microseconds.
+* [2:4] earlier IMU endpoint; [4:6] stick sample; [6] centred throttle;
+  [7] PX4 nav state; [8,9] actual HeightControl input command and resulting
+  mode (Position 0, Takeoff 1, Velocity 2, Lock 3, OffboardPosition 4,
+  OffboardVelocity 5, Continue 6). [10..13] up position, velocity, acceleration
+  and projected IMU acceleration in SI. [12] remains the navigation
+  derivative (IMU fallback if nonfinite) for comparison. The height error
+  now uses [13], the same gravity-compensated sample as the vertical ESO,
+  converted once to up-positive cm/s^2. Not the ESO output or a new filter.
+  [14..18] reference speed, commanded
+  speed, acceleration, error and boost in MAX units (cm, s).
+* [19..23] ESO hover %, ESO acceleration cm/s², height demand %, published
+  collective %, earlier allocator collective % (NaN if missing or undated).
+  [24..26] window min/max stick and max published collective. [27:29] first
+  observed down-to-neutral commit sample in window (0 if none); [29] count
+  of Lock requests. [43:45,45:47] allocator model tick and motor publication
+  time (not a physical motor measurement); [47:49] arm; [49:51] first
+  neutral stick sample; [51] age at commit check in us; [52] landing idle;
+  [53] reference height cm; [54:56] model tick; [56] ESO gain.
+* [30..42] independent latest reject record. Only valid when [57] > 0:
+  cumulative rejection count, reason (1 pre-arm, 2 future, 3 expired),
+  [32:34] check, [34:36] gyro end, [36:38] accel end, [38] history packet
+  stamp to read (us), [39] observer entry to check (us), [40] new history
+  read (0 cached), [41:43] reject arm. [57] repeats remaining including
+  this one. Deduplicate on rejection count and check time. Events may
+  coalesce; never attribute a repeat to a subsequent flight or commit.
+
+KTY_ZT2 (same 744 packet size, scheduler and ID) extends **only** the
+unused half of an unmixed publication copy. Always test [1] and [57]
+before decoding either half. Mixed reports, missing stage metadata and
+non-finite brake jerk stay ZT1. Old names never imply extensions.
+
+* Success only ([1]>0, [57]=0): [30] vertical ESO predicted force cm/s²
+  with prior drive and prior valid feedback cosine; [31] current
+  HeightControl cosine (NOT the cosine inside [30]); [32] complete demand
+  jerk cm/s³; [33] drive % before this feedback. Use [30] directly.
+  [34,35] missing and feedback reacquisition counts before this observer step,
+  modulo 65536 since module start, including observer-only steps.
+  [36] bits 0..3: missing now, drive known before feedback, prior drive
+  time causal to a new acceleration, fresh history. These flags alone
+  do not prove a gain change. [37..42] six timing fields below.
+* Reject only ([1]=0, [57]>0): [2:4] original model tick, [4..9] six
+  timing fields of that rejection, not the later retry. The legacy
+  reject arm, check, reason, history freshness and repeat rules remain.
+* Timing fields: observer entry minus tick, entry minus history read,
+  output entry minus observer entry, final check minus output entry (us),
+  history generation high/low 16 bits. The last two durations sum to
+  entry-to-check; the first two overlap. Wall time includes interrupts;
+  not CPU time, allocator completion, or direct evidence of preemption.
+  No added timer reads. Not all suppressed slots reach output. No
+  per-axis feedback timestamps, attribution of individual task switches,
+  motor delivery or guaranteed sampling are implied.
+
+### H743 TIM1 RPM diagnostics
+
+kty_rpm is an lp_default worker started on the physical KTY H743
+profile. It does not run on INS2, command motors, enable telemetry, or own
+the native driver. It takes one bounded flat single-core critical snapshot
+at a time from the existing TIM1 rings. It never reads a partially committed
+record or keeps a pointer into the rings. esc_status group time and speed
+are insufficient to identify a new per-lane packet. Use kty_rpm_trace
+(merge "kty_rpm_trace 0 N" for N = 0,1,2,3 if an SD profile already
+exists). Instances follow physical output; malformed output IDs go to
+instance 0 for diagnostics only. Merge by epoch and poll_sequence before
+checking for gaps; the native logger consumes one message per instance
+per iteration, so avoid multiplexing 400 polls/s on one subscription.
+At 400 polls/s expect about 40 kB/s before logger overhead. Monitor losses,
+logger write rate, scheduling jitter and RAM on the board before use.
+
+Output is zero-based physical, motor one-based logical. Only paired means
+TX evidence matched. Require drive separately for a normal quad group.
+Discard gaps, stale sequence numbers and mismatched epochs. The logger
+can also lose packets. Idle stop words without active drive are thinned
+to one per second per output. packet_type and payload are meaningful only
+for result KTY_BDSHOT_DECODED (4). Type 2 is a temperature byte, not
+independent thermal proof. For fresh normalized speed require nonzero
+rpm_sequence, type zero and a canonical period; value is eRPM/100.
+Mechanical RPM needs a verified pole count. No ESC sample clock is implied.
+
+The optional finite apparent_tau_ms event estimates the 20-80% response
+of an isolated large code step between stable speed plateaus. Apparent
+delay includes host and acquisition timing. This limited diagnostic
+does not establish true motor lag, voltage or temperature validity; it
+does not authorize a gain or T change. Normal flying may produce no steps.
+Never command a maneuver for this observer. Do not use it as a controller.
+
+The separate nonqueued kty_rpm_model is an experimental prediction input.
+On H743 the TIM1 worker checks the whole map, sequence, DMA, drive and
+canonical speed or EDT evidence. It fits squared speed versus squared
+drive with one poll delay on a grid relative to KTY_MOT_TAU. Each 4 s
+window needs >=300 fresh speeds per output, positive correlation with
+R² >0.90, >5% residual improvement, and agreement across lanes and two
+windows. Only faster responses in the tested range qualify. Blend 2/3
+toward the estimate, bounded below by 80% of configured lag. No claim of
+thrust measurement. The observer reads one snapshot per live tick: no
+hold on bad data, loss of producer (>10 ms since decode), any lane
+older than 30 ms, rearm across the evidence window or missing allocation.
+Revocation is at detection, not instantaneous detection of a wire fault:
+the worker runs every 4 ms. KtyPilotStatus.prediction_tau records seconds
+selected on sampled pilot ticks; KTY_ESO[43] remains configured lag.
+In airborne Altitude/Position, neutral and down stick are not ground idle.
+They can use a qualified fit. Stabilized low stick, ground, landing idle,
+historical ticks and missing allocation remain excluded. Never hold a
+stale fit through braking. Independent qualification of yaw, transient
+fallback and CPU is pending; this is not cleared for flight.

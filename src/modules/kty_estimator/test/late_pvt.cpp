@@ -1,6 +1,7 @@
 #include "../PvtLever.hpp"
 #include <cassert>
 #include <cstdio>
+#include <initializer_list>
 
 int main()
 {
@@ -18,7 +19,10 @@ int main()
 	assert(!prev.usable(t, latest, true));
 	assert(!prev.usable(latest, latest, false));
 	assert(!prev.usable(prev.sample - 1, latest, false));
-	assert(!prev.usable(t, latest + 20000, false));
+	for (uint64_t dt : {19999ULL, 20000ULL, 20001ULL, 40000ULL}) {
+		assert(prev.usable(t, prev.sample + dt, false));
+		assert(!prev.usable(t, prev.sample + dt, true));
+	}
 	assert(!Arm::PriorAlignment{}.usable(t, latest, false));
 	kty::GyroHistory h{};
 	Arm old{}, current{};

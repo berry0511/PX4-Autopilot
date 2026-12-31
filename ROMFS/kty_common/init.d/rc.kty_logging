@@ -1,0 +1,18 @@
+#!/bin/sh
+# Seed a missing SD profile only. Never rewrite operator logging intervals.
+if [ "$STORAGE_AVAILABLE" = yes ]
+then
+	if [ ! -d /fs/microsd/etc ]
+	then
+		mkdir /fs/microsd/etc
+	fi
+	# Use the native logger file only when no operator profile exists.
+	if [ ! -f /fs/microsd/etc/logging/logger_topics.txt ]
+	then
+		if [ ! -d /fs/microsd/etc/logging ]
+		then
+			mkdir /fs/microsd/etc/logging
+		fi
+		cp ${R}etc/kty_logger_topics.txt /fs/microsd/etc/logging/logger_topics.txt
+	fi
+fi

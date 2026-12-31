@@ -34,6 +34,47 @@ int main()
 	assert(retain(15000, false, true) && !retain(15001, false, true));
 	assert(!retain(3501, true, true) && !retain(3501, false, true, false));
 
+	// The publication gap can be shorter than the sample gap. The
+	// receiver keeps the same map, but a six-metre jump must requalify.
+	for (int jump = 0; jump < 2; ++jump) {
+		P delayed{};
+		delayed.device = 42;
+		Packet report{};
+		report.flags = 1;
+		report.velocity_ned_mm_s[0] = report.velocity_ned_mm_s[1] = 0;
+
+		for (uint64_t stamp = 100000; stamp <= 4000000; stamp += 100000) {
+			report.timestamp = stamp + 100000;
+			delayed.observe(report, report.timestamp, 1, false, false, stamp);
+		}
+
+		assert(delayed.result.available && delayed.local.initialized);
+		report.timestamp = 4300000;
+		report.latitude_e7 = jump ? 540 : 0;
+		delayed.observe(report, report.timestamp, 1, false, false, report.timestamp);
+		assert(delayed.local.initialized && delayed.result.available == !jump);
+	}
+
+	P sim{};
+	sim.device = 42;
+	Packet fix{};
+	fix.timestamp = 1200000;
+	sim.observe(fix, 1200000, 1, false, false, 1000000);
+	assert(!sim.fresh(1199999) && sim.fresh(1250000) && !sim.fresh(1250001));
+	assert(!sim.fresh(1400000)); // 200 ms to publication + 200 ms in queue
+	fix.timestamp += 100000;
+	sim.observe(fix, 1300000, 1, false, false);
+	assert(sim.fresh(1550000) && !sim.fresh(1550001));
+	sim.local.interval = .1;
+	sim.delay = P::simulationDelay(100000, 100000);
+	assert(fabs(sim.targetDelay() - .05) < 1.e-9);
+	sim.delay = P::simulationDelay(100000, 107500);
+	assert(fabs(sim.targetDelay() - .0575) < 1.e-9);
+	sim.delay = P::simulationDelay(0, 3000000);
+	assert(fabs(sim.targetDelay() - .05) < 1.e-9);
+	assert(!std::isfinite(P::simulationDelay(100001, 100000)));
+	assert(!std::isfinite(P::simulationDelay(0, 0)));
+
 	kty::PvtInput s{};
 	s.device = 42;
 	Packet p{};
@@ -122,8 +163,39 @@ int main()
 	feed(19200000);
 	feed(20400000);
 	assert(s.result.available && s.result.xyz && s.result.alt == 4532.);
+	for (int n = 0; n < 4; ++n) {
+		auto xyz = s;
+		auto packet = p;
+		packet.timestamp = 20500000;
+		packet.v_acc_mm = 900;
+		if (n == 0) { packet.v_acc_mm = UINT32_MAX; }
+		if (n == 1) { packet.v_acc_mm = 0; }
+		if (n == 2) { packet.altitude_msl_mm = INT32_MIN; }
+		if (n == 3) { packet.velocity_ned_mm_s[2] = INT32_MIN; }
+		xyz.observe(packet, packet.timestamp, 1, false, true, 0, true);
+		assert(xyz.result.available && !xyz.result.xyz && !xyz.state.seeded && xyz.local.initialized);
+		assert(!xyz.result.precise && xyz.state.prev == 0.);
+		packet = p;
+		packet.v_acc_mm = 900;
+		packet.timestamp = 20600000;
+		xyz.observe(packet, packet.timestamp, 1, false, true, 0, true);
+		assert(xyz.result.available && xyz.result.xyz && xyz.result.alt == 4532.);
+		assert(xyz.result.xy == 150. && xyz.result.z == 150.);
+	}
+
+	// A short outage does not expire the receiver. An isolated six-metre
+	// jump cannot establish a new translation or reset vertical history.
+	p.latitude_e7 = 540;
+	feed(20700000);
+	assert(!s.result.available && s.state.seeded && s.state.last == 20400000);
+	p.latitude_e7 = 0;
+	feed(20800000);
+	assert(!s.result.available);
+	feed(22800000);
+	feed(23800001);
+	assert(s.result.available && fabs(s.local.north) < .01);
 	p.fix_type = p.flags = 0;
 	p.velocity_ned_mm_s[2] = INT32_MIN;
-	feed(20600000);
+	feed(23900000);
 	assert(!s.state.seeded && !s.state.last && !s.result.available);
 }

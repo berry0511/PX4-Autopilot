@@ -53,7 +53,7 @@ int main()
 	t.yaw_reference = {.1, .2, .1, .5};
 
 	for (int i = 0; i < 4000; ++i) {
-		s.time_us += 1250;
+		s.time_us += kty::Timing::period_us;
 		t.pre_yaw = s.airborne = i >= 2;
 		t.yaw_command = i < 2 ? Command::Lock : i == 3 ? Command::OffboardRelative : Command::Continue;
 		assert(loop.stepAngles(s, t, out));
@@ -62,6 +62,6 @@ int main()
 	assert(out.tracking.yaw_mode == Command::Offboard && out.allocation_time == s.time_us);
 	t.yaw_reference.rate = NAN;
 	t.yaw_command = Command::OffboardRelative;
-	s.time_us += 1250;
+	s.time_us += kty::Timing::period_us;
 	assert(!loop.stepAngles(s, t, out));
 }

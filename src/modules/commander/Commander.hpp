@@ -81,7 +81,10 @@
 #include <uORB/topics/vehicle_global_position.h>
 #include <uORB/topics/vehicle_land_detected.h>
 #if defined(CONFIG_MODULES_KTY_CONTROL)
+#include <uORB/topics/actuator_motors.h>
 #include <uORB/topics/kty_flight_state.h>
+#include <uORB/topics/kty_allocation_receipt.h>
+#include <uORB/topics/kty_hold_transition.h>
 #include <uORB/topics/kty_attitude_loss.h>
 #include <uORB/topics/vehicle_attitude.h>
 #include <lib/kty/Timing.hpp>
@@ -314,15 +317,18 @@ private:
 	uORB::Subscription					_vehicle_command_mode_executor_sub{ORB_ID(vehicle_command_mode_executor)};
 	uORB::Subscription					_vehicle_land_detected_sub{ORB_ID(vehicle_land_detected)};
 #if defined(CONFIG_MODULES_KTY_CONTROL)
-	void checkKtyCommandAge();
-	void checkKtyAttitudeLoss();
+	bool ktyAttitudeReady(vehicle_attitude_s &attitude);
+	bool ktyControlReady();
+	void checkKtyMotorSafety(bool was_killed);
+	uORB::Publication<kty_hold_transition_s> _kty_hold_pub{ORB_ID(kty_hold_transition)};
+	hrt_abstime _kty_progress{};
+	hrt_abstime _kty_live{};
+	uORB::Subscription _kty_allocation_sub{ORB_ID(kty_allocation_receipt)};
+	uORB::Subscription _kty_motors_sub{ORB_ID(actuator_motors)};
 	hrt_abstime _kty_stop_arm{};
 	hrt_abstime _kty_arm_sample{};
 	uORB::Subscription _kty_loss_sub{ORB_ID(kty_attitude_loss)};
 	uORB::Subscription _kty_attitude_sub{ORB_ID(vehicle_attitude)};
-	bool _kty_stalled{};
-	hrt_abstime _kty_warned{};
-	hrt_abstime _kty_last_sample{};
 	uORB::Subscription _kty_flight_state_sub{ORB_ID(kty_flight_state)};
 #endif
 	uORB::Subscription					_vtol_vehicle_status_sub{ORB_ID(vtol_vehicle_status)};

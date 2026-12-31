@@ -1,4 +1,4 @@
-# Dedicated root keeps the PX4 airframe metadata scanner on 1100 only.
+# Dedicated root for adapted SIH airframes, independent of physical boards.
 if(NOT PX4_BOARD_LABEL STREQUAL "kty_sih" OR NOT CONFIG_MODULES_KTY_ESTIMATOR
 	OR NOT CONFIG_MODULES_KTY_CONTROL OR NOT CONFIG_MODULES_COMMANDER
 	OR NOT CONFIG_MODULES_LAND_DETECTOR OR NOT CONFIG_DRIVERS_RC_INPUT)
@@ -27,6 +27,7 @@ set(quad airframes/1100_rc_quad_x_sih.hil)
 sih_file(init.d/${quad} ${quad})
 file(READ ${stage}/init.d/${quad} airframe)
 string(REPLACE "param set UAVCAN_ENABLE 0" "param set -s UAVCAN_ENABLE 0" airframe "${airframe}")
+string(REPLACE "param set SIH_VEHICLE_TYPE " "param set-default SIH_VEHICLE_TYPE " airframe "${airframe}")
 sih_file(init.d/rc.kty_sih rc.kty_sih)
 file(WRITE ${stage}/init.d/${quad} "${airframe}\n. \${R}etc/init.d/rc.kty_sih\n")
 sih_file(../init.d/rc.board_arch_defaults rc.board_arch_defaults)
@@ -34,3 +35,6 @@ sih_file(../init.d/rc.kty_apps rc.kty_apps)
 sih_file(../init.d/rc.kty_defaults rc.mc_defaults)
 sih_file(../../px4fmu_common/init.d/rc.logging rc.logging)
 sih_file(../../px4fmu_common/init.d/rc.sysinit rc.sysinit)
+sih_file(../init.d/rc.kty_logging rc.kty_logging)
+configure_file(../logger_topics.txt ${stage}/kty_logger_topics.txt COPYONLY)
+set_property(GLOBAL APPEND PROPERTY PX4_ROMFS_FILES ${stage}/kty_logger_topics.txt)

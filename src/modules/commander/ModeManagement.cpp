@@ -245,6 +245,14 @@ void ModeManagement::checkNewRegistrations(UpdateRequest &update_request)
 		// validate
 		bool request_valid = true;
 
+#if defined(CONFIG_MODULES_KTY_CONTROL)
+		// A replacement would redirect even a supported internal mode
+		// to an external nav_state after the user capability check.
+		if (request.register_mode && request.enable_replace_internal_mode) {
+			request_valid = false;
+		}
+
+#endif
 		if (request.register_mode_executor && !request.register_mode) {
 			request_valid = false;
 		}

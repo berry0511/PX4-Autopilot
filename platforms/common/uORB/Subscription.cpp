@@ -39,6 +39,10 @@
 #include "Subscription.hpp"
 #include <px4_platform_common/defines.h>
 
+#if defined(CONFIG_MODULES_KTY_CONTROL)
+#include "KtyAllocationIO.hpp"
+#endif
+
 namespace uORB
 {
 
@@ -75,25 +79,57 @@ void Subscription::unsubscribe()
 
 bool Subscription::update(void *dst)
 {
+#if defined(CONFIG_MODULES_KTY_CONTROL)
+	const unsigned token = _orb_id == ORB_ID::vehicle_thrust_setpoint && !_instance ? KtyAllocationIO::ticket(this) : 0;
+#endif
 	if (subscribe()) {
 		unsigned gen = _last_generation;
 		bool ret = Manager::orb_data_copy(_node, dst, gen, true);
+
+#if defined(CONFIG_MODULES_KTY_CONTROL)
+		if (token) {
+			KtyAllocationIO::thrust(token, ret ? dst : nullptr, gen, gen != _last_generation);
+		}
+
+#endif
 		_last_generation = gen;
 		return ret;
 	}
 
+#if defined(CONFIG_MODULES_KTY_CONTROL)
+	if (token) {
+		KtyAllocationIO::thrust(token, nullptr, 0, false);
+	}
+
+#endif
 	return false;
 }
 
 bool Subscription::copy(void *dst)
 {
+#if defined(CONFIG_MODULES_KTY_CONTROL)
+	const unsigned token = _orb_id == ORB_ID::vehicle_thrust_setpoint && !_instance ? KtyAllocationIO::ticket(this) : 0;
+#endif
 	if (subscribe()) {
 		unsigned gen = _last_generation;
 		bool ret = Manager::orb_data_copy(_node, dst, gen, false);
+
+#if defined(CONFIG_MODULES_KTY_CONTROL)
+		if (token) {
+			KtyAllocationIO::thrust(token, ret ? dst : nullptr, gen, gen != _last_generation);
+		}
+
+#endif
 		_last_generation = gen;
 		return ret;
 	}
 
+#if defined(CONFIG_MODULES_KTY_CONTROL)
+	if (token) {
+		KtyAllocationIO::thrust(token, nullptr, 0, false);
+	}
+
+#endif
 	return false;
 }
 
