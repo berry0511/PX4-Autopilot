@@ -148,10 +148,21 @@ public:
 		return !_interrupted_at || (target > _interrupted_at && target > _takeoff_stamp);
 	}
 
+	// Target identity belongs to the arm epoch, not an estimator
+	// reset or reinitialization of the control loop.
+	void newArm() { _interrupted_at = _takeoff_stamp = 0; }
+
+	void interruptGroundRamp(uint64_t sample)
+	{
+		if (_guidance == Guidance::Takeoff && !airborne() && _takeoff_stamp && !_interrupted_at) {
+			_interrupted_at = sample > _takeoff_stamp ? sample : _takeoff_stamp;
+		}
+	}
+
 	void clear()
 	{
+		interruptGroundRamp(_takeoff_stamp);
 		_blind_descent = _velocity_only = _started = _relock_xy = false;
-		_interrupted_at = _takeoff_stamp = 0;
 		_guidance = Guidance::Pilot;
 		_landing = false;
 		_allocation_down = NAN;

@@ -228,3 +228,9 @@ evidence (<1.25 s, as before) on each auto retry including the release
 tick, even after the MAX flight flag has cleared. No post-capture report
 or stillness filter required. Dual-rate ramp_gap reproduced the old
 restart then passed; landing_idle covers expiry and landed transitions.
+
+Second review: preserve the interrupted target across same-arm estimator
+and controller resets. Record the local-Z early exit before reanchoring,
+clear epoch data on arm change, and reject AUTO_TAKEOFF activation
+crossings before output. ramp_gap exercises reanchor, reset, retry and
+new-arm separation at both cadences. No change to native acceptance.

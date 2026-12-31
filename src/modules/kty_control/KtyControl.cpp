@@ -541,7 +541,8 @@ private:
 		const bool reactivated = v.nav_state_timestamp != _nav_activation
 					 && (_nav_state == Status::NAVIGATION_STATE_AUTO_RTL
 					     || _nav_state == Status::NAVIGATION_STATE_AUTO_LOITER
-					     || _nav_state == Status::NAVIGATION_STATE_AUTO_MISSION);
+					     || _nav_state == Status::NAVIGATION_STATE_AUTO_MISSION
+					     || _nav_state == Status::NAVIGATION_STATE_AUTO_TAKEOFF);
 
 		if (v.nav_state != _nav_state || reactivated) {
 			if (crossedPilot(v, now)) {
@@ -1494,6 +1495,7 @@ private:
 		if (v.armed_time != _arm_time) {
 			stop(hrt_absolute_time());
 			clear();
+			_modes.newArm();
 			_arm_time = v.armed_time;
 			_reported_airborne = _lift_confirmed = _seen_unlanded = false;
 			_lift_time = 0;
@@ -1752,7 +1754,14 @@ private:
 			}
 		}
 
-		if (_mode != Modes::Mode::Stabilized && !nav.z && !nav.velocity_only) { return 10; }
+		if (_mode != Modes::Mode::Stabilized && !nav.z && !nav.velocity_only) {
+			// No step() on this path: reanchoring alone retains the
+			// previous height command across a local vertical outage.
+			if (_running && v.nav_state == Status::NAVIGATION_STATE_AUTO_TAKEOFF) {
+				_modes.interruptGroundRamp(stamp);
+			}
+			return 10;
+		}
 		if (_mode == Modes::Mode::Position && !nav.xy) { return 11; }
 
 		if (_guidance == Guidance::Takeoff) {

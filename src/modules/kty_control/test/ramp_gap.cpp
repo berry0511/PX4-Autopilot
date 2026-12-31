@@ -224,7 +224,26 @@ static void retry()
 	// Loss of a usable altitude datum or Navigator target, with XY intact.
 	run(G::Hold, 0);
 	assert(run(G::Takeoff, during_loss) != Cmd::Takeoff);
+	const auto prior = s.time_us;
+	assert(run(G::Takeoff, prior) == Cmd::Takeoff);
+	// Local Z outage exits before step(). Same-arm observer resets
+	// must not forget this interruption, even after a reanchor.
+	modes.interruptGroundRamp(s.time_us);
+	modes.reanchor();
+	assert(!modes.acceptsGroundTarget(prior));
+	modes.clear();
+	assert(run(G::Takeoff, prior) != Cmd::Takeoff);
+	const auto fresh = s.time_us;
+	assert(run(G::Takeoff, fresh) == Cmd::Takeoff);
+	modes.clear();
+	assert(!modes.acceptsGroundTarget(fresh));
+	assert(run(G::Takeoff, fresh) != Cmd::Takeoff);
 	assert(run(G::Takeoff, s.time_us) == Cmd::Takeoff);
+	run(G::VerticalHold, 0);
+	modes.clear();
+	assert(!modes.acceptsGroundTarget(fresh));
+	modes.newArm();
+	assert(modes.acceptsGroundTarget(fresh)); // outer PX4 epoch check is independent
 }
 
 int main()
