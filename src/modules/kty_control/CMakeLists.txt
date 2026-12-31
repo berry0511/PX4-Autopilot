@@ -56,4 +56,8 @@ if(PX4_CONFIG STREQUAL "micoair_h743-v2_kty" AND CONFIG_DRIVERS_DSHOT)
 		SRCS KtyRpm.cpp
 		DEPENDS px4_work_queue
 	)
+	if(KTY_CYCLE_TRACE)
+		target_compile_definitions(modules__kty_control PRIVATE KTY_CYCLE_TRACE)
+		target_compile_definitions(modules__kty_rpm PRIVATE KTY_CYCLE_TRACE)
+	endif()
 endif()

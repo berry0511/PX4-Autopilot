@@ -12,6 +12,10 @@
 #include "LandingIdle.hpp"
 #include "LandingBounds.hpp"
 #include "PowerSchedule.hpp"
+#if defined(KTY_CYCLE_TRACE)
+#include "CycleTrace.hpp"
+namespace kty { CycleTrace cycle_trace; }
+#endif
 #include "HorizontalDisturbance.hpp"
 #include "Oscillation.hpp"
 #include <systemlib/mavlink_log.h>
@@ -525,6 +529,9 @@ private:
 		if (code || !_running || !_vehicle.copy(&v) || !running(v)
 		    || v.armed_time != _arm_time) {
 			stop(now);
+#if defined(KTY_CYCLE_TRACE)
+			kty::cycle_trace.result(kty::CycleTrace::Result::Inactive);
+#endif
 			return;
 		}
 
@@ -542,11 +549,17 @@ private:
 				_trace.allocation_time = 0;
 				_landing.interrupt();
 				_diagnostics.endWindow();
+#if defined(KTY_CYCLE_TRACE)
+				kty::cycle_trace.result(kty::CycleTrace::Result::PilotCross);
+#endif
 				return;
 			}
 
 			if (!missionHandover(v, now)) {
 				stop(now);
+#if defined(KTY_CYCLE_TRACE)
+				kty::cycle_trace.result(kty::CycleTrace::Result::HandoverFailed);
+#endif
 				return;
 			}
 
@@ -562,6 +575,9 @@ private:
 				_modes.rejectCandidate(_sent_throttle);
 				_trace.allocation_time = 0;
 				_mission_brake = true;
+#if defined(KTY_CYCLE_TRACE)
+				kty::cycle_trace.result(kty::CycleTrace::Result::RouteCross);
+#endif
 				return;
 			}
 		}
@@ -572,10 +588,18 @@ private:
 
 		if (_skipped_once && (!_ramp_sequence || !climbStillRequested() || skipElapsed(hrt_absolute_time()))) {
 			stop(now);
+#if defined(KTY_CYCLE_TRACE)
+			kty::cycle_trace.result(kty::CycleTrace::Result::SkipExpired);
+#endif
 			return;
 		}
 
-		if (!_advanced || !sample || sample <= _sent || _h.historical) { return; }
+		if (!_advanced || !sample || sample <= _sent || _h.historical) {
+#if defined(KTY_CYCLE_TRACE)
+			kty::cycle_trace.result(kty::CycleTrace::Result::NoFreshInput);
+#endif
+			return;
+		}
 
 		if (_trace.allocation_time != _clock.tick()) {
 			// Only an actual observer-only tick before the first demand
@@ -587,6 +611,9 @@ private:
 				if (_flight_state.publish(state)) { _standby_stamp = 0; }
 			}
 
+#if defined(KTY_CYCLE_TRACE)
+			kty::cycle_trace.result(kty::CycleTrace::Result::Observer);
+#endif
 			return;
 		}
 
@@ -608,6 +635,9 @@ private:
 			stop(now);
 			_modes.reanchor();
 			_active = false;
+#if defined(KTY_CYCLE_TRACE)
+			kty::cycle_trace.result(kty::CycleTrace::Result::Overdue);
+#endif
 			return;
 		}
 		const bool expired = sample >= _arm_time && sample <= now && now - sample > kty::ObserverClock::max_age;
@@ -642,6 +672,9 @@ private:
 				_trace.allocation_time = 0;
 				_air_skipped.fetch_add(1);
 				record_rejection();
+#if defined(KTY_CYCLE_TRACE)
+				kty::cycle_trace.result(kty::CycleTrace::Result::AirSkip);
+#endif
 				return;
 			}
 
@@ -656,11 +689,18 @@ private:
 				_skipped_once = true;
 				_skipped.fetch_add(1);
 				record_rejection();
+#if defined(KTY_CYCLE_TRACE)
+				kty::cycle_trace.result(kty::CycleTrace::Result::RampSkip);
+#endif
 				return;
 			}
 
 			stop(now);
 			record_rejection();
+#if defined(KTY_CYCLE_TRACE)
+			kty::cycle_trace.result(sample < _arm_time ? kty::CycleTrace::Result::BeforeArm :
+						sample > now ? kty::CycleTrace::Result::Future : kty::CycleTrace::Result::Expired);
+#endif
 			return;
 		}
 
@@ -674,8 +714,14 @@ private:
 		if (!_native.publish(_trace, now, sample, bound)) {
 			recordFailure(13, false);
 			stop(now);
+#if defined(KTY_CYCLE_TRACE)
+			kty::cycle_trace.result(kty::CycleTrace::Result::PublishFailed);
+#endif
 			return;
 		}
+#if defined(KTY_CYCLE_TRACE)
+		kty::cycle_trace.published(now, idle, bound.collective, _trace.request(2), bound.yaw_scale);
+#endif
 
 		// Only a successful, live in-air allocation can continue this
 		// DESCEND. No landing authority comes from this timestamp.
@@ -791,6 +837,9 @@ private:
 #endif
 			stop(hrt_absolute_time());
 			ScheduleClear();
+#if defined(KTY_CYCLE_TRACE)
+			kty::cycle_trace.close();
+#endif
 			exit_and_cleanup(desc);
 			return;
 		}
@@ -876,6 +925,9 @@ private:
 		constexpr bool edge = true;
 #endif
 		if (edge && _clock.due(wake)) {
+#if defined(KTY_CYCLE_TRACE)
+			kty::cycle_trace.begin(_clock.tick(), _clock.missed());
+#endif
 			if (_clock.missed()) { ++_missed; }
 			bool gap = false;
 			const unsigned code = periodic(gap);
@@ -921,6 +973,9 @@ private:
 				output(code, hrt_absolute_time());
 				if (_advanced) { _diagnostics.observed(_trace); }
 			}
+#if defined(KTY_CYCLE_TRACE)
+			kty::cycle_trace.finish(_arm_time, _generation, code, gap, _clears.load(), hrt_absolute_time());
+#endif
 		}
 
 		// HITL performs its handshake before the first sensor sample.
@@ -1888,6 +1943,10 @@ private:
 		}
 
 		if (!_modes.step(_mode, pilot, nav, s, yaw, _trace, _position_entry, _guidance, double(_height) * 100., _finish_takeoff, _mission_brake)) { return false; }
+#if defined(KTY_CYCLE_TRACE)
+		kty::cycle_trace.observe(s, _trace, nav, pilot, yaw, entered, _pilot_stamp, uint8_t(_mode),
+					 uint8_t(_guidance), _nav_state, _modes.heightCommand());
+#endif
 
 		if (_trace.allocation_time == s.time_us) {
 			_candidate_start = entered;

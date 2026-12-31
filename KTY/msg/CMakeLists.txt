@@ -24,6 +24,12 @@ set(kty_messages
 	KtyGnssPvt.msg
 )
 if(CONFIG_MODULES_KTY_CONTROL)
+	if(KTY_CYCLE_TRACE)
+		if(NOT PX4_CONFIG STREQUAL "micoair_h743-v2_kty" OR NOT CONFIG_DRIVERS_DSHOT)
+			message(FATAL_ERROR "KTY cycle trace requires the physical H743 DShot profile")
+		endif()
+		list(APPEND kty_messages KtyCycleTrace.msg)
+	endif()
 	list(APPEND kty_messages KtyAllocationReceipt.msg KtyPilotStatus.msg KtyHoldTransition.msg KtyRpmTrace.msg KtyRpmModel.msg)
 endif()
 if(KTY_SITL_RECEIPTS)

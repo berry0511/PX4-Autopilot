@@ -10,6 +10,9 @@
 #include <drivers/drv_hrt.h>
 #include <uORB/PublicationMulti.hpp>
 #include <uORB/topics/kty_rpm_trace.h>
+#if defined(KTY_CYCLE_TRACE)
+#include "CycleTrace.hpp"
+#endif
 
 #if !defined(CONFIG_BUILD_FLAT) || defined(CONFIG_SMP)
 #error KTY RPM snapshots require a single-core flat H743 image
@@ -53,6 +56,9 @@ public:
 			p->_model.configure(tau);
 		}
 		p->_estimate.advertise();
+#if defined(KTY_CYCLE_TRACE)
+		p->_cycles.advertise();
+#endif
 		p->_cursor = kty_dshot_trace.polls[0];
 		desc.object.store(p);
 		desc.task_id = task_id_is_work_queue;
@@ -141,7 +147,14 @@ private:
 		}
 
 		publishModel();
+#if defined(KTY_CYCLE_TRACE)
+		kty::cycle_trace.drain([] { return hrt_absolute_time(); }, _cycles);
+#endif
 	}
+
+#if defined(KTY_CYCLE_TRACE)
+	uORB::Publication<kty_cycle_trace_s> _cycles{ORB_ID(kty_cycle_trace)};
+#endif
 
 	void publishModel()
 	{

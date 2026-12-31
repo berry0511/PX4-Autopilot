@@ -179,3 +179,26 @@ Dual-rate wait, expiry and recovery tests and 006/009 host comparisons
 cover the change. The earlier slow field bias counterexample remains open;
 no claim of flight readiness or physical interference rejection. No ESC
 or yaw control changes. See flight-1230/maglive, task 5183123533b94de08c3a8605bbb6971e.
+
+## 2026-12-31 · KTY cycle diagnostics (90b10cdb)
+Local, opt-in physical H743 diagnostic image only, never a flight release.
+Use a separate build directory with -DCONFIG=micoair_h743-v2_kty
+-DKTY_CYCLE_TRACE:BOOL=ON. Omit this option in normal builds. No parameter,
+controller design, allocator, native logger or startup policy changes.
+The ROMFS seed adds 'kty_cycle_trace 0 0'; existing cards are NOT updated.
+A running kty_rpm and effective logger subscription are required.
+
+Four scheduled slots per packet, ~197800 additional ULog bytes/s at 800 Hz.
+Check segment (controller lifetime), arm, first (slot sequence), lost, errors,
+clears, tick, generation and flags separately. A count below four closes a
+segment on normal module exit only. Absent close or externally bounded
+window, do not infer tail completeness. status describes periodic(); result
+is CycleTrace::Result for output. Ignore fields without Observed, commands
+without Candidate (held), height commands with z_cmd=255, publication fields
+without Published and allocation values without Receipt. Missing speed is NaN.
+Feedback owner is a previous model tick: verify sent <= completed <= entered.
+Causal/Known/drive refer to the prediction before current feedback; LearningInput
+does not prove adaptation. No field proves ESC delivery. See CycleTrace.hpp.
+Host output A/B, synthetic ULog and queue fault tests: engineering report
+acfly-1231/g90b10cdb/p0. Actual deadline, RPM freshness and storage margins
+remain unverified; climb, rebound and yaw issues open. No hardware authorization.
